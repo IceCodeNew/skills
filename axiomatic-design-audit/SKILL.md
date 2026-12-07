@@ -1,0 +1,80 @@
+---
+name: axiomatic-design-audit
+description: "Audit a codebase with MIT axiomatic design: extract functional requirements (FRs), map each FR to a design parameter (DP), build the design matrix, and classify the design as uncoupled, decoupled, or coupled. Use this skill whenever a user asks how coupled, modular, or refactorable a project is, mentions axiomatic design, 公理设计, a design matrix, or a design-matrix check, or describes change propagation such as 改一处崩三处 or 牵一发动全身. Use it before you plan a refactor of a tangled codebase. The audit judges change propagation only; it does not review code style."
+---
+
+# Axiomatic design audit
+
+This audit classifies a codebase by how far a change spreads. It builds the design matrix of the codebase and reads the verdict from the shape of the matrix.
+
+## Terms
+
+- A **functional requirement (FR)** states what the system must do. It names an outcome, never a mechanism.
+- A **design parameter (DP)** is the module or mechanism that satisfies one FR.
+- The **design matrix** has one row per FR and one column per DP. FRi pairs with DPi on the diagonal.
+- A cell holds a mark when a change to the DP of that column forces a recheck of the FR of that row.
+
+## Verdicts
+
+| Class | Matrix shape | Effect on changes |
+| --- | --- | --- |
+| Uncoupled | Diagonal | Each DP affects only its own FR. You can replace one module without a recheck of the rest. |
+| Decoupled | Lower-triangular after a reordering of rows and columns | A safe order exists. Work in diagonal order, and each change stays local. |
+| Coupled | Marks above the diagonal under every reordering | A change to one DP breaks an FR that another DP owns. Fixes spread across the codebase. |
+
+A reordering exists exactly when the dependency graph between FRs and DPs has no cycle. Read a mark below the diagonal as order dependence, and a mark above the diagonal as coupling.
+
+## Procedure
+
+1. State the level of decomposition. Audit one level at a time, because a matrix that mixes levels supports no verdict.
+2. Extract the FRs from the README, the docs, the entry points, and the module layout. Phrase each FR as an outcome. Aim for 5 to 15 FRs at the top level.
+3. Assign one DP to each FR. Name the concrete module, subsystem, or file set that satisfies the FR.
+4. Record a finding when two FRs claim the same DP, or when one FR needs two equal DPs.
+5. Fill the matrix from code evidence, not from impressions. For each pair, ask whether a change to DPj forces a recheck of FRi. Treat imports, shared state, shared schemas, and callbacks as evidence. Mark a cell `?` when the evidence does not settle it.
+6. Reorder the rows and columns, and keep each FR beside its DP. Stop when every mark sits on or below the diagonal, or when no move clears the marks above it.
+7. Classify the design with the verdict table. List each mark above the diagonal as one coupling, with its mechanism and its severity.
+8. On request, propose one refactor move per coupling. Prefer the smallest move that clears the mark: invert the dependency, split a DP that serves two FRs, or merge two DPs that depend on each other.
+
+## Example
+
+A three-FR audit of a small web service:
+
+- FR1: users sign in and stay signed in → DP1: the session module
+- FR2: users export a report file → DP2: the report generator
+- FR3: admins ban a user → DP3: the admin panel
+
+DP3 writes the session store directly, so a change to DP3 forces a recheck of FR1. The matrix holds a mark at (FR1, DP3), above the diagonal, so the design is coupled. The smallest fix routes DP3 through the revoke function of the session module. The mark clears, and the matrix turns diagonal.
+
+## Report format
+
+Use this template for the audit report:
+
+```
+## Functional requirements
+FR1 — <outcome> → DP1 — <module>
+...
+
+## Design matrix
+<the matrix, in the best order found>
+
+## Verdict
+<Uncoupled | Decoupled | Coupled> — <one sentence that gives the reason>
+
+## Couplings
+- FRi × DPj — <mechanism of interference> — severity: <number of FRs a change to DPj can disturb>
+
+## Unsettled cells
+- FRi × DPj — <the evidence that would settle this cell>
+```
+
+Omit the Couplings section for an uncoupled or decoupled verdict. Omit the Unsettled cells section when no cell holds a `?`.
+
+## Read the result with care
+
+- The FR list sets the value of the whole audit. A matrix built on missing or invented FRs looks precise and says nothing. Present the FR and DP lists for human confirmation before you trust the matrix, and fix the lists first when they are wrong.
+- An integration FR is exempt from the diagonal test. An FR that assembles the parts into the working product depends on every DP by definition. Keep it as the last row, and do not count its marks as couplings.
+- Intentional fan-in is not coupling. Several guards on one action, such as approval gates and policy checks before a send or a charge, can be a deliberate safety design. Check instead that each guard is configurable, replaceable, and testable on its own.
+- Some designs resist the matrix. Type erasure, plugin registries, and runtime dispatch can fill a matrix with marks while a stable contract contains the real propagation. Report the matrix as evidence about change propagation, not as a score.
+- Decoupling is a means, not the goal. The goal is a design that a maintainer can change without fear. Weigh the cost and the performance effect of each refactor move, and say when a coupling is worth its price.
+
+Reference: @goldengrape, “MIT 公理设计” post and thread, https://x.com/goldengrape/status/2125757143051809049

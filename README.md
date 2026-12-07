@@ -6,6 +6,7 @@ Personal skills for LLM agents. One directory holds one skill, and the `SKILL.md
 
 | Directory | What it does |
 |---|---|
+| `axiomatic-design-audit/` | Audits a codebase with MIT axiomatic design: extracts functional requirements, maps each one to a design parameter, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. |
 | `code-review-page/` | Builds an HTML code review page for one or more pull requests: annotated diffs, complexity hotspots, anti-pattern highlighting, and an implementation prompt for the agent that acts on the review. |
 | `testing-discipline/` | Sets which tests to write at each stage: intent tests during development, unit tests when a feature is finalized for release. Covers seams, expected values, the red-green loop, and mocking. |
 
