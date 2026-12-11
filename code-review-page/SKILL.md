@@ -1,6 +1,8 @@
 ---
 name: code-review-page
-description: Build a dark-mode-aware, block-level HTML code review page for one or more PRs. Use when asked to review PRs and deliver an annotated page with per-block review notes, complexity hotspots, anti-pattern highlighting, an English implementation prompt, and per-block question inputs.
+description: "Builds a static HTML review page for one or more pull requests: block-level notes on the diff, complexity hotspots, anti-pattern highlighting, and an English implementation prompt for the agent that acts on the review. Use when a pull request review should be delivered as an annotated page. Not for a review delivered as chat text or pull request comments."
+when_to_use: "评审页面, 代码评审页, PR 评审页, 做个 review 页面, 逐块批注, 复杂度热点, 反模式标注, 实现提示词, review page, code review page, HTML review page, annotated diff, per-block review notes, complexity hotspots, anti-pattern highlighting, implementation prompt"
+dispatch_intent: "PR review delivered as an HTML page, annotated diff walkthrough, review handoff prompt for an implementing agent"
 ---
 
 # Code review page
