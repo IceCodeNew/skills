@@ -1,17 +1,17 @@
 ---
 name: testing-discipline
-description: "How to write tests worth keeping. Use when writing or reviewing any test: an intent (end-to-end) test during development, a regression test for a bug fix, or unit tests at release. Covers which tests are necessary at each stage, where they go, and the red-green loop."
+description: "How to write tests worth keeping. Use when writing or reviewing any test: an intent (end-to-end) test during development, a regression test for a bug fix, or a unit or integration test. Covers which tests are worth writing (none solely for coverage), where they go, and the red-green loop."
 ---
 
 # Testing Discipline
 
 The global prompt decides *when* each kind of test is written; this skill decides *how*, and which tests are worth writing at all.
 
-## Which stage, which tests
+## Which tests to write
 
-- During development: intent tests only. For each requirement, a minimal set of black-box end-to-end tests asserting the user-visible outcome. No unit tests.
-- Bug fixes during development: prove the bug and the fix with a repro or an intent-level regression test (behavior through the public interface). The unit regression test for the suite is deferred to release, like other unit tests.
-- At release, when the feature is finalized: add the unit tests that pin behavior worth pinning, selected by the seam rules below — not blanket coverage.
+- During development: intent tests. For each requirement, a minimal set of black-box end-to-end tests asserting the user-visible outcome.
+- Bug fixes: prove the bug and the fix with a regression test through the public interface.
+- Any other test, unit or integration, at any stage: write it only when it passes the necessity gate below. Never write a test solely to raise coverage; a padded suite is worse than an honest gap.
 
 ## What a good test is
 
@@ -41,7 +41,7 @@ Never compute the expected value the way the code computes it (`expect(add(a, b)
 
 ## Coverage is a diagnostic, not a quota
 
-Only after the rules above hold, look at branch coverage — as a question, not a target. The useful output is the list of what is uncovered and why, failure paths first. Never write a test solely to raise the number; a padded suite is worse than an honest gap.
+Only after the rules above hold, look at branch coverage — as a question, not a target. The useful output is the list of what is uncovered and why, failure paths first. If the project's CI or lint enforces a coverage threshold, close the gap with tests that each pass the necessity gate.
 
 Where any rule in this skill can be enforced mechanically, encode it as a lint or CI check instead of relying on discipline.
 
