@@ -1,9 +1,11 @@
 ---
 name: testing-discipline
-description: "How to write tests worth keeping. Use when writing or reviewing any test: an intent (end-to-end) test during development, a regression test for a bug fix, or a unit or integration test. Covers which tests are worth writing (none solely for coverage), where they go, the red-green loop, and running real dependencies instead of mocks."
+description: "How to develop with tests worth keeping. Use whenever you write or change business code, not only test files: during development, the intent test for a requirement comes before the code and fails until the code meets the requirement. Also use when writing or reviewing any test, such as a regression test for a bug fix or a unit or integration test. Covers which tests are worth writing (none solely for coverage), where they go, the red-green loop, and running real dependencies instead of mocks."
 ---
 
 # Testing Discipline
+
+Load this skill whenever you write or change business code, not only when you edit a test. During development, write the intent test for a requirement before the code that meets it. The test fails until the code meets the requirement and fails again when a later change breaks it, so code that departs from the requirement shows up as a failing test while it is being written.
 
 The global prompt decides *when* each kind of test is written; this skill decides *how*, and which tests are worth writing at all.
 
