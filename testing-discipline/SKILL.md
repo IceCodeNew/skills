@@ -1,6 +1,6 @@
 ---
 name: testing-discipline
-description: "How to write tests worth keeping. Use when writing or reviewing any test: an intent (end-to-end) test during development, a regression test for a bug fix, or a unit or integration test. Covers which tests are worth writing (none solely for coverage), where they go, and the red-green loop."
+description: "How to write tests worth keeping. Use when writing or reviewing any test: an intent (end-to-end) test during development, a regression test for a bug fix, or a unit or integration test. Covers which tests are worth writing (none solely for coverage), where they go, the red-green loop, and running real dependencies instead of mocks."
 ---
 
 # Testing Discipline
@@ -54,13 +54,15 @@ Where any rule in this skill can be enforced mechanically, encode it as a lint o
 - Source-text proof: greps over source code, copied inventories, or assertions on call shape. It breaks on identifier-only refactors and proves nothing about behavior.
 - Fabricated fixtures: a fixture that invents receipts, ordering, or a persistence path the real code never writes. The test passes against a fiction.
 
-## Mocking
+## Dependencies in tests
 
-Mock as little as possible, and only at system boundaries. Never mock your own classes, modules, or internal collaborators — anything you control.
+Do not use mocks or hand-written fakes. Their behavior is the test author's model of the dependency: an in-memory store without the unique index, or a mock that raises an error the real client never raises. The test passes against that model, and the code that talks to the real dependency never runs.
 
-At a boundary, prefer in order: the real dependency (a real Redis, a real PostgreSQL — a test instance, not a mock of one); then an injected fake, provided the fake's contract with the real system is itself verified; then a mock. For time logic use a fake timer — never sleep and hope. Casual mocking is the default failure mode: a mock of an internal collaborator tests the mock, not the system.
+- Run a dependency that can run in the test environment as a real instance, started as an auxiliary service: a database, cache, queue, object store, or an emulator that its vendor ships for testing.
+- For a third-party service that cannot run locally, use the vendor's sandbox where one exists. Otherwise, replay responses recorded from the real service at the network boundary, so the code's own client, serialization, and error mapping still run. Re-record them when the vendor's API changes. Hand-write only protocol-level faults: a status code, a timeout, a dropped connection.
+- Time is an input that no auxiliary service can supply. Where code only reads the current time, pass the time in as a parameter. Where code waits on timeouts, backoff, or tickers, control time with the fake clock of the runtime or test framework, such as Go's `testing/synctest` or the fake timers of Vitest and Jest. Never sleep and hope.
 
-Design boundaries for this: pass external dependencies in rather than creating them internally (dependency injection), and prefer SDK-style interfaces — one specific function per external operation — over one generic fetcher with conditional logic. Each fake or mock then returns one specific shape, with no conditional logic in test setup.
+Design boundaries for this: pass external dependencies in, such as a database connection or a client with its base URL, rather than creating them internally, so a test can point the code at the test instance.
 
 ## Intent tests, specifically
 
