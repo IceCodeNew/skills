@@ -1,6 +1,8 @@
 ---
 name: testing-discipline
-description: "How to develop with tests worth keeping. Use whenever you write or change business code, not only test files: during development, the intent test for a requirement comes before the code and fails until the code meets the requirement. Also use when writing or reviewing any test, such as a regression test for a bug fix or a unit or integration test. Covers which tests are worth writing (none solely for coverage), where they go, the red-green loop, and running real dependencies instead of mocks."
+description: "Guides test-first development: intent tests derived from requirements, the red-green loop, a necessity gate for every other test, and real dependencies in place of mocks. Use when writing or changing business code, or when writing or reviewing tests. Not for finding the root cause of a failure or reviewing a whole pull request."
+when_to_use: "写业务代码, 实现需求, 实现功能, 改代码, 修 bug, 写测试, 补测试, 改测试, 评审测试, 意图测试, 端到端测试, 回归测试, 单元测试, 集成测试, 测试驱动, 覆盖率, 不用 mock, implement a feature, write code, change business code, fix a bug, write tests, review tests, intent test, e2e test, regression test, unit test, integration test, TDD, red-green, coverage, replace mocks"
+dispatch_intent: "Implementing a requirement or changing business code, bug fix that needs a regression test, writing or reviewing tests, coverage gaps, replacing mocks with real dependencies"
 ---
 
 # Testing Discipline

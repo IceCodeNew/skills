@@ -1,6 +1,8 @@
 ---
 name: axiomatic-design-audit
-description: "Audit a codebase with MIT axiomatic design: extract functional requirements (FRs), map each FR to a design parameter (DP), build the design matrix, and classify the design as uncoupled, decoupled, or coupled. Use this skill whenever a user asks how coupled, modular, or refactorable a project is, mentions axiomatic design, 公理设计, a design matrix, or a design-matrix check, or describes change propagation such as 改一处崩三处 or 牵一发动全身. Use it before you plan a refactor of a tangled codebase. The audit judges change propagation only; it does not review code style."
+description: "Audits how far a change spreads through a codebase with MIT axiomatic design: maps functional requirements to design parameters, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. Use when judging how coupled or modular a project is, or before planning a refactor of a tangled codebase. Not for code style or line-level code review."
+when_to_use: "公理设计, 设计矩阵, 耦合度, 模块化程度, 好不好重构, 重构前评估, 改一处崩三处, 牵一发动全身, 改动扩散, axiomatic design, design matrix, design-matrix check, how coupled, coupling audit, modularity, refactorability, change propagation, before refactoring, tangled codebase"
+dispatch_intent: "Coupling or modularity audit, change propagation, axiomatic design matrix, pre-refactor assessment of a tangled codebase"
 ---
 
 # Axiomatic design audit

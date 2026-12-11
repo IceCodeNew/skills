@@ -16,7 +16,7 @@ Personal skills for LLM agents. One directory holds one skill, and the `SKILL.md
 
 ## Use a skill
 
-Copy or link the skill's directory into the skills folder of your agent. The agent reads `SKILL.md` at the start of a session and applies the skill when a task matches its description.
+Copy or link the skill's directory into the skills folder of your agent. The agent reads `SKILL.md` at the start of a session and applies the skill when a task matches its `description` or the trigger phrases in its `when_to_use`.
 
 ## License
 
