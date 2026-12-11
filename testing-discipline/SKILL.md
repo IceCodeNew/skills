@@ -1,17 +1,19 @@
 ---
 name: testing-discipline
-description: "How to write tests worth keeping. Use when writing or reviewing any test: an intent (end-to-end) test during development, a regression test for a bug fix, or unit tests at release. Covers which tests are necessary at each stage, where they go, and the red-green loop."
+description: "How to develop with tests worth keeping. Use whenever you write or change business code, not only test files: during development, the intent test for a requirement comes before the code and fails until the code meets the requirement. Also use when writing or reviewing any test, such as a regression test for a bug fix or a unit or integration test. Covers which tests are worth writing (none solely for coverage), where they go, the red-green loop, and running real dependencies instead of mocks."
 ---
 
 # Testing Discipline
 
+Load this skill whenever you write or change business code, not only when you edit a test. During development, write the intent test for a requirement before the code that meets it. The test fails until the code meets the requirement and fails again when a later change breaks it, so code that departs from the requirement shows up as a failing test while it is being written.
+
 The global prompt decides *when* each kind of test is written; this skill decides *how*, and which tests are worth writing at all.
 
-## Which stage, which tests
+## Which tests to write
 
-- During development: intent tests only. For each requirement, a minimal set of black-box end-to-end tests asserting the user-visible outcome. No unit tests.
-- Bug fixes during development: prove the bug and the fix with a repro or an intent-level regression test (behavior through the public interface). The unit regression test for the suite is deferred to release, like other unit tests.
-- At release, when the feature is finalized: add the unit tests that pin behavior worth pinning, selected by the seam rules below — not blanket coverage.
+- During development: intent tests. For each requirement, a minimal set of black-box end-to-end tests asserting the user-visible outcome.
+- Bug fixes: prove the bug and the fix with a regression test through the public interface.
+- Any other test, unit or integration, at any stage: write it only when it passes the necessity gate below. Never write a test solely to raise coverage; a padded suite is worse than an honest gap.
 
 ## What a good test is
 
@@ -41,7 +43,7 @@ Never compute the expected value the way the code computes it (`expect(add(a, b)
 
 ## Coverage is a diagnostic, not a quota
 
-Only after the rules above hold, look at branch coverage — as a question, not a target. The useful output is the list of what is uncovered and why, failure paths first. Never write a test solely to raise the number; a padded suite is worse than an honest gap.
+Only after the rules above hold, look at branch coverage — as a question, not a target. The useful output is the list of what is uncovered and why, failure paths first. If the project's CI or lint enforces a coverage threshold, close the gap with tests that each pass the necessity gate.
 
 Where any rule in this skill can be enforced mechanically, encode it as a lint or CI check instead of relying on discipline.
 
@@ -54,13 +56,15 @@ Where any rule in this skill can be enforced mechanically, encode it as a lint o
 - Source-text proof: greps over source code, copied inventories, or assertions on call shape. It breaks on identifier-only refactors and proves nothing about behavior.
 - Fabricated fixtures: a fixture that invents receipts, ordering, or a persistence path the real code never writes. The test passes against a fiction.
 
-## Mocking
+## Dependencies in tests
 
-Mock as little as possible, and only at system boundaries. Never mock your own classes, modules, or internal collaborators — anything you control.
+Do not use mocks or hand-written fakes. Their behavior is the test author's model of the dependency: an in-memory store without the unique index, or a mock that raises an error the real client never raises. The test passes against that model, and the code that talks to the real dependency never runs.
 
-At a boundary, prefer in order: the real dependency (a real Redis, a real PostgreSQL — a test instance, not a mock of one); then an injected fake, provided the fake's contract with the real system is itself verified; then a mock. For time logic use a fake timer — never sleep and hope. Casual mocking is the default failure mode: a mock of an internal collaborator tests the mock, not the system.
+- Run a dependency that can run in the test environment as a real instance, started as an auxiliary service: a database, cache, queue, object store, or an emulator that its vendor ships for testing.
+- For a third-party service that cannot run locally, use the vendor's sandbox where one exists. Otherwise, replay responses recorded from the real service at the network boundary, so the code's own client, serialization, and error mapping still run. Re-record them when the vendor's API changes. Hand-write only protocol-level faults: a status code, a timeout, a dropped connection.
+- Time is an input that no auxiliary service can supply. Where code only reads the current time, pass the time in as a parameter. Where code waits on timeouts, backoff, or tickers, control time with the fake clock of the runtime or test framework, such as Go's `testing/synctest` or the fake timers of Vitest and Jest. Never sleep and hope.
 
-Design boundaries for this: pass external dependencies in rather than creating them internally (dependency injection), and prefer SDK-style interfaces — one specific function per external operation — over one generic fetcher with conditional logic. Each fake or mock then returns one specific shape, with no conditional logic in test setup.
+Design boundaries for this: pass external dependencies in, such as a database connection or a client with its base URL, rather than creating them internally, so a test can point the code at the test instance.
 
 ## Intent tests, specifically
 

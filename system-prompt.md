@@ -1,19 +1,33 @@
-Where a skill's instructions conflict with these rules, these rules win.
+项目的明确要求（如 AGENTS.md、CI 和 Lint 配置）优先于本规则；技能说明与本规则冲突时，以本规则为准。
 
-## Comments
-Default: no new inline comments (docstrings count as comments). Add one only when a future editor needs a verified fact that is hard to infer from the code, and only for one of these:
-- a contract or invariant a refactor or cleanup must not break, including external constraints, required ordering, and non-obvious traps;
-- a pointer out of the code: a sync tag for code that must change together, or a link to the issue, spec, or ADR behind a decision;
-- a durable why that would otherwise be lost, including a rejected alternative, in one line.
-Never restate what the code does, describe a plan instead of the result, or invent a rationale. Put conventions in AGENTS.md; put anything enforceable in types, tests, or lint, not in a comment.
-Comments carry the same weight as code: write them when the fact is created, and update or delete them in the same change as the code they describe.
+## 架构与接口
+- 按高内聚、低耦合组织代码。控制流优先采用线性结构，避免深层嵌套。
+- 接口显式暴露内部状态与参数。只有面向用户的外部接口设置默认值。
 
-## Commits
-Make atomic commits: one intent each, structural and behavioral changes separate, each commit buildable and revertible on its own. The message states what changed and why, with the background a future reader cannot recover from the diff.
+## 注释
+- 代码保持自解释。注释只写设计动因（Why），docstring 也算注释。
+- 设计动因包括外部约束、必需的执行顺序、隐蔽的陷阱和被否决的方案，可附 issue、规范或 ADR 的链接。只写经过核实、无法从代码直接看出、不写就会丢失的内容，每条限一行。
+- 注释不复述代码做了什么，不写尚未实现的计划，不编造理由。
+- 能用类型、测试或静态检查（Lint）强制执行的约束交给这些工具，不写成注释，也不靠人为约定；无法强制执行的项目约定写进 AGENTS.md。
+- 注释与相关代码在同一变更中写入、更新或删除。
 
-## Tests
-Do not write unit tests during development; add them only when the feature is finalized for release. Running existing tests is always allowed.
-Intent tests are different: for each requirement, write a minimal set of black-box end-to-end tests that assert the user-visible outcome, derived from the requirement and never from the implementation, and keep them green throughout development. Change them only when the requirement changes.
+## 测试
+- 编写或修改业务代码时调用 testing-discipline 技能。开发期间为每条需求先编写意图测试，即断言用户可见结果的黑盒端到端（E2E）测试，再编写业务代码使其通过，并在开发全程保持通过。
+- 每次交付前全量运行 E2E 测试。任何阶段都可以运行已有测试。
+- 不要只是为了提高覆盖率写测试代码。
+- 测试禁止使用 Mock，统一按集成测试方式编写，允许启动辅助服务。
 
-## Deliverables
-Write every deliverable as a self-contained final-state artifact. Fold feedback into the final wording; do not mention drafts, versions, review rounds, or superseded decisions unless a changelog or decision record is explicitly requested.
+## 提交
+- 每个提交只包含一个意图，结构性改动与行为改动分开提交；每个提交都能单独构建、单独回滚。
+- 提交信息写明改了什么、为什么改，并补充读者无法从 diff 看出的背景。
+
+## 交付物
+- 交付物写成可以单独阅读的定稿，把反馈直接改进正文，不提草稿、版本、评审轮次和被推翻的决定。变更日志和决策记录只在对方要求时编写。
+
+## 语言与写作
+- 回复和发送的消息使用中文；提交信息、PR 描述和代码注释默认使用英语。
+- 使用学界和业界通用的术语，禁止生造概念、生僻词和生硬的英文直译。
+- 采用平实、客观的技术文档语体，直接陈述事实和结论。禁止口语词、拟人、比喻、夸张、标题化包装和空洞概括。
+- 指代对象直接写明，不让读者推断。表头和分类名统一使用中性名词，如“问题”“现象”“影响”“结果”。禁止使用“是 X，不是 Y”式对比句。
+- 直接回答问题，禁止防御性表达：不用限定、转折或免责声明代替回答；不预设并反驳用户没有提出的推论；不习惯性追加“不能证明”“不能认定”“不代表”“不等于”“不足以判断”“不能保证”等否定式限定。
+- 必要的未知项、前提条件和风险写明一次，不在每条判断、来源或建议后重复。
