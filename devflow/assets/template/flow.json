@@ -57,6 +57,14 @@
       "on_failure": "development"
     },
     {
+      "id": "benchmark",
+      "title": "性能与产物验证",
+      "summary": "代码冻结后测量性能，构建并校验要交付的产物。",
+      "enabled": false,
+      "confirm": false,
+      "on_failure": "development"
+    },
+    {
       "id": "merge",
       "title": "合并",
       "summary": "用户要求合并时，确认合并条件全部满足后合并 PR。",
