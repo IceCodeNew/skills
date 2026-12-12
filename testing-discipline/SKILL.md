@@ -14,7 +14,7 @@ Use each requirement to decide what to test and which parts of the design to kee
 After each design, implementation or refactoring step, test one design decision at a time. State what should still work without it. Keep required behavior, constraints and test assertions fixed.
 
 1. Establish a baseline with the acceptance scenarios or the affected tests, including intent tests.
-2. Try removing one abstraction. Bypassing a layer counts as removing it. If a factory can be replaced by direct construction, keep the class in use and verify that change before considering the class.
+2. Try removing one abstraction. Bypassing a layer counts as removing it. If a factory can be replaced by direct construction, keep the class in use and verify the change first.
 3. Group abstractions only if they implement the same decision and removing either alone leaves an invalid intermediate state. Identify the shared assumption and explain why the parts cannot be removed separately. For example, when two components communicate through a private intermediate format, removing just the writer or reader breaks their agreement. Test passing the data directly instead. Keep independent decisions separate.
 4. Verify the changed design against the same scenarios and constraints, or rerun the same tests on the changed code. Record what changed and the result. If all requirements still hold, use this version as the next baseline. Otherwise undo the change and verify the restored baseline before the next experiment.
 
