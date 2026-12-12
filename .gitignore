@@ -1,8 +1,3 @@
 __pycache__/
 *.py[cod]
-node_modules/
 .DS_Store
-/tmp/
-*.html
-!examples/*.html
-.review-qa/
