@@ -29,7 +29,6 @@ CAPTION_STYLES = {
 }
 
 
-
 @dataclass(frozen=True)
 class Edge:
     source: int
@@ -40,7 +39,7 @@ class Edge:
 @dataclass(frozen=True)
 class Slot:
     caption: str
-    label: str
+    label: str | None
     nodes: dict[int, str]
     edge_hot: bool
 
@@ -125,7 +124,7 @@ def timeline(active: list[Stage], sequence: list[Stage], demo: Edge | None) -> l
     if failing is not None:
         failure = failure_return(active, sequence, failing)
         target = failure.target
-        slots.append(Slot(f"「{failing.title}」未通过，回到「{target.title}」", "未通过", {demo.source: "failed"}, True))
+        slots.append(Slot(f"「{failing.title}」未通过，回到「{target.title}」", None, {demo.source: "failed"}, True))
         enter(target, f"在「{target.title}」修正问题", hot=True)
         for stage in [*failure.through, failing]:
             enter(stage, f"{'重新进入' if active.index(stage) in passed else '进入'}「{stage.title}」")
@@ -216,7 +215,7 @@ def flow_html(
     )
     path_items: list[str] = []
     for slot in slots:
-        if slot.label == "未通过":
+        if slot.label is None:
             path_items[-1] += "（未通过）"
         else:
             path_items.append(slot.label)

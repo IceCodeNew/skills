@@ -405,6 +405,10 @@ class EditorTest(TestCase):
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
         self.assertNotIn("script-src", headers["Content-Security-Policy"])
 
+    def test_preview_treats_a_failure_label_as_an_ordinary_stage_title(self):
+        self.server.post("stage", self.stage_form("requirements", title="未通过"))
+        self.assertIn("演示路径：未通过 → 方案设计", self.server.page()[1])
+
     def test_preview_shows_every_enabled_stage(self):
         _, page = self.server.page()
 
