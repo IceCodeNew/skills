@@ -12,7 +12,7 @@ Personal skills for LLM agents. One directory holds one skill, and the `SKILL.md
 
 ## System prompt
 
-[`system-prompt.md`](system-prompt.md) holds the global rules every session starts with, written in Chinese: architecture and interfaces, comments, tests, commits, deliverables, and language and writing. A project's explicit requirements, such as its AGENTS.md, CI, and lint configuration, override these rules. Where a skill's instructions conflict with these rules, these rules win.
+[`system-prompt.md`](system-prompt.md) holds the global rules every session starts with, written in Chinese: code generation, architecture and interfaces, comments, tests, commits, deliverables, and language and writing. A project's explicit requirements, such as its AGENTS.md, CI, and lint configuration, override these rules. Where a skill's instructions conflict with these rules, these rules win.
 
 ## Use a skill
 
