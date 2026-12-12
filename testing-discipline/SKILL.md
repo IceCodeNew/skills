@@ -11,12 +11,14 @@ Use each requirement to decide what to test and which parts of the design to kee
 
 ## Ablation during development
 
-After each design, implementation or refactoring step, try removing one potentially redundant abstraction or design choice at a time. Focus on choices in the current change, such as a wrapper that only forwards calls. Deleting required behavior just to make a test fail tells you nothing about the design.
+After each design, implementation or refactoring step, run one experiment for each potentially redundant abstraction or design choice, one at a time. Remove only that element, rerun the same tests or walk through the same scenarios, then decide. Changing several elements at once leaves the result ambiguous: a passing run cannot show which removal was safe, and a failing run cannot show which one broke a requirement. Focus on choices in the current change, such as a wrapper that only forwards calls. Deleting required behavior just to make a test fail tells you nothing about the design.
 
 - For a design, walk through the same acceptance scenarios without the proposed element. Check constraints such as compatibility and resource limits even if no tests cover them.
-- For code, start with passing tests. Try the simpler implementation and rerun the affected tests, including intent tests. Keep the requirements and assertions fixed so the comparison measures the change.
+- For code, start from passing tests. Remove one element, rerun the affected tests, including intent tests, and record the result before the next experiment. Keep the requirements and assertions fixed.
 
-Keep the simpler version if it still meets all requirements and constraints. Otherwise restore the element before trying the next removal. Each accepted simplification becomes the starting point for the next experiment.
+Keep the simpler version if it still meets all requirements and constraints. Otherwise restore the element before trying the next removal. Each accepted simplification becomes the baseline for the next experiment, so the intermediate states stay runnable and testable.
+
+An element still counts as present only while something uses it. When one removal deletes a factory, a class it instantiated becomes unreachable in the same step, so remove both together and note that the second removal depends on the first.
 
 ## Which tests to write
 
