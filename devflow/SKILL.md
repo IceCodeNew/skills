@@ -39,6 +39,7 @@ devflow 为当前 git 仓库建立一套开发流程，让以后的每个会话�
 | --- | --- | --- | --- |
 | 本地分支 `_local/devflow` | 流程目录的历史版本。每个版本是一个用 age 加密的 tar 包 | 是 | 否。pre-push 钩子拒绝推送 |
 | `<git 公共目录>/devflow/workflow/` | 流程目录（工作副本）：`flow.json`、各环节的 `STAGE.md` 和插件 | 否 | 否。位于 `.git` 内，不属于任何提交 |
+| `<git 公共目录>/devflow/published/` | 入口文件引用的说明和插件副本。只编辑 `workflow/` 下的文件 | 否 | 否 |
 | `<git 公共目录>/devflow/AGENTS.md` | 入口文件：由 `save` 根据流程目录生成，供会话读取，其中写有修改流程的命令 | 否 | 否 |
 | age 身份文件，默认 `~/.config/devflow/age-identity.txt` | 解密用的私钥。同一台机器上的所有仓库可以共用一个 | 否 | 否。不要放进任何仓库 |
 | 仓库根目录的 `AGENTS.md`（有 `CLAUDE.md` 时也包括它）中的指引块 | 让会话读取入口文件的固定文字，不含流程内容 | 否 | 是，随项目提交 |

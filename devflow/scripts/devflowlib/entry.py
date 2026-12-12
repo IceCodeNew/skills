@@ -16,7 +16,9 @@ RULE_WITH_TYPES = (
 TaskPath = tuple[Route | None, list[Stage]]
 
 
-def render_entry(directory: Path, entry_file: Path, flow: Flow, cli: Path, format_reference: Path) -> str:
+def render_entry(
+    directory: Path, editable: Path, entry_file: Path, flow: Flow, cli: Path, format_reference: Path
+) -> str:
     active = enabled(flow.stages)
     types = task_types(flow)
     paths: list[TaskPath] = list(types) or [(None, active)]
@@ -24,9 +26,9 @@ def render_entry(directory: Path, entry_file: Path, flow: Flow, cli: Path, forma
     lines = [
         "# 本项目的开发流程",
         "",
-        f"本文件由 devflow 根据流程目录 `{directory}` 生成，只存在于本机。"
+        f"本文件由 devflow 根据流程目录 `{editable}` 生成，只存在于本机。"
         "不要直接修改本文件，也不要把本文件或流程目录中的内容写进仓库中被跟踪的文件。"
-        f"修改流程时，编辑流程目录中的文件后运行 `python3 {script} save`；"
+        f"修改流程时，只编辑上述流程目录。下方各环节列出的是已生效的副本。编辑后运行 `python3 {script} save`；"
         f"需要在网页上预览和调整流程时，在后台运行 `python3 {script} serve`。"
         f"流程目录中各文件的格式和校验规则见 `{format_reference}`。",
         "",

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from . import guard, pointer, store, templates, workflow
 from .skillfiles import CLI, FORMAT_REFERENCE
@@ -23,31 +25,52 @@ class InitResult:
     created_identity: bool
 
 
-def expected_entry(repo: Repo) -> str:
-    flow = workflow.load_flow(repo.workflow_dir)
-    return render_entry(repo.workflow_dir, repo.entry_file, flow, CLI, FORMAT_REFERENCE)
+def published_path(repo: Repo, packed: bytes) -> Path:
+    return repo.data_dir / "published" / hashlib.sha256(packed).hexdigest()
 
 
-def write_entry(repo: Repo) -> None:
-    text = expected_entry(repo)
-    staging = repo.entry_file.with_name(repo.entry_file.name + ".tmp")
-    staging.write_text(text, encoding="utf-8")
-    staging.replace(repo.entry_file)
+def expected_entry(repo: Repo, published: Path) -> str:
+    flow = workflow.load_flow(published)
+    return render_entry(published, repo.workflow_dir, repo.entry_file, flow, CLI, FORMAT_REFERENCE)
+
+
+def entry_matches(repo: Repo) -> bool:
+    packed = store.pack(repo.workflow_dir)
+    published = published_path(repo, packed)
+    return (
+        published.is_dir()
+        and store.pack(published) == packed
+        and repo.entry_file.is_file()
+        and repo.entry_file.read_text(encoding="utf-8") == expected_entry(repo, published)
+    )
 
 
 def save(repo: Repo) -> SaveResult:
-    found = workflow.problems(repo.workflow_dir)
-    if found:
-        return SaveResult(status="invalid", problems=found)
-    keys = store.read_keys(repo)
-    store.require_identity(keys)
-    write_entry(repo)
+    if not repo.workflow_dir.is_dir():
+        raise DevflowError("没有流程工作副本。先运行 init 或 load。")
     packed = store.pack(repo.workflow_dir)
-    parent = store.tip(repo)
-    if parent is not None and store.read_snapshot(repo, parent, keys) == packed:
-        return SaveResult(status="unchanged", problems=[])
-    store.write_snapshot(repo, packed, keys, parent)
-    return SaveResult(status="saved", problems=[])
+    published = published_path(repo, packed)
+    with TemporaryDirectory(dir=repo.data_dir) as tmp:
+        candidate = Path(tmp) / "workflow"
+        store.unpack(packed, candidate)
+        found = [error.replace(str(candidate), str(repo.workflow_dir)) for error in workflow.problems(candidate)]
+        if found:
+            return SaveResult(status="invalid", problems=found)
+        keys = store.read_keys(repo)
+        store.require_identity(keys)
+        parent = store.tip(repo)
+        changed = parent is None or store.read_snapshot(repo, parent, keys) != packed
+        if changed:
+            store.write_snapshot(repo, packed, keys, parent)
+        published.parent.mkdir(mode=0o700, exist_ok=True)
+        if published.is_dir() and store.pack(published) != packed:
+            published.rename(Path(tmp) / "damaged")
+        if not published.exists():
+            candidate.rename(published)
+        staging = Path(tmp) / "entry"
+        staging.write_text(expected_entry(repo, published), encoding="utf-8")
+        staging.replace(repo.entry_file)
+    return SaveResult(status="saved" if changed else "unchanged", problems=[])
 
 
 def init(repo: Repo, identity: Path) -> InitResult:
@@ -114,7 +137,7 @@ def status(repo: Repo) -> list[str]:
     entry_stale = (
         repo.workflow_dir.is_dir()
         and not found
-        and (not repo.entry_file.is_file() or repo.entry_file.read_text(encoding="utf-8") != expected_entry(repo))
+        and not entry_matches(repo)
     )
     if entry_stale:
         lines.append(

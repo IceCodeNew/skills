@@ -701,6 +701,36 @@ class StatusTest(TestCase):
 
 
 class SaveTest(TestCase):
+    def test_rejected_plugin_edits_leave_readers_on_the_saved_instructions(self):
+        self.project.init()
+        plugin = self.project.workflow / "stages/testing/plugins/database.md"
+        plugin.parent.mkdir(exist_ok=True)
+        plugin.write_text("# 测试数据库\n使用本地数据库。\n")
+        self.project.devflow("save")
+        section = self.project.entry_section("测试")
+        published = Path(re.search(r"`([^`]+/database.md)`", section)[1])
+
+        plugin.write_text("# 测试数据库\n连接 {{主机}}。\n")
+        result = self.project.devflow("save", check=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(published.read_text(), "# 测试数据库\n使用本地数据库。\n")
+        plugin.unlink()
+        self.assertTrue(published.is_file())
+
+    def test_snapshot_failure_keeps_the_active_entry_and_previous_revision(self):
+        self.project.init()
+        previous = self.project.entry()
+        flow = self.project.workflow / "flow.json"
+        flow.write_text(flow.read_text().replace('"confirm": true', '"confirm": false', 1))
+        lock = self.project.path / ".git/refs/heads/_local/devflow.lock"
+        lock.touch()
+        result = self.project.devflow("save", check=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.project.entry(), previous)
+        self.assertEqual(self.project.snapshot_count(), 1)
+
     def test_save_without_changes_adds_no_snapshot(self):
         self.project.init()
 
