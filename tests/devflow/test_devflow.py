@@ -717,6 +717,16 @@ class RemoteBuildTest(TestCase):
 
 
 class AddPluginTest(TestCase):
+    def test_repeated_template_additions_can_go_beyond_two_digits(self):
+        self.project.init()
+        plugins = self.project.workflow / "stages/testing/plugins"
+        plugins.mkdir(exist_ok=True)
+        (plugins / "services.md").touch()
+        for number in range(2, 100):
+            (plugins / f"services-{number}.md").touch()
+        self.project.devflow("add-plugin", "--stage", "testing", "--template", "testing/services.md")
+        self.assertTrue((plugins / "services-100.md").is_file())
+
     def test_template_added_from_the_command_line_lands_in_the_stage(self):
         self.project.init()
 

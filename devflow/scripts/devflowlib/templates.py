@@ -54,9 +54,9 @@ def add_plugin_from_template(directory: Path, stage_id: str, key: str) -> str:
         raise DevflowError(f"环节 {stage_id} 没有插件模板 {key}。")
     stem = template.path.stem
     existing = {plugin.name for plugin in plugins(directory, stage_id)}
-    name = next(
-        candidate
-        for candidate in [f"{stem}.md", *(f"{stem}-{n}.md" for n in range(2, 100))]
-        if candidate not in existing
-    )
+    name = f"{stem}.md"
+    number = 2
+    while name in existing:
+        name = f"{stem}-{number}.md"
+        number += 1
     return create_plugin(directory, stage_id, name, template.path.read_text(encoding="utf-8"))
