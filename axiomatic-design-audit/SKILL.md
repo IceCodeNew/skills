@@ -1,6 +1,6 @@
 ---
 name: axiomatic-design-audit
-description: "Audits how far a change spreads through a codebase with MIT axiomatic design: maps functional requirements to design parameters, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. Use when judging how coupled or modular a project is, or before planning a refactor of a tangled codebase. Not for code style or line-level code review."
+description: "Audits how far a change spreads through a codebase with MIT axiomatic design. Maps functional requirements to design parameters, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. Use when judging how coupled or modular a project is, or before planning a refactor of a tangled codebase. Not for code style or line-level code review."
 when_to_use: "公理设计, 设计矩阵, 耦合度, 模块化程度, 好不好重构, 重构前评估, 改一处崩三处, 牵一发动全身, 改动扩散, axiomatic design, design matrix, design-matrix check, how coupled, coupling audit, modularity, refactorability, change propagation, before refactoring, tangled codebase"
 dispatch_intent: "Coupling or modularity audit, change propagation, axiomatic design matrix, pre-refactor assessment of a tangled codebase"
 ---
@@ -35,7 +35,7 @@ Keep each FR paired with its DP when reordering. For each off-diagonal mark at (
 5. Fill the matrix from code evidence, not from impressions. For each pair, ask whether a change to DPj forces a recheck of FRi. Treat imports, shared state, shared schemas, and callbacks as evidence. Mark a cell `?` when the evidence does not settle it.
 6. Check the graph for cycles. If it has none, reorder the pairs in topological order.
 7. Classify the design with the verdict table. List each mark above the diagonal as one coupling, with its mechanism and its severity.
-8. On request, propose one refactor move per coupling. Prefer the smallest move that clears the mark: invert the dependency, split a DP that serves two FRs, or merge two DPs that depend on each other.
+8. On request, propose one refactor move per coupling. Prefer the smallest move that clears the mark. Invert the dependency, split a DP that serves two FRs, or merge two DPs that depend on each other.
 
 ## Example
 
@@ -75,7 +75,7 @@ Omit the Couplings section for an uncoupled or decoupled verdict. Omit the Unset
 
 ## Read the result with care
 
-- The FR list sets the value of the whole audit. A matrix built on missing or invented FRs looks precise and says nothing. Present the FR and DP lists for human confirmation before you trust the matrix, and fix the lists first when they are wrong.
+- The FR list sets the value of the whole audit. A matrix built on missing or invented FRs looks precise and says nothing. Present the FR and DP lists for human confirmation before you trust the matrix. Fix the lists first when they are wrong.
 - An integration FR is exempt from the diagonal test. An FR that assembles the parts into the working product depends on every DP by definition. Keep it as the last row, and do not count its marks as couplings.
 - Intentional fan-in is not coupling. Several guards on one action, such as approval gates and policy checks before a send or a charge, can be a deliberate safety design. Check instead that each guard is configurable, replaceable, and testable on its own.
 - Some designs resist the matrix. Type erasure, plugin registries, and runtime dispatch can fill a matrix with marks while a stable contract contains the real propagation. Report the matrix as evidence about change propagation, not as a score.

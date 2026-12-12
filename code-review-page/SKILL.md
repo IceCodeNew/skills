@@ -70,7 +70,7 @@ For Go, always invoke `use-modern-go`. Resolve the module's Go version and run t
 
 Continue without waiting for a reply when phase 2 work remains. Run matching audits and verify the proposed simplifications behind medium- and high-impact findings. Keep audits read-only. Do not build, run tests or load project configuration that executes code merely to produce a review.
 
-For an ablation experiment, use a disposable worktree at the captured head. A worktree does not isolate permissions. Execute project code only with explicit authorization for that revision or in a sandbox without credentials, network access or writes outside the sandbox. Otherwise keep the comparison static and label it as such.
+For an ablation experiment, use a disposable worktree at the captured head. A worktree does not isolate permissions. Execute project code only with explicit authorization for that revision. Alternatively, use a sandbox without credentials, network access or writes outside it. Otherwise keep the comparison static and label it as such.
 
 When execution is permitted, run the narrowest relevant check before and after removing one abstraction. Use existing toolchains and cached dependencies. Record both outcomes. A failing baseline or missing dependency leaves the result inconclusive. Remove the temporary worktree after the experiment.
 
