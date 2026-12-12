@@ -835,6 +835,27 @@ class SyncTest(TestCase):
         self.assertEqual(text.count("<!-- devflow:begin -->"), 1)
         self.assertIn("devflow/AGENTS.md", text)
 
+    def test_default_sync_reaches_the_claude_project_directory(self):
+        self.project.init()
+        rules = self.project.path / ".claude/CLAUDE.md"
+        rules.parent.mkdir()
+        rules.write_text("项目规则\n")
+        self.project.devflow("sync")
+        self.assertIn("<!-- devflow:begin -->", rules.read_text())
+        self.assertIn(f"{rules}（已写入）", self.project.status())
+
+    def test_default_sync_rejects_external_links_before_writing_any_target(self):
+        self.project.init()
+        shared = self.project.base / "shared.md"
+        shared.write_text("shared\n")
+        (self.project.path / "CLAUDE.md").symlink_to(shared)
+        result = self.project.devflow("sync", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.project.path / "AGENTS.md").exists())
+        self.assertEqual(shared.read_text(), "shared\n")
+        self.project.devflow("sync", "--file", shared)
+        self.assertIn("<!-- devflow:begin -->", shared.read_text())
+
     def test_sync_writes_the_repository_agents_md_by_default(self):
         self.project.init()
 

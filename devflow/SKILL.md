@@ -42,7 +42,7 @@ devflow 为当前 git 仓库建立一套开发流程，让以后的每个会话�
 | `<git 公共目录>/devflow/published/` | 入口文件引用的说明和插件副本。只编辑 `workflow/` 下的文件 | 否 | 否 |
 | `<git 公共目录>/devflow/AGENTS.md` | 入口文件：由 `save` 根据流程目录生成，供会话读取，其中写有修改流程的命令 | 否 | 否 |
 | age 身份文件，默认 `~/.config/devflow/age-identity.txt` | 解密用的私钥。同一台机器上的所有仓库可以共用一个 | 否 | 否。不要放进任何仓库 |
-| 仓库根目录的 `AGENTS.md`（有 `CLAUDE.md` 时也包括它）中的指引块 | 让会话读取入口文件的固定文字，不含流程内容 | 否 | 是，随项目提交 |
+| 仓库根目录的 `AGENTS.md`及已有的 `CLAUDE.md`、`.claude/CLAUDE.md`中的指引块 | 让会话读取入口文件的固定文字，不含流程内容 | 否 | 是，随项目提交 |
 
 ## 命令
 
@@ -61,7 +61,7 @@ python3 <本技能目录>/scripts/devflow.py <命令>
 | `add-plugin --stage <环节 id> --template <模板>` | 把插件模板复制到该环节的插件目录，文件名沿用模板的文件名 |
 | `load [--rev <版本>] [--force]` | 把流程分支上的某个版本恢复到流程目录，并作为新版本保存 |
 | `guard` | 重新安装推送保护钩子 |
-| `sync [--file <说明文件>]` | 在仓库根目录的 `AGENTS.md` 中写入指引块，根目录有 `CLAUDE.md` 时同时写入它；`--file` 改为写入指定的文件。写入的文件记录下来供 `status` 检查，重复运行不会重复写入 |
+| `sync [--file <说明文件>]` | 在仓库根目录的 `AGENTS.md` 中写入指引块，同时更新已有的 `CLAUDE.md` 和 `.claude/CLAUDE.md`；`--file` 改为写入指定的文件。写入的文件记录下来供 `status` 检查，重复运行不会重复写入 |
 
 ## 初始化
 
@@ -184,9 +184,11 @@ python3 <本技能目录>/scripts/devflow.py <命令>
 
 ## 同步到 agent 说明文件
 
-`sync` 在仓库根目录的 `AGENTS.md` 中写入一段固定的指引块；根目录有 `CLAUDE.md` 时同时写入它，因为项目有 `CLAUDE.md` 时，Claude Code 默认不读取 `AGENTS.md`。指引块要求会话在开始任务前检查 `<git 公共目录>/devflow/AGENTS.md`，存在时读取并按它的要求处理任务。指引块不含流程内容，所以修改流程后不需要再次运行 `sync`。
+`sync` 在仓库根目录的 `AGENTS.md` 中写入一段固定的指引块；同时更新已有的 `CLAUDE.md` 和 `.claude/CLAUDE.md`，因为项目有 `CLAUDE.md` 时，Claude Code 默认不读取 `AGENTS.md`。指引块要求会话在开始任务前检查 `<git 公共目录>/devflow/AGENTS.md`，存在时读取并按它的要求处理任务。指引块不含流程内容，所以修改流程后不需要再次运行 `sync`。
 
-这些文件是仓库中被跟踪的文件：
+默认目标通过符号链接指向工作树外时，`sync` 会在写入前停止。只有用户明确指定外部文件时才用 `--file` 写入。
+
+项目说明文件随项目提交。
 
 - 把这次改动单独提交，按本项目的做法合入主分支。合入之前，从主分支新建的工作树中没有指引块，在那里开始的会话读不到流程。
 - 团队成员会看到这段指引，看不到流程内容。在没有初始化 devflow 的机器上，`<git 公共目录>/devflow/AGENTS.md` 不存在，指引块不起作用。

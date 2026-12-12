@@ -83,9 +83,8 @@ def cmd_serve(repo: Repo, args: argparse.Namespace) -> int:
 
 
 def cmd_sync(repo: Repo, args: argparse.Namespace) -> int:
-    files = [args.file] if args.file is not None else pointer.repository_files(repo)
-    for file in files:
-        path = file.expanduser().resolve()
+    files = [args.file.expanduser().resolve()] if args.file is not None else pointer.repository_files(repo)
+    for path in files:
         outcome = pointer.sync_pointer(path)
         pointer.record(repo, path)
         if outcome == "unchanged":
@@ -131,7 +130,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "--file",
         type=Path,
         default=None,
-        help="agent 说明文件；默认是仓库根目录的 AGENTS.md，根目录有 CLAUDE.md 时同时写入 CLAUDE.md",
+        help="agent 说明文件；默认是仓库根目录的 AGENTS.md，同时更新已有的 CLAUDE.md 和 .claude/CLAUDE.md",
     )
     sync.set_defaults(run=cmd_sync)
     return parser.parse_args(argv)

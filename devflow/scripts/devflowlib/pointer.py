@@ -31,11 +31,14 @@ def block_state(path: Path) -> str:
 
 
 def repository_files(repo: Repo) -> list[Path]:
-    files = [repo.top / "AGENTS.md"]
-    # Claude Code loads AGENTS.md only when the project has no CLAUDE.md, so a repository with one gets both.
-    if (repo.top / "CLAUDE.md").is_file():
-        files.append(repo.top / "CLAUDE.md")
-    return files
+    top = repo.top.resolve()
+    targets = [top / "AGENTS.md"]
+    targets.extend(path for path in (top / "CLAUDE.md", top / ".claude/CLAUDE.md") if path.is_file())
+    resolved = list(dict.fromkeys(path.resolve() for path in targets))
+    for path in resolved:
+        if not path.is_relative_to(top) or path.is_relative_to(repo.common_dir):
+            raise DevflowError(f"默认说明文件指向工作树以外或 Git 内部的路径 {path}。请核对后用 --file 指定目标。")
+    return resolved
 
 
 def record(repo: Repo, path: Path) -> None:
