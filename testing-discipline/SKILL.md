@@ -1,15 +1,15 @@
 ---
 name: testing-discipline
-description: "Guides test-first development: intent tests derived from requirements, the red-green loop, a necessity gate for every other test, and real dependencies in place of mocks. Use when writing or changing business code, or when writing or reviewing tests. Not for finding the root cause of a failure or reviewing a whole pull request."
-when_to_use: "写业务代码, 实现需求, 实现功能, 改代码, 修 bug, 写测试, 补测试, 改测试, 评审测试, 意图测试, 端到端测试, 回归测试, 单元测试, 集成测试, 测试驱动, 覆盖率, 不用 mock, implement a feature, write code, change business code, fix a bug, write tests, review tests, intent test, e2e test, regression test, unit test, integration test, TDD, red-green, coverage, replace mocks"
-dispatch_intent: "Implementing a requirement or changing business code, bug fix that needs a regression test, writing or reviewing tests, coverage gaps, replacing mocks with real dependencies"
+description: "Guides test-first development and the ablation pass: intent tests derived from requirements, the red-green loop, a necessity gate for every other test, real dependencies in place of mocks, and removal of abstractions and design the requirements do not need. Use when writing or changing business code, writing or reviewing tests, or reviewing a design for unnecessary abstraction. Not for finding the root cause of a failure or reviewing a whole pull request."
+when_to_use: "写业务代码, 实现需求, 实现功能, 改代码, 修 bug, 写测试, 补测试, 改测试, 评审测试, 意图测试, 端到端测试, 回归测试, 单元测试, 集成测试, 测试驱动, 覆盖率, 不用 mock, 消融实验, 消融, 去除抽象, 简化设计, 过度设计, 不必要的抽象, implement a feature, write code, change business code, fix a bug, write tests, review tests, intent test, e2e test, regression test, unit test, integration test, TDD, red-green, coverage, replace mocks, ablation, ablation pass, unnecessary abstraction, over-engineering, simplify design, remove abstraction"
+dispatch_intent: "Implementing a requirement or changing business code, bug fix that needs a regression test, writing or reviewing tests, coverage gaps, replacing mocks with real dependencies, removing abstractions or design the requirements do not need"
 ---
 
-# Testing Discipline
+# Testing and Ablation Discipline
 
 Load this skill whenever you write or change business code, not only when you edit a test. During development, write the intent test for a requirement before the code that meets it. The test fails until the code meets the requirement and fails again when a later change breaks it, so code that departs from the requirement shows up as a failing test while it is being written.
 
-The global prompt decides *when* each kind of test is written; this skill decides *how*, and which tests are worth writing at all.
+The global prompt decides *when* each kind of test is written; this skill decides *how*, which tests are worth writing at all, and how the ablation pass keeps abstractions and design that the requirements do not need out of the code.
 
 ## Which tests to write
 
@@ -39,9 +39,19 @@ Never compute the expected value the way the code computes it (`expect(add(a, b)
 
 - Red before green. Write the failing test first and watch it fail, then write only enough code to pass it. Don't anticipate future tests or add speculative features.
 - One slice at a time. One seam, one test, one minimal implementation per cycle. Work in vertical slices: each test is a tracer bullet that responds to what the last cycle taught you. Never write all the tests first and then all the implementation — bulk tests verify imagined behavior and commit to a test structure before the implementation is understood.
-- Refactoring is not part of the loop. It belongs to the review stage, not the red-green cycle.
+- Refactoring for style or structure is not part of the loop; it belongs to the review stage. The ablation pass below is different: it is a check inside the loop, run after each slice, not a rewrite at the end.
 - Red-green must be run, not assumed. For a regression test, run it against the unfixed code in an isolated temporary checkout or fixture, then against the fix. A regression test that has only ever been observed passing pins nothing.
 - Negative assertions need a paired positive case. "Output must not contain X" passes forever if X was never emitted under any code version; pair it with a case proving the assertion can fail at all. The same caution applies to any framework where a failing assertion mid-test may not fail the test — confirm with a minimal repro rather than reasoning about it.
+
+## The ablation pass
+
+An abstraction or design element that no requirement needs costs maintenance and hides the behavior that does matter. Code that meets every requirement without it is the better result. Run the pass after each implementation slice in the loop, before the next slice builds on the structure just added.
+
+For each abstraction or design element the change adds or keeps, remove it and rerun the tests and end-to-end tests that cover the path. If every requirement still holds, keep the removal. If any fails, restore the element. Remove one element at a time, so a failure points at the element that caused it.
+
+When a test fails and the element stays, check whether that test asserts a requirement. A test that exists only because the element exists goes with the element; the intent test for the requirement is what keeps a load-bearing element.
+
+Some abstractions are required: an interface the requirement asks for, a seam where a test must supply a real dependency, a type that prevents an invalid state. The pass removes what is unnecessary, not what is load-bearing. When the reason an element must stay is not clear from the code, record it in one line as a comment.
 
 ## Coverage is a diagnostic, not a quota
 
