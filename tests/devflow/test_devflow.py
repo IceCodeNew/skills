@@ -77,6 +77,9 @@ class Project:
     def init(self):
         return self.devflow("init")
 
+    def init_result(self):
+        return self.devflow("init", check=False)
+
     def status(self) -> str:
         return self.devflow("status").stdout.decode()
 
@@ -282,6 +285,17 @@ class PushGuardTest(TestCase):
         self.assertIn("refs/heads/main", self.remote_heads())
 
 
+class UnprotectedRepositoryTest(TestCase):
+    def test_init_fails_and_status_reports_it_when_hooks_live_outside_git(self):
+        self.project.git("config", "core.hooksPath", ".husky")
+
+        result = self.project.init_result()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("core.hooksPath", result.stdout.decode())
+        self.assertRegex(self.project.status(), r"问题：\n(- .*\n)*- 推送保护未安装")
+
+
 class ExistingHookTest(TestCase):
     def test_existing_pre_push_hook_keeps_running(self):
         marker = self.project.base / "hook-ran"
@@ -478,6 +492,18 @@ class StatusTest(TestCase):
         rules.write_text("# 我的规则\n")
 
         self.assertIn(f"{rules}（缺少指引块", self.project.status())
+
+    def test_missing_identity_is_named_and_status_still_reports_the_rest(self):
+        self.project.init()
+        self.project.identity.rename(self.project.identity.with_name("moved.txt"))
+
+        status = self.project.devflow("status", check=False)
+        save = self.project.devflow("save", check=False)
+
+        self.assertIn("推送保护：已安装", status.stdout.decode())
+        self.assertIn(f"身份文件 {self.project.identity} 不存在", status.stdout.decode())
+        self.assertNotEqual(save.returncode, 0)
+        self.assertIn(f"身份文件 {self.project.identity} 不存在", save.stderr.decode())
 
     def test_status_flags_an_entry_file_that_no_longer_matches(self):
         self.project.init()

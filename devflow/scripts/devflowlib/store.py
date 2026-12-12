@@ -56,6 +56,21 @@ def read_keys(repo: Repo) -> Keys:
     return Keys(identity=Path(identity), recipient=recipient)
 
 
+def identity_problem(keys: Keys) -> str | None:
+    if keys.identity.is_file():
+        return None
+    return (
+        f"身份文件 {keys.identity} 不存在，无法解密流程分支上的版本，也无法保存新版本。"
+        "找回该文件后重试；找不回时，按 SKILL.md 常见问题中的“需要重新初始化”处理。"
+    )
+
+
+def require_identity(keys: Keys) -> None:
+    problem = identity_problem(keys)
+    if problem is not None:
+        raise DevflowError(problem)
+
+
 def pack(directory: Path) -> bytes:
     buffer = io.BytesIO()
     files = sorted(
@@ -97,6 +112,7 @@ def encrypt(repo: Repo, data: bytes, keys: Keys) -> bytes:
 
 
 def decrypt(repo: Repo, data: bytes, keys: Keys) -> bytes:
+    require_identity(keys)
     return run(["age", "--decrypt", "--identity", str(keys.identity)], repo.top, input=data)
 
 

@@ -38,6 +38,7 @@ def save(repo: Repo) -> SaveResult:
     if found:
         return SaveResult(status="invalid", problems=found)
     keys = store.read_keys(repo)
+    store.require_identity(keys)
     write_entry(repo)
     packed = store.pack(repo.workflow_dir)
     parent = store.tip(repo)
@@ -99,8 +100,11 @@ def status(repo: Repo) -> list[str]:
     keys = store.read_keys(repo)
     lines.append(f"流程分支：{BRANCH_NAME}，共 {history.count} 个版本，最近保存于 {history.last_saved}")
     found = workflow.problems(repo.workflow_dir) if repo.workflow_dir.is_dir() else []
+    identity_problem = store.identity_problem(keys)
     if not repo.workflow_dir.is_dir():
         lines.append(f"工作副本：{repo.workflow_dir} 不存在。运行 load 恢复。")
+    elif identity_problem is not None:
+        lines.append(f"工作副本：{repo.workflow_dir}，缺少身份文件，无法与流程分支比较")
     elif has_unsaved_changes(repo):
         lines.append(f"工作副本：{repo.workflow_dir}，有未保存的修改。运行 save 保存。")
     else:
@@ -127,7 +131,10 @@ def status(repo: Repo) -> list[str]:
         lines.append(f"推送保护：已安装（{state.hook}）")
     else:
         lines.append(f"推送保护：未安装。{state.reason}")
+        found.append(f"推送保护未安装：{state.reason}")
     lines.append(f"加密：age，身份文件 {keys.identity}")
+    if identity_problem is not None:
+        found.append(identity_problem)
     lines.append("问题：无" if not found else "问题：")
     lines += [f"- {problem}" for problem in found]
     return lines

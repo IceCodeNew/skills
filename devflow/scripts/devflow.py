@@ -20,9 +20,10 @@ def cmd_init(repo: Repo, args: argparse.Namespace) -> int:
     print(f"身份文件：{result.identity}（{origin}）。备份这个文件，不要放进任何仓库；丢失后，流程分支上的历史版本无法解密。")
     if result.guard.installed:
         print(f"推送保护：已安装（{result.guard.hook}）")
-    else:
-        print(f"推送保护：未安装。{result.guard.reason}")
-    return 0
+        return 0
+    print(f"推送保护：未安装。{result.guard.reason}")
+    print("流程已加密保存，但在安装推送保护之前，推送流程分支不会被拒绝。")
+    return 1
 
 
 def cmd_add_plugin(repo: Repo, args: argparse.Namespace) -> int:
