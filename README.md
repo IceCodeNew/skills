@@ -8,7 +8,7 @@ Personal skills for LLM agents. One directory holds one skill, and the `SKILL.md
 |---|---|
 | `axiomatic-design-audit/` | Audits a codebase with MIT axiomatic design: extracts functional requirements, maps each one to a design parameter, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. |
 | [`code-review-page/`](code-review-page/SKILL.md) | Extends [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) with language-specific reviews, Chinese explanations and English findings. Uses the upstream HTML page and its PR comment export unchanged. |
-| `testing-discipline/` | Guides development with tests from the first line of business code: an intent test for each requirement, written before the code that meets it, and any other test only when it guards against a credible regression, never solely to raise coverage. Covers seams, expected values, the red-green loop, and real dependencies in place of mocks. Also runs the ablation pass, which removes abstractions and design the requirements do not need. |
+| [`testing-discipline/`](testing-discipline/SKILL.md) | Guides test-first development with intent tests and real dependencies. After each design, implementation or refactoring step, try removing one abstraction at a time and check that the simpler version still meets the requirements. |
 
 ## System prompt
 
