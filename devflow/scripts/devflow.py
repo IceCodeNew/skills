@@ -83,13 +83,15 @@ def cmd_serve(repo: Repo, args: argparse.Namespace) -> int:
 
 
 def cmd_sync(repo: Repo, args: argparse.Namespace) -> int:
-    path = args.file.expanduser().resolve()
-    outcome = pointer.sync_pointer(path)
-    pointer.record(repo, path)
-    if outcome == "unchanged":
-        print(f"{path} 中已有读取流程的指引，没有修改。")
-    else:
-        print(f"已在 {path} 中写入读取流程的指引。")
+    files = [args.file] if args.file is not None else pointer.repository_files(repo)
+    for file in files:
+        path = file.expanduser().resolve()
+        outcome = pointer.sync_pointer(path)
+        pointer.record(repo, path)
+        if outcome == "unchanged":
+            print(f"{path} 中已有读取流程的指引，没有修改。")
+        else:
+            print(f"已在 {path} 中写入读取流程的指引。")
     return 0
 
 
@@ -125,7 +127,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     serve.set_defaults(run=cmd_serve)
 
     sync = commands.add_parser("sync", help="在 agent 说明文件中写入读取本流程的指引")
-    sync.add_argument("--file", type=Path, required=True, help="agent 说明文件，例如 ~/.claude/CLAUDE.md")
+    sync.add_argument(
+        "--file",
+        type=Path,
+        default=None,
+        help="agent 说明文件；默认是仓库根目录的 AGENTS.md，根目录有 CLAUDE.md 时同时写入 CLAUDE.md",
+    )
     sync.set_defaults(run=cmd_sync)
     return parser.parse_args(argv)
 

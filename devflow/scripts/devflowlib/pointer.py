@@ -30,6 +30,14 @@ def block_state(path: Path) -> str:
     return "missing"
 
 
+def repository_files(repo: Repo) -> list[Path]:
+    files = [repo.top / "AGENTS.md"]
+    # Claude Code loads AGENTS.md only when the project has no CLAUDE.md, so a repository with one gets both.
+    if (repo.top / "CLAUDE.md").is_file():
+        files.append(repo.top / "CLAUDE.md")
+    return files
+
+
 def record(repo: Repo, path: Path) -> None:
     top = repo.top.resolve()
     # A file inside the worktree is stored relative to it, so each linked worktree checks its own copy.

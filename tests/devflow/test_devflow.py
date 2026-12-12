@@ -734,6 +734,24 @@ class SyncTest(TestCase):
         self.assertEqual(text.count("<!-- devflow:begin -->"), 1)
         self.assertIn("devflow/AGENTS.md", text)
 
+    def test_sync_writes_the_repository_agents_md_by_default(self):
+        self.project.init()
+
+        self.project.devflow("sync")
+
+        self.assertIn("devflow/AGENTS.md", (self.project.path / "AGENTS.md").read_text())
+        self.assertFalse((self.project.path / "CLAUDE.md").exists())
+        self.assertIn(f"指引块：{self.project.path / 'AGENTS.md'}（已写入）", self.project.status())
+
+    def test_sync_also_writes_claude_md_when_the_repository_has_one(self):
+        self.project.init()
+        (self.project.path / "CLAUDE.md").write_text("# 项目规则\n")
+
+        self.project.devflow("sync")
+
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            self.assertIn("devflow/AGENTS.md", (self.project.path / name).read_text())
+
     def test_each_worktree_checks_its_own_pointer_file(self):
         self.project.init()
         self.project.devflow("sync", "--file", self.project.path / "AGENTS.md")
