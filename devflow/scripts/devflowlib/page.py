@@ -12,7 +12,7 @@ from .preview import render_preview
 from .skillfiles import ASSETS
 from .store import History
 from .templates import plugin_templates
-from .workflow import Flow, Route, Stage, plugins, stage_doc
+from .workflow import Flow, Stage, plugins, stage_doc
 
 MESSAGES = {
     "saved": ("ok", "已保存：修改已加密提交到本地分支，入口文件已更新。"),
@@ -31,14 +31,6 @@ class PageInput:
     revision: str
     guard: GuardState
     query: Mapping[str, str]
-
-    @property
-    def stages(self) -> list[Stage]:
-        return self.flow.stages
-
-    @property
-    def routes(self) -> list[Route]:
-        return self.flow.routes
 
     @property
     def selected(self) -> str | None:
@@ -80,7 +72,7 @@ def _post_fields(page: PageInput, stage_id: str) -> str:
 
 def _stage_checks(page: PageInput, chosen: list[str]) -> str:
     boxes = []
-    for stage in page.stages:
+    for stage in page.flow.stages:
         note = "" if stage.enabled else "（已停用）"
         checked = " checked" if stage.id in chosen else ""
         boxes.append(
@@ -98,7 +90,7 @@ def routes_html(page: PageInput) -> str:
         "新会话先判断任务属于哪一类，再只经过这类任务勾选的环节，顺序与环节设置一致。"
         "不设任务类型时，所有任务经过全部启用的环节。</p>",
     ]
-    for route in page.routes:
+    for route in page.flow.routes:
         parts.append(
             f'<form method="post" action="route" class="stage-form" id="route-{escape(route.id)}">'
             f'<input type="hidden" name="route" value="{escape(route.id)}">{_revision_field(page)}'
@@ -130,7 +122,7 @@ def settings_html(page: PageInput) -> str:
         '<p class="hint">取消“启用”即可去掉用不着的环节，说明和插件会保留，之后可以重新启用。'
         "点击环节名称编辑它的说明和插件。</p>",
     ]
-    for number, stage in enumerate(page.stages, 1):
+    for number, stage in enumerate(page.flow.stages, 1):
         count = len(plugins(page.workflow_dir, stage.id))
         off = "" if stage.enabled else " off"
         parts.append(
@@ -141,7 +133,7 @@ def settings_html(page: PageInput) -> str:
             f'<span class="muted">说明与插件（{count}）</span></div>'
             '<div class="fields">'
             f'<label class="field">名称<input type="text" name="title" value="{escape(stage.title)}" required maxlength="40"></label>'
-            f'<label class="field">未通过时回到<select name="on_failure">{_failure_options(page.stages, stage)}</select></label>'
+            f'<label class="field">未通过时回到<select name="on_failure">{_failure_options(page.flow.stages, stage)}</select></label>'
             f'<label class="field wide">简介<input type="text" name="summary" value="{escape(stage.summary)}" maxlength="160"></label>'
             f'<label class="check"><input type="checkbox" name="enabled"{" checked" if stage.enabled else ""}> 启用这个环节</label>'
             f'<label class="check"><input type="checkbox" name="confirm"{" checked" if stage.confirm else ""}> 完成后等待用户确认</label>'
@@ -235,7 +227,7 @@ def render_page(page: PageInput) -> str:
     carried = {"stage": page.selected} if page.selected else {}
     preview = render_preview(page.flow, page.workflow_dir, page.query, _stage_link, carried)
     css = (ASSETS / "page.css").read_text(encoding="utf-8")
-    selected = next((s for s in page.stages if s.id == page.selected), None)
+    selected = next((s for s in page.flow.stages if s.id == page.selected), None)
     guard_note = "推送保护已安装，推送该分支会被拒绝。" if page.guard.installed else ""
     side = editor_html(page, selected) if selected else settings_html(page)
     if page.history is None:
