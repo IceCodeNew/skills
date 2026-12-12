@@ -610,6 +610,18 @@ class TaskTypeEditorTest(TestCase):
             page,
         )
 
+    def test_preview_follows_a_failure_back_to_a_stage_the_task_type_skips(self):
+        push_only = {"id": "push", "title": "只推送", "summary": "推送已提交的改动", "stages": ["ci", "delivery"]}
+        set_routes(self.project, [FEATURE, PR_REVIEW, push_only])
+        self.project.devflow("save")
+
+        _, page = self.server.page("?route=push&fail=ci")
+
+        self.assertIn(
+            "演示路径：推送与流水线监控（未通过） → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 → 完成",
+            page,
+        )
+
 
 class PluginFileTest(TestCase):
     def test_plugin_file_written_by_hand_is_listed_after_save(self):

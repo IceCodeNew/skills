@@ -3,7 +3,7 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
-from .workflow import Flow, Route, Stage, enabled, failure_target, plugins, stage_doc, task_types
+from .workflow import Flow, Route, Stage, enabled, failure_return, failure_target, plugins, stage_doc, task_types
 
 RULE_WITHOUT_TYPES = (
     "修改代码、配置或文档的任务，按下表的顺序经过各个环节；只回答问题、不修改文件的任务不使用本流程。"
@@ -118,10 +118,8 @@ def _on_failure(paths: list[TaskPath], active: list[Stage], stage: Stage, target
     for route, sequence in paths:
         if stage not in sequence:
             continue
-        # A return to a stage this task type skips brings back every enabled stage between the two.
-        path = sequence if target in sequence else active
-        stages = path[path.index(target) + 1 : path.index(stage)]
-        between.append((route, tuple(s.title for s in stages)))
+        failure = failure_return(active, sequence, stage)
+        between.append((route, tuple(s.title for s in failure.through)))
     groups = _group(between)
     if len(groups) == 1:
         (titles, _), = groups

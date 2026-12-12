@@ -215,6 +215,15 @@ main.layout {
   font-weight: 600;
 }
 
+.node.skip {
+  border-style: dashed;
+}
+
+.node.skip .node-body,
+.node.skip .step {
+  opacity: 0.55;
+}
+
 .node h3 {
   margin: 0.1rem 0 0;
   font-size: 1rem;

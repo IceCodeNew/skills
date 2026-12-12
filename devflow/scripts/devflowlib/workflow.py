@@ -38,6 +38,12 @@ class Flow:
 
 
 @dataclass(frozen=True)
+class FailureReturn:
+    target: Stage
+    through: list[Stage]
+
+
+@dataclass(frozen=True)
 class Plugin:
     name: str
     path: Path
@@ -114,6 +120,15 @@ def failure_target(sequence: list[Stage], stage: Stage) -> Stage | None:
         return None
     earlier = sequence[: sequence.index(stage)]
     return next((s for s in earlier if s.id == stage.on_failure), None)
+
+
+def failure_return(active: list[Stage], sequence: list[Stage], stage: Stage) -> FailureReturn | None:
+    target = failure_target(active, stage)
+    if target is None:
+        return None
+    # A return to a stage this task type skips brings back every enabled stage between the two.
+    path = sequence if target in sequence and stage in sequence else active
+    return FailureReturn(target=target, through=path[path.index(target) + 1 : path.index(stage)])
 
 
 def route_stages(flow: Flow, route: Route) -> list[Stage]:

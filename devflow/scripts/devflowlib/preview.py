@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
-from .workflow import Flow, Route, Stage, enabled, failure_target, plugins
+from .workflow import Flow, Route, Stage, enabled, failure_return, failure_target, plugins
 
 STEP_SECONDS = 1.3
 # Share of each slot spent fading, so a stage lights up smoothly instead of blinking.
@@ -52,17 +52,17 @@ class Preview:
 
 
 def render_preview(flow: Flow, workflow_dir: Path, query: Mapping[str, str]) -> Preview:
-    route, active = demo_sequence(flow, query.get("route"))
-    edges = build_edges(active)
-    demo = pick_demo_edge(edges, active, query.get("fail"))
-    slots = timeline(active, demo) if active else []
-    picker = demo_picker(flow, route, active, edges, demo, query.get("stage"))
-    css = flow_css(active, edges, demo, slots) if active else ""
-    return Preview(html=picker + flow_html(workflow_dir, active, edges, demo, slots), css=css)
-
-
-def demo_sequence(flow: Flow, route_id: str | None) -> tuple[Route | None, list[Stage]]:
     active = enabled(flow.stages)
+    route, sequence = demo_sequence(flow, active, query.get("route"))
+    edges = build_edges(active)
+    demo = pick_demo_edge(edges, active, sequence, query.get("fail"))
+    slots = timeline(active, sequence, demo) if sequence else []
+    picker = demo_picker(flow, route, active, sequence, edges, demo, query.get("stage"))
+    css = flow_css(active, edges, demo, slots) if sequence else ""
+    return Preview(html=picker + flow_html(workflow_dir, active, sequence, edges, demo, slots), css=css)
+
+
+def demo_sequence(flow: Flow, active: list[Stage], route_id: str | None) -> tuple[Route | None, list[Stage]]:
     if not flow.routes:
         return None, active
     route = next((r for r in flow.routes if r.id == route_id), flow.routes[0])
@@ -87,36 +87,45 @@ def build_edges(active: list[Stage]) -> list[Edge]:
     return edges
 
 
-def pick_demo_edge(edges: list[Edge], active: list[Stage], choice: str | None) -> Edge | None:
-    if choice == NO_DEMO_FAILURE or not edges:
+def _demo_choices(edges: list[Edge], active: list[Stage], sequence: list[Stage]) -> list[Edge]:
+    return [edge for edge in edges if active[edge.source] in sequence]
+
+
+def pick_demo_edge(edges: list[Edge], active: list[Stage], sequence: list[Stage], choice: str | None) -> Edge | None:
+    choices = _demo_choices(edges, active, sequence)
+    if choice == NO_DEMO_FAILURE or not choices:
         return None
     # A choice left over from another task type falls back to the default demonstration.
     for wanted in (choice, DEFAULT_DEMO_STAGE):
-        chosen = next((edge for edge in edges if active[edge.source].id == wanted), None)
+        chosen = next((edge for edge in choices if active[edge.source].id == wanted), None)
         if chosen is not None:
             return chosen
-    return max(edges, key=lambda edge: edge.source)
+    return max(choices, key=lambda edge: edge.source)
 
 
-def timeline(active: list[Stage], demo: Edge | None) -> list[Slot]:
-    slots = []
-    last_forward = demo.source if demo else len(active) - 1
-    for index in range(last_forward + 1):
-        title = active[index].title
-        slots.append(Slot(f"进入「{title}」", title, {index: "active"}, False))
-    if demo is not None:
-        source, target = active[demo.source].title, active[demo.target].title
-        slots.append(Slot(f"「{source}」未通过，回到「{target}」", "未通过", {demo.source: "failed"}, True))
-        for index in range(demo.target, len(active)):
-            title = active[index].title
-            if index == demo.target:
-                caption = f"在「{title}」修正问题"
-            elif index <= demo.source:
-                caption = f"重新进入「{title}」"
-            else:
-                caption = f"进入「{title}」"
-            slots.append(Slot(caption, title, {index: "active"}, index == demo.target))
-    slots.append(Slot("流程完成", "完成", {index: "done" for index in range(len(active))}, False))
+def timeline(active: list[Stage], sequence: list[Stage], demo: Edge | None) -> list[Slot]:
+    slots: list[Slot] = []
+    passed: set[int] = set()
+
+    def enter(stage: Stage, caption: str, hot: bool = False) -> None:
+        index = active.index(stage)
+        slots.append(Slot(caption, stage.title, {index: "active"}, hot))
+        passed.add(index)
+
+    failing = active[demo.source] if demo else None
+    stop = sequence.index(failing) + 1 if failing else len(sequence)
+    for stage in sequence[:stop]:
+        enter(stage, f"进入「{stage.title}」")
+    if failing is not None:
+        failure = failure_return(active, sequence, failing)
+        target = failure.target
+        slots.append(Slot(f"「{failing.title}」未通过，回到「{target.title}」", "未通过", {demo.source: "failed"}, True))
+        enter(target, f"在「{target.title}」修正问题", hot=True)
+        for stage in [*failure.through, failing]:
+            enter(stage, f"{'重新进入' if active.index(stage) in passed else '进入'}「{stage.title}」")
+        for stage in sequence[stop:]:
+            enter(stage, f"进入「{stage.title}」")
+    slots.append(Slot("流程完成", "完成", {index: "done" for index in sorted(passed)}, False))
     return slots
 
 
@@ -171,14 +180,17 @@ def _tags(active: list[Stage], stage: Stage, workflow_dir: Path) -> str:
     return f'<p class="tags">{"".join(tags)}</p>' if tags else ""
 
 
-def flow_html(workflow_dir: Path, active: list[Stage], edges: list[Edge], demo: Edge | None, slots: list[Slot]) -> str:
-    if not active:
+def flow_html(
+    workflow_dir: Path, active: list[Stage], sequence: list[Stage], edges: list[Edge], demo: Edge | None, slots: list[Slot]
+) -> str:
+    if not sequence:
         return '<p class="hint">这类任务没有启用的环节。</p>'
     parts = ['<div class="flow">']
     for index, stage in enumerate(active):
         summary = f'<p class="summary">{escape(stage.summary)}</p>' if stage.summary else ""
+        skipped = "" if stage in sequence else " skip"
         parts.append(
-            f'<article class="node n{index}"><span class="step">{index + 1}</span>'
+            f'<article class="node n{index}{skipped}"><span class="step">{index + 1}</span>'
             f'<div class="node-body"><h3><a href="?stage={escape(stage.id)}#edit">{escape(stage.title)}</a></h3>'
             f"{summary}{_tags(active, stage, workflow_dir)}</div></article>"
         )
@@ -209,10 +221,16 @@ def _options(options: list[tuple[str, str, bool]]) -> str:
 
 
 def demo_picker(
-    flow: Flow, route: Route | None, active: list[Stage], edges: list[Edge], demo: Edge | None, selected: str | None
+    flow: Flow,
+    route: Route | None,
+    active: list[Stage],
+    sequence: list[Stage],
+    edges: list[Edge],
+    demo: Edge | None,
+    selected: str | None,
 ) -> str:
     failures = [(NO_DEMO_FAILURE, "不演示失败", demo is None)]
-    for edge in edges:
+    for edge in _demo_choices(edges, active, sequence):
         stage = active[edge.source]
         failures.append((stage.id, f"「{stage.title}」未通过", edge == demo))
     route_field = ""
