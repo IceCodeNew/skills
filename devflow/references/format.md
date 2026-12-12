@@ -70,8 +70,8 @@
   {
     "id": "pr-review",
     "title": "评审已有 PR",
-    "summary": "评审、修复并合并已经提交的 PR，或者处理 PR 上的评审意见。",
-    "stages": ["development", "testing", "review", "ci", "delivery"]
+    "summary": "评审已经提交的 PR 并修复问题，或者处理 PR 上的评审意见和合并冲突。",
+    "stages": ["review-input", "development", "testing", "review", "ci", "merge", "delivery"]
   }
 ]
 ```

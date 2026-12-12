@@ -16,15 +16,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "devflow" / "scripts" / "devflow.py"
 BRANCH = "_local/devflow"
-TEMPLATE_TITLES = [
-    "需求澄清",
-    "方案设计",
-    "开发",
-    "测试",
-    "代码评审",
-    "推送与流水线监控",
-    "交付",
-]
+TEMPLATE_STAGES = {
+    "requirements": "需求澄清",
+    "design": "方案设计",
+    "review-input": "评审意见收集",
+    "development": "开发",
+    "testing": "测试",
+    "review": "代码评审",
+    "ci": "推送与流水线监控",
+    "merge": "合并",
+    "delivery": "交付",
+}
+TEMPLATE_TITLES = list(TEMPLATE_STAGES.values())
 
 
 def run(cwd, *args, env, check=True, input=None):
@@ -197,6 +200,14 @@ class InitTest(TestCase):
         headings = re.findall(r"^## \d+\. (.+)$", self.project.entry(), re.MULTILINE)
         self.assertEqual(headings, TEMPLATE_TITLES)
 
+    def test_template_sends_pr_review_tasks_straight_to_review_input(self):
+        self.project.init()
+
+        self.assertRegex(
+            self.project.entry(),
+            r"\| 评审并修复已有 PR \| [^|]+ \| 评审意见收集 → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 合并 → 交付 \|",
+        )
+
     def test_entry_says_where_each_failure_returns(self):
         self.project.init()
 
@@ -332,9 +343,7 @@ class EditorTest(TestCase):
     def stage_form(self, stage, **changes):
         form = {
             "stage": stage,
-            "title": TEMPLATE_TITLES[
-                ["requirements", "design", "development", "testing", "review", "ci", "delivery"].index(stage)
-            ],
+            "title": TEMPLATE_STAGES[stage],
             "summary": "摘要",
             "enabled": "on",
             "on_failure": "",
@@ -491,7 +500,7 @@ class EditorTest(TestCase):
         self.assertEqual(self.project.snapshot_count(), before)
 
 
-ALL_STAGES = ["requirements", "design", "development", "testing", "review", "ci", "delivery"]
+ALL_STAGES = list(TEMPLATE_STAGES)
 
 
 def set_routes(project, routes):

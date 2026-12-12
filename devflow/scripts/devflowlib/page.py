@@ -22,6 +22,8 @@ STEP_SECONDS = 1.3
 # Share of each slot spent fading, so a stage lights up smoothly instead of blinking.
 FADE = 0.12
 NO_DEMO_FAILURE = "none"
+# The failure users most want to see is a red pipeline, so the template's CI stage plays first.
+DEFAULT_DEMO_STAGE = "ci"
 MESSAGES = {
     "saved": ("ok", "已保存：修改已加密提交到本地分支，入口文件已更新。"),
     "unchanged": ("ok", "内容没有变化。"),
@@ -105,8 +107,11 @@ def pick_demo_edge(edges: list[Edge], active: list[Stage], choice: str | None) -
     if choice == NO_DEMO_FAILURE or not edges:
         return None
     # A choice left over from another task type falls back to the default demonstration.
-    chosen = next((edge for edge in edges if active[edge.source].id == choice), None)
-    return chosen or max(edges, key=lambda edge: edge.source)
+    for wanted in (choice, DEFAULT_DEMO_STAGE):
+        chosen = next((edge for edge in edges if active[edge.source].id == wanted), None)
+        if chosen is not None:
+            return chosen
+    return max(edges, key=lambda edge: edge.source)
 
 
 def timeline(active: list[Stage], demo: Edge | None) -> list[Slot]:
