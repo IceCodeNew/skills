@@ -1,0 +1,40 @@
+#!/bin/sh
+# devflow pre-push guard: devflow finds this marker to tell its own hook from one it must chain.
+guarded=refs/heads/_local/devflow
+input=$(cat)
+snapshots=$(git rev-list "$guarded" -- 2>/dev/null)
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+	[ -n "$local_sha" ] || continue
+	# An all-zero object name is a deletion, which publishes nothing.
+	case "$local_sha" in
+	*[!0]*) ;;
+	*) continue ;;
+	esac
+	blocked=no
+	if [ "$local_ref" = "$guarded" ] || [ "$remote_ref" = "$guarded" ]; then
+		blocked=yes
+	fi
+	for snapshot in $snapshots; do
+		if [ "$local_sha" = "$snapshot" ]; then
+			blocked=yes
+		fi
+	done
+	if [ "$blocked" = yes ]; then
+		echo "devflow：已拒绝推送 $local_ref -> $remote_ref。流程分支 $guarded 只保存在本机，不能推送。" >&2
+		exit 1
+	fi
+done <<EOF
+$input
+EOF
+
+chained="$(dirname "$0")/pre-push.devflow-chained"
+if [ -x "$chained" ]; then
+	if [ -n "$input" ]; then
+		printf '%s\n' "$input" | "$chained" "$@"
+	else
+		"$chained" "$@" </dev/null
+	fi
+	exit $?
+fi
+exit 0

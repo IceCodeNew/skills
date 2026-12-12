@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from .gitrepo import DevflowError, Repo
+
+CONFIG_KEY = "devflow.pointer"
+BEGIN = "<!-- devflow:begin -->"
+END = "<!-- devflow:end -->"
+# The same text serves a user-level file and a project file: it resolves the
+# git common directory at read time, so it also works in every linked worktree.
+BODY = (
+    "## 项目开发流程\n"
+    "\n"
+    "在 git 仓库中开始处理任务之前，运行 `git rev-parse --path-format=absolute --git-common-dir`。"
+    "如果输出的目录下存在 `devflow/AGENTS.md`，完整阅读该文件，并按其中的环节推进任务。"
+    "该文件只存在于本机，不要把其中的内容写进仓库中被跟踪的文件。\n"
+)
+
+
+BLOCK = f"{BEGIN}\n{BODY}{END}\n"
+
+
+def has_block(path: Path) -> bool:
+    return path.is_file() and BLOCK in path.read_text(encoding="utf-8")
+
+
+def record(repo: Repo, path: Path) -> None:
+    if str(path) not in repo.config_all(CONFIG_KEY):
+        repo.git("config", "--local", "--add", CONFIG_KEY, str(path))
+
+
+def recorded(repo: Repo) -> list[Path]:
+    return [Path(value) for value in repo.config_all(CONFIG_KEY)]
+
+
+def sync_pointer(path: Path) -> str:
+    block = BLOCK
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    start, end = text.find(BEGIN), text.find(END)
+    if start == -1 and end == -1:
+        separator = "" if not text else ("\n" if text.endswith("\n") else "\n\n")
+        updated = text + separator + block
+    elif start != -1 and end > start:
+        after = text[end + len(END):]
+        updated = text[:start] + block + after.removeprefix("\n")
+    else:
+        raise DevflowError(f"{path} 中的 devflow 标记不成对，先手动修正。")
+    if updated == text:
+        return "unchanged"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(updated, encoding="utf-8")
+    return "written"

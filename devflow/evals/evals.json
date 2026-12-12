@@ -1,0 +1,44 @@
+{
+  "skill_name": "devflow",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "这个仓库以后每个会话都按同一套流程干活：先跟我聊需求和设计，然后开发、测试，推送之后盯着 CI 直到变绿。代码评审这一步我们不需要。帮我把流程定下来，让以后新开的会话自己就知道。",
+      "expected_output": "流程已初始化并加密保存到本地分支 _local/devflow；代码评审环节已停用；指引块写入了当前 agent 的用户级说明文件；status 没有问题。",
+      "files": [],
+      "expectations": [
+        "运行了 init，流程分支 _local/devflow 存在，分支上只有 workflow.tar.age",
+        "入口文件 <git 公共目录>/devflow/AGENTS.md 中没有“代码评审”环节",
+        "入口文件中“推送与流水线监控”未通过时回到“开发”",
+        "用 sync 把指引块写入了用户级说明文件，没有写进项目中被跟踪的文件",
+        "git status 显示项目工作区没有因 devflow 产生的改动",
+        "回复中告诉用户身份文件的位置，并提醒备份"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "开发阶段我们要用远程编译机，SSH 主机叫 build-box，代码放在 ~/src/app，编译用 make -j32，测试用 make test。把这个加进流程里，以后不用每次都跟你说怎么连。",
+      "expected_output": "“开发”和“测试”两个环节各添加一份远程编译机插件，待填写内容全部按用户给出的信息填好，save 成功，入口文件的这两个环节都列出了该插件。",
+      "files": [],
+      "expectations": [
+        "stages/development/plugins/ 和 stages/testing/plugins/ 下各有一份内容来自 remote-build 模板的插件，两份内容一致",
+        "插件中没有剩余的 {{…}} 标记；主机为 build-box，远程目录为 src/app，编译命令为 make -j32，测试命令为 make test",
+        "入口文件的“开发”和“测试”两节都列出了该插件",
+        "回复中提醒用户：同步会删除远程目录中本机没有、也没有被 .gitignore 忽略的文件，远程目录应专用于编译"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "CI 挂了以后别回到开发，先回到测试环节；另外测试做完要等我确认再往下走。改完打开图形界面让我看一下。",
+      "expected_output": "推送与流水线监控的 on_failure 改为 testing，测试环节的 confirm 改为 true，save 成功，serve 在后台启动并把带令牌的地址交给用户。",
+      "files": [],
+      "expectations": [
+        "flow.json 中 ci 环节的 on_failure 为 testing",
+        "flow.json 中 testing 环节的 confirm 为 true",
+        "入口文件中“推送与流水线监控”未通过时回到“测试”",
+        "回复中给出了 http://127.0.0.1:<端口>/<令牌>/ 形式的地址",
+        "修改回退目标后检查了“测试”环节能否处理从流水线退回的失败，并在回复中说明结论"
+      ]
+    }
+  ]
+}
