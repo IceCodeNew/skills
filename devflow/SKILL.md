@@ -13,7 +13,7 @@ devflow 为当前 git 仓库建立一套开发流程，让以后的每个会话�
 
 - 结果：当前仓库有一套符合用户要求的开发流程，新会话在该仓库的任何工作树中开始任务前都会读取它。
 - 完成标准：
-  - `status` 显示流程分支存在、工作副本与分支一致、入口文件与流程目录一致、指引块已写入、推送保护已安装、没有待修正的问题。
+  - `status` 显示流程分支存在、工作副本与分支一致、入口文件与流程目录一致、指引块已写入、推送保护已安装或已按“外部推送钩子”验证、没有待修正的问题。
   - 启用的环节、每个环节的确认点和回退目标、各环节的插件与用户的要求一致。
 
 初始化之后，汇报以下内容：
@@ -201,11 +201,31 @@ python3 <本技能目录>/scripts/devflow.py <命令>
 - 不直接修改入口文件。修改流程目录，然后运行 `save`。
 - 不通过反向代理或监听 0.0.0.0 的转发把编辑界面开放到 127.0.0.1 以外。需要远程访问时，按“编辑界面”使用 SSH 端口转发。
 
+## 外部推送钩子
+
+`core.hooksPath` 指向 Git 公共目录以外时，`init` 只生成保护脚本。经用户同意，在实际运行的 `pre-push` 脚本开头接入以下代码，保留原有命令。已有脚本保留原来的解释器行。Git 只提供一次标准输入，保护脚本和后续命令都需要完整的引用列表。
+
+```sh
+#!/bin/sh
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+if [ -d "$common/devflow" ]; then
+    refs=$(mktemp) || exit 1
+    trap 'rm -f "$refs"' EXIT
+    cat >"$refs" || exit 1
+    "$common/devflow/pre-push-guard" "$@" <"$refs" || exit 1
+    exec <"$refs"
+    rm -f "$refs"
+    trap - EXIT
+fi
+```
+
+`status` 显示“外部管理”时，检查实际钩子是否可执行，并用临时本地裸仓库和 `git push --dry-run` 验证正常分支能通过、流程分支被 devflow 拒绝。保留验证结果。外部工具更新钩子后重新检查。
+
 ## 常见问题
 
 | 现象 | 处理 |
 | --- | --- |
-| 推送保护未安装，原因是 core.hooksPath 指向 `.git` 以外的目录 | 项目用 husky 等工具管理钩子，或者用户设置了全局钩子目录。请用户选择：在该钩子目录的 pre-push 钩子开头调用 `<git 公共目录>/devflow/pre-push-guard "$@"`；或者取消 core.hooksPath 后运行 `guard`。在此之前，流程内容仍然加密，意外推送时远端只能看到分支名、版本数、保存时间和密文 |
+| 推送保护未安装，原因是 core.hooksPath 指向 `.git` 以外的目录 | 按“外部推送钩子”接入并验证，或在用户同意后取消 core.hooksPath 并运行 `guard` |
 | `load` 提示有未保存的修改 | 运行 `status` 查看。修改需要保留时运行 `save`；用户确认可以丢弃时加 `--force` |
 | `status` 报告入口文件与流程目录不一致 | 入口文件被手动修改过，或者本技能的目录移动过，入口文件中修改流程的命令随之失效。运行 `save` 重新生成 |
 | 需要重新初始化，例如身份文件用错了 | 先备份流程目录中需要保留的文件，然后运行 `git branch -D _local/devflow`、`git config --local --remove-section devflow`，并删除 `<git 公共目录>/devflow/`。再运行 `init`，把备份的文件复制回流程目录，运行 `save` |

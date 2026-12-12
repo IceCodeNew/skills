@@ -349,6 +349,20 @@ class UnprotectedRepositoryTest(TestCase):
         self.assertIn("core.hooksPath", result.stdout.decode())
         self.assertRegex(self.project.status(), r"问题：\n(- .*\n)*- 推送保护未安装")
 
+    def test_external_hook_preserves_input_and_refuses_private_pushes(self):
+        self.project.git("config", "core.hooksPath", ".hooks")
+        self.assertNotEqual(self.project.init_result().returncode, 0)
+        hook = self.project.path / ".hooks/pre-push"
+        hook.parent.mkdir()
+        guide = (ROOT / "devflow/SKILL.md").read_text().split("## 外部推送钩子", 1)[1]
+        wrapper = guide.split("```sh\n", 1)[1].split("```", 1)[0]
+        hook.write_text(wrapper + 'cat > "$HOME/refs"\n')
+        hook.chmod(0o755)
+        self.project.git("push", "origin", "main")
+        self.assertIn("refs/heads/main", (self.project.base / "home/refs").read_text())
+        self.assertNotEqual(self.project.git("push", "origin", BRANCH, check=False).returncode, 0)
+        self.assertIn("外部管理", self.project.status())
+
 
 class ExistingHookTest(TestCase):
     def test_existing_pre_push_hook_keeps_running(self):

@@ -15,7 +15,7 @@ GUARDED_REF = "@GUARDED_REF@"
 
 @dataclass(frozen=True)
 class GuardState:
-    installed: bool
+    installed: bool | None
     hook: Path
     reason: str | None
 
@@ -67,5 +67,7 @@ def state(repo: Repo) -> GuardState:
     hook = _hook(repo)
     if _is_guard(hook) and os.access(hook, os.X_OK):
         return GuardState(installed=True, hook=hook, reason=None)
+    if _outside_reason(repo, hook) and hook.is_file() and os.access(hook, os.X_OK):
+        return GuardState(installed=None, hook=hook, reason=f"外部管理（{hook}），请按 SKILL.md 验证推送保护。")
     reason = _outside_reason(repo, hook) or f"{hook} 缺失、不可执行或内容不符。运行 guard 命令重新安装。"
     return GuardState(installed=False, hook=hook, reason=reason)

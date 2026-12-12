@@ -156,7 +156,9 @@ def status(repo: Repo) -> list[str]:
     for path in files:
         lines.append(f"指引块：{path}（{states[pointer.block_state(path)]}）")
     state = guard.state(repo)
-    if state.installed:
+    if state.installed is None:
+        lines.append(f"推送保护：{state.reason}")
+    elif state.installed:
         lines.append(f"推送保护：已安装（{state.hook}）")
     else:
         lines.append(f"推送保护：未安装。{state.reason}")

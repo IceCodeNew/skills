@@ -221,7 +221,7 @@ def notices_html(page: PageInput) -> str:
     if page.error:
         parts.append(f'<p class="flash warn" role="alert">{escape(page.error)}</p>')
     if not page.guard.installed:
-        parts.append(f'<p class="flash warn" role="alert">推送保护未安装：{escape(page.guard.reason or "")}</p>')
+        parts.append(f'<p class="flash warn" role="alert">推送保护：{escape(page.guard.reason or "")}</p>')
     if page.problems:
         items = "".join(f"<li>{escape(problem)}</li>" for problem in page.problems)
         parts.append(
