@@ -66,7 +66,7 @@ python3 <本技能目录>/scripts/devflow.py <命令>
 ## 初始化
 
 1. 运行 `status`。流程分支已存在时，转到“修改流程”。
-2. 运行 `init`。用户指定了已有的 age 身份文件时，用 `--identity <路径>` 传入；路径由脚本展开，不要在命令中临时改写 `HOME`。缺少 age 时 `init` 报错；请用户安装 age（例如 `brew install age` 或 `sudo apt install age`）后再运行。
+2. 运行 `init`。用户指定了已有的 age 身份文件时，用 `--identity <路径>` 传入；路径由脚本展开，不要在命令中临时改写 `HOME`。缺少 age 时，按当前环境的授权范围安装并验证 `age` 和 `age-keygen`，再运行 `init`。
 3. 推送保护没有装上时，`init` 仍会加密保存流程，但以非零状态退出并说明原因。这时按“常见问题”处理，处理完之前不算初始化完成。
 4. 从仓库中找出能找到的信息：`AGENTS.md`、`CONTRIBUTING`、README、CI 配置、Makefile 或 package.json 中的检查命令和提交约定。
 5. 把仍需用户决定的问题一次列出，每个问题附上候选答案；用户在请求中已经说明的不再提问：
@@ -153,7 +153,7 @@ python3 <本技能目录>/scripts/devflow.py <命令>
 | `common/skills.md` | 任意环节 | 本环节要调用的技能及调用时机 |
 | `common/commands.md` | 任意环节 | 项目的构建、测试和 Lint 命令，以及工具版本的来源 |
 | `common/resources.md` | 任意环节 | 本机内存和磁盘的下限，以及低于下限时的清理顺序 |
-| `common/delegation.md` | 任意环节 | 委派子会话时使用的平台、agent 配置和委派内容 |
+| `common/delegation.md` | 任意环节 | 委派范围、资源上限、服务能力和子任务管理 |
 | `design/design-doc.md` | 方案设计 | 设计文档的存放位置和结构 |
 | `design/refactor.md` | 方案设计 | 删除、合并或拆分模块时的依据和取舍规则 |
 | `review-input/github-sources.md` | 评审意见收集 | 用 `gh` 读取评审正文、行内评论、代码扫描告警和检查注解 |

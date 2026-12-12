@@ -261,6 +261,9 @@ class InitTest(TestCase):
 
         self.assertIn(f"在委派内容中写明本文件的路径 `{entry_path}`", self.project.entry())
 
+        for operation in ("创建子任务", "查询状态", "获取结果", "取消任务", "当前会话完成"):
+            self.assertIn(operation, self.project.entry())
+
     def test_template_routes_read_only_reviews_through_the_review_stages(self):
         self.project.init()
 
