@@ -7,7 +7,7 @@ Personal skills for LLM agents. One directory holds one skill, and the `SKILL.md
 | Directory | What it does |
 |---|---|
 | `axiomatic-design-audit/` | Audits a codebase with MIT axiomatic design: extracts functional requirements, maps each one to a design parameter, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. |
-| `code-review-page/` | Extends the `review-walkthrough` skill for pull request review: one HTML walkthrough per pull request, including stacked ones, with findings that export as pull request comments, plus measured complexity hotspots and maintainability findings. Requires `review-walkthrough` to be installed. |
+| `code-review-page/` | Extends the `review-walkthrough` skill for pull request review: one HTML walkthrough per pull request, including stacked ones, with findings that export as English pull request comments, plus measured complexity hotspots and maintainability findings. Talks to the user in Chinese on a Chinese page interface. Requires `review-walkthrough` to be installed. |
 | `testing-discipline/` | Guides development with tests from the first line of business code: an intent test for each requirement, written before the code that meets it, and any other test only when it guards against a credible regression, never solely to raise coverage. Covers seams, expected values, the red-green loop, and real dependencies in place of mocks. |
 
 ## System prompt

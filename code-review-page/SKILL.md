@@ -1,7 +1,7 @@
 ---
 name: code-review-page
-description: "Extends the review-walkthrough skill for pull request review: reviews one or several pull requests, including stacked ones, as HTML walkthroughs whose findings export as pull request comments, and adds measured complexity hotspots and maintainability findings. Use when a pull request review should be delivered as an interactive HTML walkthrough. Not for a review delivered only as chat text."
-when_to_use: "评审页面, 代码评审页, PR 评审页, 做个 review 页面, 多个 PR 一起评审, 堆叠 PR 评审, 复杂度热点, 可维护性评审, review page, code review page, HTML review page, review walkthrough, stacked PR review, multiple PR review, complexity hotspots, maintainability review"
+description: "Extends the review-walkthrough skill for pull request review: one HTML walkthrough per pull request, including stacked ones, with findings that export as English pull request comments. Adds measured complexity hotspots and talks to the user in Chinese on a Chinese page interface. Use when a pull request review should be delivered as an interactive HTML walkthrough. Not for a review delivered only as chat text."
+when_to_use: "评审页面, 代码评审页, PR 评审页, 中文代码评审, 做个 review 页面, 多个 PR 一起评审, 堆叠 PR 评审, 复杂度热点, 可维护性评审, review page, code review page, HTML review page, review walkthrough, stacked PR review, multiple PR review, complexity hotspots, maintainability review"
 dispatch_intent: "PR review delivered as an interactive HTML walkthrough, stacked or multi-PR review, complexity and maintainability evidence, review comments exported to GitHub"
 ---
 
@@ -11,7 +11,8 @@ This skill wraps the `review-walkthrough` skill. `review-walkthrough` captures
 the patch, groups it into steps, writes explanations and findings, validates the
 result, and renders a page whose findings the user can turn into pull request
 comments. This skill adds review of several or stacked pull requests, measured
-complexity evidence, and maintainability as a finding category.
+complexity evidence, maintainability as a finding category, and Chinese for the
+conversation, the walkthrough text, and the page interface.
 
 Where this file is silent, `review-walkthrough` governs. Where they differ, this
 file governs.
@@ -22,6 +23,34 @@ Find the `review-walkthrough` directory among the installed skills, for example
 `~/.claude/skills/review-walkthrough` or `~/.codex/skills/review-walkthrough`.
 Read its `SKILL.md` in full before starting. If the skill is not installed, stop
 and tell the user; do not build a page another way.
+
+## Languages
+
+Talk to the user in Chinese: questions, progress notes, and the final report.
+Write the walkthrough `title`, each step's `message`, and the explanations in
+Chinese. Write each finding's `title` and `body` in English: the page exports
+findings verbatim as pull request comments, and pull request comments are
+written in English. `review-walkthrough` sizes an explanation at 50–150 English
+words; the Chinese equivalent is roughly 100–300 characters.
+
+Compose the Chinese text directly instead of translating an English draft, and
+meet three standards:
+
+- **Faithful.** Keep identifiers, paths, commands, configuration keys, error
+  messages, and API names exactly as they appear in the code, inside `<code>`.
+  Keep the severity, certainty, and scope of every claim: "may race" does not
+  become "races".
+- **Fluent.** Follow Chinese sentence order instead of English clause order.
+  Use the established Chinese term where one exists, such as 竞态条件, 幂等,
+  回归 or 向后兼容, and keep the English term where none does, such as ETag or
+  CORS. Do not coin terms.
+- **Concise.** Use plain technical prose. Replace "进行 + verb" and
+  "对……进行……" with the verb itself, break up chains of "的", turn stacked
+  "被" clauses into active voice, and drop openers that state no fact.
+
+Use full-width punctuation in Chinese sentences and half-width symbols inside
+code, commands, and paths. Put a half-width space between Chinese characters and
+English words, numbers, or inline code.
 
 ## One walkthrough per pull request
 
@@ -85,9 +114,31 @@ hand. A finding names the concrete cost, such as the edits the next change of a
 given kind will require. A long function or a high complexity number alone is
 not a finding.
 
+## Render with Chinese interface labels
+
+Render with this skill's `scripts/render_zh.py` in place of the
+`review-walkthrough` renderer command. It runs the same validation and
+rendering through that renderer, after replacing the whole interface strings of
+the page template with Chinese ones. Labels assembled from variables, such as
+the step number, line ranges and severity, and the format of exported comments
+stay as `review-walkthrough` writes them.
+
+```bash
+uv run --no-project <this-skill>/scripts/render_zh.py \
+  --walkthrough-dir <review-walkthrough> \
+  --input /tmp/review-<slug>/pr-<N>.json \
+  --diff /tmp/review-<slug>/pr-<N>.patch \
+  --output /tmp/review-<slug>/pr-<N>.html
+```
+
+Fix input errors it reports exactly as `review-walkthrough` describes. When the
+installed template no longer contains a string the script translates, the
+script leaves that label in English and names it on standard error; mention
+those labels in the report.
+
 ## Deliver
 
-Report, in this order:
+Report in Chinese, in this order:
 
 1. The walkthrough path for each pull request, opened as `review-walkthrough`
    describes, and whether its comment export is available. When it is not, say
