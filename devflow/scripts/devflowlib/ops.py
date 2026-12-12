@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import guard, pointer, store, templates, workflow
+from .skillfiles import CLI, FORMAT_REFERENCE
 from .entry import render_entry
 from .gitrepo import BRANCH_NAME, DevflowError, Repo
 
@@ -23,7 +24,8 @@ class InitResult:
 
 
 def expected_entry(repo: Repo) -> str:
-    return render_entry(repo.workflow_dir, repo.entry_file, workflow.load_flow(repo.workflow_dir))
+    flow = workflow.load_flow(repo.workflow_dir)
+    return render_entry(repo.workflow_dir, repo.entry_file, flow, CLI, FORMAT_REFERENCE)
 
 
 def write_entry(repo: Repo) -> None:

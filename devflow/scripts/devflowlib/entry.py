@@ -5,8 +5,6 @@ from pathlib import Path
 
 from .workflow import Flow, Route, Stage, enabled, failure_target, plugins, stage_doc, task_types
 
-SCRIPT = Path(__file__).resolve().parents[1] / "devflow.py"
-FORMAT = Path(__file__).resolve().parents[2] / "references" / "format.md"
 RULE_WITHOUT_TYPES = (
     "修改代码、配置或文档的任务，按下表的顺序经过各个环节；只回答问题、不修改文件的任务不使用本流程。"
 )
@@ -18,11 +16,11 @@ RULE_WITH_TYPES = (
 TaskPath = tuple[Route | None, list[Stage]]
 
 
-def render_entry(directory: Path, entry_file: Path, flow: Flow) -> str:
+def render_entry(directory: Path, entry_file: Path, flow: Flow, cli: Path, format_reference: Path) -> str:
     active = enabled(flow.stages)
     types = task_types(flow)
     paths: list[TaskPath] = list(types) or [(None, active)]
-    script = shlex.quote(str(SCRIPT))
+    script = shlex.quote(str(cli))
     lines = [
         "# 本项目的开发流程",
         "",
@@ -30,7 +28,7 @@ def render_entry(directory: Path, entry_file: Path, flow: Flow) -> str:
         "不要直接修改本文件，也不要把本文件或流程目录中的内容写进仓库中被跟踪的文件。"
         f"修改流程时，编辑流程目录中的文件后运行 `python3 {script} save`；"
         f"需要在网页上预览和调整流程时，在后台运行 `python3 {script} serve`。"
-        f"流程目录中各文件的格式和校验规则见 `{FORMAT}`。",
+        f"流程目录中各文件的格式和校验规则见 `{format_reference}`。",
         "",
         (RULE_WITH_TYPES if types else RULE_WITHOUT_TYPES)
         + "进入一个环节时，先完整阅读该环节的说明文件和全部插件文件，再开始该环节的工作。"
