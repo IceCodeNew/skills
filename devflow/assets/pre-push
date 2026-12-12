@@ -1,6 +1,6 @@
 #!/bin/sh
 # devflow pre-push guard: devflow finds this marker to tell its own hook from one it must chain.
-guarded=refs/heads/_local/devflow
+guarded=@GUARDED_REF@
 input=$(cat)
 snapshot_objects=$(git rev-list --objects "$guarded" -- 2>/dev/null | cut -d' ' -f1)
 snapshot_roots=$(git rev-list --max-parents=0 "$guarded" -- 2>/dev/null)

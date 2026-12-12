@@ -5,8 +5,10 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-BRANCH = "refs/heads/_local/devflow"
 BRANCH_NAME = "_local/devflow"
+BRANCH = f"refs/heads/{BRANCH_NAME}"
+DATA_DIR = "devflow"
+ENTRY_FILE = "AGENTS.md"
 MIN_GIT = (2, 31)
 
 
@@ -38,7 +40,7 @@ class Repo:
 
     @property
     def data_dir(self) -> Path:
-        return self.common_dir / "devflow"
+        return self.common_dir / DATA_DIR
 
     @property
     def workflow_dir(self) -> Path:
@@ -46,7 +48,7 @@ class Repo:
 
     @property
     def entry_file(self) -> Path:
-        return self.data_dir / "AGENTS.md"
+        return self.data_dir / ENTRY_FILE
 
     def git(self, *args: str, input: bytes | None = None, env: dict[str, str] | None = None) -> str:
         return run(["git", *args], self.top, input=input, env=env).decode().strip()

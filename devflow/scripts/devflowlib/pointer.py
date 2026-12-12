@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .gitrepo import DevflowError, Repo
+from .gitrepo import DATA_DIR, ENTRY_FILE, DevflowError, Repo
 
 CONFIG_KEY = "devflow.pointer"
 BEGIN = "<!-- devflow:begin -->"
@@ -13,7 +13,7 @@ BODY = (
     "## 项目开发流程\n"
     "\n"
     "在 git 仓库中开始处理任务之前，运行 `git rev-parse --path-format=absolute --git-common-dir`。"
-    "如果输出的目录下存在 `devflow/AGENTS.md`，完整阅读该文件，并按其中的环节推进任务。"
+    f"如果输出的目录下存在 `{DATA_DIR}/{ENTRY_FILE}`，完整阅读该文件，并按其中的环节推进任务。"
     "该文件只存在于本机，不要把其中的内容写进仓库中被跟踪的文件。\n"
 )
 

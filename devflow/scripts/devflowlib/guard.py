@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from .gitrepo import DevflowError, Repo
+from .gitrepo import BRANCH, DevflowError, Repo
 from .skillfiles import ASSETS
 
 GUARD_SCRIPT = ASSETS / "pre-push"
 MARKER = "devflow pre-push guard"
 CHAINED = "pre-push.devflow-chained"
+GUARDED_REF = "@GUARDED_REF@"
 
 
 @dataclass(frozen=True)
@@ -39,11 +39,14 @@ def _outside_reason(repo: Repo, hook: Path) -> str | None:
     )
 
 
+def _write_guard(path: Path) -> None:
+    path.write_text(GUARD_SCRIPT.read_text(encoding="utf-8").replace(GUARDED_REF, BRANCH), encoding="utf-8")
+    path.chmod(0o755)
+
+
 def install(repo: Repo) -> GuardState:
     repo.data_dir.mkdir(parents=True, exist_ok=True)
-    copy = repo.data_dir / "pre-push-guard"
-    shutil.copyfile(GUARD_SCRIPT, copy)
-    copy.chmod(0o755)
+    _write_guard(repo.data_dir / "pre-push-guard")
 
     hook = _hook(repo)
     reason = _outside_reason(repo, hook)
@@ -55,8 +58,7 @@ def install(repo: Repo) -> GuardState:
         if chained.exists():
             raise DevflowError(f"{hook} 和 {chained} 同时存在，无法判断该保留哪个钩子。")
         hook.rename(chained)
-    shutil.copyfile(GUARD_SCRIPT, hook)
-    hook.chmod(0o755)
+    _write_guard(hook)
     return GuardState(installed=True, hook=hook, reason=None)
 
 
