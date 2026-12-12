@@ -2,7 +2,8 @@
 # devflow pre-push guard: devflow finds this marker to tell its own hook from one it must chain.
 guarded=refs/heads/_local/devflow
 input=$(cat)
-snapshots=$(git rev-list "$guarded" -- 2>/dev/null)
+snapshot_objects=$(git rev-list --objects "$guarded" -- 2>/dev/null | cut -d' ' -f1)
+snapshot_roots=$(git rev-list --max-parents=0 "$guarded" -- 2>/dev/null)
 
 while read -r local_ref local_sha remote_ref remote_sha; do
 	[ -n "$local_sha" ] || continue
@@ -15,8 +16,16 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 	if [ "$local_ref" = "$guarded" ] || [ "$remote_ref" = "$guarded" ]; then
 		blocked=yes
 	fi
-	for snapshot in $snapshots; do
-		if [ "$local_sha" = "$snapshot" ]; then
+	# Peeling an annotated tag reaches the object it publishes.
+	target=$(git rev-parse --verify --quiet "$local_sha^{}") || target=$local_sha
+	for object in $snapshot_objects; do
+		if [ "$target" = "$object" ]; then
+			blocked=yes
+		fi
+	done
+	# A commit built on a snapshot, such as a merge of the branch, carries every snapshot below it.
+	for root in $snapshot_roots; do
+		if git merge-base --is-ancestor "$root" "$target" 2>/dev/null; then
 			blocked=yes
 		fi
 	done

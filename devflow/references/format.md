@@ -99,4 +99,4 @@
 git cat-file blob <版本>:workflow.tar.age | age --decrypt --identity <身份文件> | tar -tv
 ```
 
-未设置 core.hooksPath 时，推送保护钩子位于 `<git 公共目录>/hooks/pre-push`。它拒绝推送流程分支，也拒绝以其他名称推送流程分支上的提交。安装时如果已有 pre-push 钩子，原钩子改名为 `pre-push.devflow-chained`，并在检查通过后照常运行。
+未设置 core.hooksPath 时，推送保护钩子位于 `<git 公共目录>/hooks/pre-push`。它拒绝推送流程分支，也拒绝以其他名称推送流程分支上的对象：快照提交、快照中的树和密文、指向它们的标签，以及以快照为祖先的提交。安装时如果已有 pre-push 钩子，原钩子改名为 `pre-push.devflow-chained`，并在检查通过后照常运行。

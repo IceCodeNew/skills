@@ -258,6 +258,24 @@ class PushGuardTest(TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("copy", self.remote_heads())
 
+    def test_annotated_tag_on_a_snapshot_is_rejected(self):
+        self.project.git("tag", "-a", "leak", "-m", "leak", BRANCH)
+
+        result = self.project.git("push", "origin", "leak", check=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("leak", self.project.git("ls-remote", "origin").stdout.decode())
+
+    def test_commit_built_on_a_snapshot_is_rejected(self):
+        child = self.project.git(
+            "commit-tree", f"{BRANCH}^{{tree}}", "-p", BRANCH, "-m", "child"
+        ).stdout.decode().strip()
+
+        result = self.project.git("push", "origin", f"{child}:refs/heads/child", check=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("child", self.remote_heads())
+
     def test_project_branches_still_push(self):
         self.project.git("push", "origin", "main")
 
