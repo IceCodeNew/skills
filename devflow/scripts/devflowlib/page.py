@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from html import escape
+from urllib.parse import quote
 from pathlib import Path
 
 from .gitrepo import BRANCH_NAME
@@ -63,6 +64,10 @@ def _failure_options(stages: list[Stage], stage: Stage) -> str:
         f'<option value="{escape(value)}"{" selected" if value == current else ""}>{escape(text)}</option>'
         for value, text in choices
     )
+
+
+def _stage_link(stage: Stage) -> str:
+    return f"?stage={quote(stage.id)}#edit"
 
 
 def _revision_field(page: PageInput) -> str:
@@ -132,7 +137,7 @@ def settings_html(page: PageInput) -> str:
             f'<form method="post" action="stage" class="stage-form{off}" id="stage-{escape(stage.id)}">'
             f"{_post_fields(page, stage.id)}"
             f'<div class="stage-head"><span class="step">{number}</span>'
-            f'<a class="stage-link" href="?stage={escape(stage.id)}#edit">{escape(stage.title)}</a>'
+            f'<a class="stage-link" href="{escape(_stage_link(stage))}">{escape(stage.title)}</a>'
             f'<span class="muted">说明与插件（{count}）</span></div>'
             '<div class="fields">'
             f'<label class="field">名称<input type="text" name="title" value="{escape(stage.title)}" required maxlength="40"></label>'
@@ -227,7 +232,8 @@ def notices_html(page: PageInput) -> str:
 
 
 def render_page(page: PageInput) -> str:
-    preview = render_preview(page.flow, page.workflow_dir, page.query)
+    carried = {"stage": page.selected} if page.selected else {}
+    preview = render_preview(page.flow, page.workflow_dir, page.query, _stage_link, carried)
     css = (ASSETS / "page.css").read_text(encoding="utf-8")
     selected = next((s for s in page.stages if s.id == page.selected), None)
     guard_note = "推送保护已安装，推送该分支会被拒绝。" if page.guard.installed else ""

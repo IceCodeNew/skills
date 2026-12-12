@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
@@ -51,15 +51,21 @@ class Preview:
     css: str
 
 
-def render_preview(flow: Flow, workflow_dir: Path, query: Mapping[str, str]) -> Preview:
+def render_preview(
+    flow: Flow,
+    workflow_dir: Path,
+    query: Mapping[str, str],
+    stage_link: Callable[[Stage], str],
+    carried: Mapping[str, str],
+) -> Preview:
     active = enabled(flow.stages)
     route, sequence = demo_sequence(flow, active, query.get("route"))
     edges = build_edges(active)
     demo = pick_demo_edge(edges, active, sequence, query.get("fail"))
     slots = timeline(active, sequence, demo) if sequence else []
-    picker = demo_picker(flow, route, active, sequence, edges, demo, query.get("stage"))
+    picker = demo_picker(flow, route, active, sequence, edges, demo, carried)
     css = flow_css(active, edges, demo, slots) if sequence else ""
-    return Preview(html=picker + flow_html(workflow_dir, active, sequence, edges, demo, slots), css=css)
+    return Preview(html=picker + flow_html(workflow_dir, active, sequence, edges, demo, slots, stage_link), css=css)
 
 
 def demo_sequence(flow: Flow, active: list[Stage], route_id: str | None) -> tuple[Route | None, list[Stage]]:
@@ -181,7 +187,13 @@ def _tags(active: list[Stage], stage: Stage, workflow_dir: Path) -> str:
 
 
 def flow_html(
-    workflow_dir: Path, active: list[Stage], sequence: list[Stage], edges: list[Edge], demo: Edge | None, slots: list[Slot]
+    workflow_dir: Path,
+    active: list[Stage],
+    sequence: list[Stage],
+    edges: list[Edge],
+    demo: Edge | None,
+    slots: list[Slot],
+    stage_link: Callable[[Stage], str],
 ) -> str:
     if not sequence:
         return '<p class="hint">这类任务没有启用的环节。</p>'
@@ -191,7 +203,7 @@ def flow_html(
         skipped = "" if stage in sequence else " skip"
         parts.append(
             f'<article class="node n{index}{skipped}"><span class="step">{index + 1}</span>'
-            f'<div class="node-body"><h3><a href="?stage={escape(stage.id)}#edit">{escape(stage.title)}</a></h3>'
+            f'<div class="node-body"><h3><a href="{escape(stage_link(stage))}">{escape(stage.title)}</a></h3>'
             f"{summary}{_tags(active, stage, workflow_dir)}</div></article>"
         )
     for number, edge in enumerate(edges):
@@ -227,7 +239,7 @@ def demo_picker(
     sequence: list[Stage],
     edges: list[Edge],
     demo: Edge | None,
-    selected: str | None,
+    carried: Mapping[str, str],
 ) -> str:
     failures = [(NO_DEMO_FAILURE, "不演示失败", demo is None)]
     for edge in _demo_choices(edges, active, sequence):
@@ -237,7 +249,9 @@ def demo_picker(
     if route is not None:
         routes = [(r.id, r.title, r.id == route.id) for r in flow.routes]
         route_field = f'<label class="field">任务类型<select name="route">{_options(routes)}</select></label>'
-    keep = f'<input type="hidden" name="stage" value="{escape(selected)}">' if selected else ""
+    keep = "".join(
+        f'<input type="hidden" name="{escape(name)}" value="{escape(value)}">' for name, value in carried.items()
+    )
     return (
         '<form method="get" class="demo-picker">'
         f"{route_field}"
