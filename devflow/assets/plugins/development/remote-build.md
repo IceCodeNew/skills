@@ -4,14 +4,27 @@
 
 ## 同步代码
 
-每次编译或测试之前，把仓库同步到远程目录：
+先确认目标目录专用于构建。每次同步都会删除目标目录中不在本次清单内的文件，包括上次构建的产物。确认后，在同一 Bash 会话中运行以下两段命令。同步失败时停止构建。
 
 ```bash
-ssh {{SSH 主机别名，例如 build-box}} 'mkdir -p {{远程目录：绝对路径，或相对于远程主目录的路径，例如 src/app}}'
-rsync -az --delete --exclude .git --filter=':- .gitignore' "$(git rev-parse --show-toplevel)/" {{SSH 主机别名，例如 build-box}}:{{远程目录：绝对路径，或相对于远程主目录的路径，例如 src/app}}/
+sync_sources() (
+    set -eu
+    root=$(git rev-parse --show-toplevel)
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    git -C "$root" ls-files -z --cached --others --exclude-standard >"$tmp/files"
+    mkdir "$tmp/src"
+    rsync -a --ignore-missing-args --from0 --files-from="$tmp/files" "$root/" "$tmp/src/"
+    rsync -az --delete --exclude=.git "$tmp/src/" "$1/"
+)
 ```
 
-`--filter=':- .gitignore'` 跳过被 git 忽略的文件，例如 `.env` 和本机的构建产物。`--delete` 删除远程目录中本机已经删除的文件，所以远程目录只用于编译，不存放其他内容。
+```bash
+ssh {{SSH 主机别名，例如 build-box}} 'mkdir -p {{远程目录：绝对路径，或相对于远程主目录的路径，例如 src/app}}' &&
+sync_sources '{{SSH 主机别名，例如 build-box}}:{{远程目录：绝对路径，或相对于远程主目录的路径，例如 src/app}}'
+```
+
+清单包含已跟踪文件的工作副本和 Git 未忽略的新文件。Git 根据 `.gitignore`、`.git/info/exclude` 和用户级排除规则筛选新文件。已跟踪的文件即使后来被加入忽略规则，仍会同步。项目包含子模块时，另行确认子模块源码的同步方式。
 
 ## 编译和测试
 
@@ -22,4 +35,4 @@ ssh {{SSH 主机别名，例如 build-box}} 'cd {{远程目录：绝对路径，
 
 需要编译产物时，用 `rsync` 从远程目录取回，不要把产物提交进仓库。
 
-无法连接远程编译机时，停止并告知用户，不要改为在本机编译。
+SSH 暂时中断时，按项目或用户的重试规则重连。先核对远程进度，只重试确认未完成且可安全重复的操作。无法恢复时告知用户，不改为在本机编译。

@@ -687,6 +687,28 @@ class ReadOnlyInstallTest(TestCase):
         self.assertTrue((self.project.workflow / "stages" / "testing" / "plugins" / "services.md").is_file())
 
 
+class RemoteBuildTest(TestCase):
+    def test_sync_uses_git_exclusions_and_removes_obsolete_build_sources(self):
+        repo = self.project.path
+        destination = self.project.base / "build"
+        destination.mkdir()
+        (destination / "obsolete").write_text("old")
+        (repo / ".gitignore").write_text("local.env\n")
+        (repo / ".git/info/exclude").write_text("repo.env\n")
+        ignore = self.project.base / "ignore"
+        ignore.write_text("user.env\n")
+        self.project.git("config", "core.excludesFile", ignore)
+        for name in ("local.env", "repo.env", "user.env", "new source.c"):
+            (repo / name).write_text(name)
+        (repo / "README.md").write_text("edited")
+        plugin = ROOT / "devflow/assets/plugins/development/remote-build.md"
+        script = plugin.read_text().split("```bash\n", 1)[1].split("```", 1)[0]
+        run(repo, "bash", "-c", script + 'sync_sources "$1"', "bash", destination, env=self.project.env)
+
+        self.assertEqual(sorted(p.name for p in destination.iterdir()), [".gitignore", "README.md", "new source.c"])
+        self.assertEqual((destination / "README.md").read_text(), "edited")
+
+
 class AddPluginTest(TestCase):
     def test_template_added_from_the_command_line_lands_in_the_stage(self):
         self.project.init()

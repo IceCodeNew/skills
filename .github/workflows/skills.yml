@@ -24,5 +24,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install --yes age
+      - run: sudo apt-get update && sudo apt-get install --yes age rsync
       - run: python3 -m unittest discover --start-directory tests/devflow --verbose

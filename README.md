@@ -21,7 +21,7 @@ Copy or link the skill's directory into the skills folder of your agent. The age
 
 ## Tests
 
-`tests/devflow/` holds the end-to-end tests for `devflow`. The tests use real git repositories, the `age` binaries, and the editor server over HTTP, so they need git 2.31 or later, Python 3.10 or later, and `age` on `PATH`:
+`tests/devflow/` holds the end-to-end tests for `devflow`. The tests use real git repositories, the `age` binaries, and the editor server over HTTP, so they need git 2.31 or later, Python 3.10 or later, `age` and `rsync` 3.1 or later on `PATH`:
 
 ```bash
 python3 -m unittest discover -s tests/devflow
