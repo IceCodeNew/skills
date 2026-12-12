@@ -11,14 +11,14 @@ Use each requirement to decide what to test and which parts of the design to kee
 
 ## Ablation during development
 
-After each design, implementation or refactoring step, run one experiment for each potentially redundant abstraction or design choice, one at a time. Remove only that element, rerun the same tests or walk through the same scenarios, then decide. Changing several elements at once leaves the result ambiguous: a passing run cannot show which removal was safe, and a failing run cannot show which one broke a requirement. Focus on choices in the current change, such as a wrapper that only forwards calls. Deleting required behavior just to make a test fail tells you nothing about the design.
+After each design, implementation or refactoring step, check for redundant abstractions or design choices in the current change. A combined result cannot isolate the effect of either removal.
 
-- For a design, walk through the same acceptance scenarios without the proposed element. Check constraints such as compatibility and resource limits even if no tests cover them.
-- For code, start from passing tests. Remove one element, rerun the affected tests, including intent tests, and record the result before the next experiment. Keep the requirements and assertions fixed.
+1. Start from a design that meets the acceptance scenarios or code that passes the affected tests. Keep the required behavior, constraints and test assertions fixed throughout the experiment.
+2. Remove exactly one candidate. Bypassing another layer also counts as removing it, even if its definition remains. If you cannot isolate the change, leave it in place.
+3. Verify this intermediate state before editing again. For a design, repeat the same scenarios and check constraints such as compatibility and resource limits. For code, rerun the affected tests, including intent tests. Record the candidate and the result together.
+4. Use the simplified version as the next baseline only if verification passes and all requirements still hold. Otherwise undo this removal and confirm the baseline before continuing.
 
-Keep the simpler version if it still meets all requirements and constraints. Otherwise restore the element before trying the next removal. Each accepted simplification becomes the baseline for the next experiment, so the intermediate states stay runnable and testable.
-
-An element still counts as present only while something uses it. When one removal deletes a factory, a class it instantiated becomes unreachable in the same step, so remove both together and note that the second removal depends on the first.
+For example, to remove a factory, construct the same class directly and run the tests while the class is still in use. Only after that check passes can you try inlining the class and run the tests again.
 
 ## Which tests to write
 
