@@ -1,8 +1,8 @@
 ---
 name: code-review-page
-description: "Extends the review-walkthrough skill for pull request review: one HTML walkthrough per pull request, including stacked ones, with findings that export as English pull request comments. Runs the review skills matching each changed file's language and kind in two phases, measures complexity hotspots, and talks to the user in Chinese on a Chinese page interface. Use when a pull request review should be delivered as an interactive HTML walkthrough. Not for chat-only reviews."
-when_to_use: "评审页面, 代码评审页, PR 评审页, 中文代码评审, 做个 review 页面, 多个 PR 一起评审, 堆叠 PR 评审, 按语言评审, 复杂度热点, 可维护性评审, review page, code review page, HTML review page, review walkthrough, stacked PR review, multiple PR review, language-aware review, complexity hotspots, maintainability review"
-dispatch_intent: "PR review delivered as an interactive HTML walkthrough, stacked or multi-PR review, language- and file-specific review skills run automatically, complexity and maintainability evidence, review comments exported to GitHub"
+description: "Extends the review-walkthrough skill for pull request review: one HTML walkthrough per pull request, including stacked ones, with findings that export as English pull request comments. Runs the review skills matching each changed file's language and kind in two phases, ablates unneeded abstractions, measures complexity, and talks to the user in Chinese on a Chinese page interface. Use when a pull request review should be delivered as an interactive HTML walkthrough. Not for chat-only reviews."
+when_to_use: "评审页面, 代码评审页, PR 评审页, 中文代码评审, 做个 review 页面, 多个 PR 一起评审, 堆叠 PR 评审, 按语言评审, 消融实验, 去掉多余抽象, 复杂度热点, 可维护性评审, review page, code review page, HTML review page, review walkthrough, stacked PR review, multiple PR review, language-aware review, ablation, unnecessary abstraction, complexity hotspots, maintainability review"
+dispatch_intent: "PR review delivered as an interactive HTML walkthrough, stacked or multi-PR review, language- and file-specific review skills run automatically, ablation of unneeded abstractions, complexity and maintainability evidence, review comments exported to GitHub"
 ---
 
 # Code review page
@@ -11,7 +11,8 @@ This skill wraps the `review-walkthrough` skill. `review-walkthrough` captures
 the patch, groups it into steps, writes explanations and findings, validates the
 result, and renders a page whose findings the user can turn into pull request
 comments. This skill adds review of several or stacked pull requests, the review
-skills that match the changed files, measured complexity evidence, and Chinese for the conversation, the walkthrough text, and
+skills that match the changed files, ablation of unneeded abstractions, measured
+complexity evidence, and Chinese for the conversation, the walkthrough text, and
 the page interface. It delivers the review in two phases, so the user reads the
 first results while the long-running reviews continue.
 
@@ -198,20 +199,45 @@ hand. A finding names the concrete cost, such as the edits the next change of a
 given kind will require. A long function or a high complexity number alone is
 not a finding.
 
+## Ablate abstractions
+
+Run an ablation on every abstraction the change adds or extends: an interface,
+base class, wrapper, layer, factory, registry, generic parameter, configuration
+option, flag, or a parameter that every caller passes the same value.
+
+1. Remove the abstraction and write the direct code that replaces it: inline
+   the single implementation, call the wrapped function directly, or fix the
+   constant value.
+2. Search the head commit for what the removal loses: callers that need a
+   second implementation or value, behavior, and tests that fail for a reason
+   other than the removed abstraction itself.
+3. Keep the abstraction when an external contract, a documented extension
+   point, or a second implementation in the patch requires it.
+4. Otherwise report a finding that names the abstraction, shows the direct
+   replacement, and lists the evidence: the callers, implementations, and values
+   found.
+
 ## Two phases
 
 **Phase 1.** Capture each patch, apply the phase 1 skills, measure complexity,
-and review maintainability. Render
+review maintainability, and run the ablations from the code. Render
 `/tmp/review-<slug>/pr-<N>.html` and report phase 1 to the user. Do not wait
 for a reply before phase 2.
 
 **Phase 2.** When phase 2 skills match, start them right after the capture if
 the agent can run subagents in the background; otherwise start them after the
-phase 1 report.
+phase 1 report. Also verify the ablations behind `high` and `medium` findings:
+in a temporary worktree outside the checkout at the head commit, apply the
+removal and run the project's type checker or the narrowest tests that cover
+it. Use only the toolchains and package caches already present; when a check
+needs more, skip it and keep the finding as reasoned from the code. Add the
+commands and their results to the finding body, and remove the worktree
+afterwards.
 
-Merge the phase 2 findings into the phase 1 walkthrough data and render the
-result to `/tmp/review-<slug>/pr-<N>-full.html`. A new file leaves the phase 1
-page the user may have open, with any comments drafted in it, intact.
+Merge the phase 2 findings into the phase 1 walkthrough data, update or drop
+the ablation findings that the verification changed, and render the result to
+`/tmp/review-<slug>/pr-<N>-full.html`. A new file leaves the phase 1 page the
+user may have open, with any comments drafted in it, intact.
 
 ## Render with Chinese interface labels
 
@@ -248,12 +274,13 @@ After phase 1:
    this review; the installed skills that differ from upstream, with their
    upstream URLs; the steps skipped under the read-only constraints; and the
    languages with no matching skill.
-3. The phase 2 skills still running.
+3. The phase 2 skills and ablation checks still running.
 
 After phase 2:
 
 1. The full walkthrough path for each pull request.
-2. The findings phase 2 added.
+2. The findings phase 2 added, and the ablation findings its verification
+   confirmed, changed or dropped, with the commands run.
 3. The evidence: base and head commit IDs for each pull request, the commands
    run, and the languages left unmeasured. Name only tools that actually ran.
 4. The temporary files, with a cleanup command such as
