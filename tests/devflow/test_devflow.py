@@ -284,6 +284,14 @@ class PushGuardTest(TestCase):
     def remote_heads(self) -> str:
         return self.project.git("ls-remote", "--heads", "origin").stdout.decode()
 
+    def test_guard_losing_execute_permission_is_reported_and_repairable(self):
+        hook = self.project.path / ".git/hooks/pre-push"
+        hook.chmod(0o644)
+        self.assertIn("推送保护：未安装", self.project.status())
+        self.project.devflow("guard")
+        self.assertIn("推送保护：已安装", self.project.status())
+        self.assertNotEqual(self.project.git("push", "origin", BRANCH, check=False).returncode, 0)
+
     def test_push_all_is_rejected(self):
         result = self.project.git("push", "origin", "--all", check=False)
 

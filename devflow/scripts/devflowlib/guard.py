@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,8 +35,8 @@ def _outside_reason(repo: Repo, hook: Path) -> str | None:
         return None
     return (
         f"core.hooksPath 指向 {hook.parent}，不在本仓库的 git 目录内。"
-        f"在该目录的 pre-push 钩子开头调用 {repo.data_dir / 'pre-push-guard'}，"
-        "或者取消 core.hooksPath 后重新运行 init。"
+        "按 SKILL.md 的外部钩子说明接入并检查保护，"
+        "或者取消 core.hooksPath 后重新运行 guard。"
     )
 
 
@@ -64,7 +65,7 @@ def install(repo: Repo) -> GuardState:
 
 def state(repo: Repo) -> GuardState:
     hook = _hook(repo)
-    if _is_guard(hook):
+    if _is_guard(hook) and os.access(hook, os.X_OK):
         return GuardState(installed=True, hook=hook, reason=None)
-    reason = _outside_reason(repo, hook) or f"{hook} 不是 devflow 的推送保护钩子，运行 guard 命令重新安装。"
+    reason = _outside_reason(repo, hook) or f"{hook} 缺失、不可执行或内容不符。运行 guard 命令重新安装。"
     return GuardState(installed=False, hook=hook, reason=reason)
