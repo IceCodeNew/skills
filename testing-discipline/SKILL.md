@@ -11,14 +11,12 @@ Use each requirement to decide what to test and which parts of the design to kee
 
 ## Ablation during development
 
-After each design, implementation or refactoring step, check for redundant abstractions or design choices in the current change. A combined result cannot isolate the effect of either removal.
+After each design, implementation or refactoring step, test one design decision at a time. State what should still work without it. Keep required behavior, constraints and test assertions fixed.
 
-1. Start from a design that meets the acceptance scenarios or code that passes the affected tests. Keep the required behavior, constraints and test assertions fixed throughout the experiment.
-2. Remove exactly one candidate. Bypassing another layer also counts as removing it, even if its definition remains. If you cannot isolate the change, leave it in place.
-3. Verify this intermediate state before editing again. For a design, repeat the same scenarios and check constraints such as compatibility and resource limits. For code, rerun the affected tests, including intent tests. Record the candidate and the result together.
-4. Use the simplified version as the next baseline only if verification passes and all requirements still hold. Otherwise undo this removal and confirm the baseline before continuing.
-
-For example, to remove a factory, construct the same class directly and run the tests while the class is still in use. Only after that check passes can you try inlining the class and run the tests again.
+1. Establish a baseline with the acceptance scenarios or the affected tests, including intent tests.
+2. Try removing one abstraction. Bypassing a layer counts as removing it. If a factory can be replaced by direct construction, keep the class in use and verify that change before considering the class.
+3. Group abstractions only if they implement the same decision and removing either alone leaves an invalid intermediate state. Identify the shared assumption and explain why the parts cannot be removed separately. For example, when two components communicate through a private intermediate format, removing just the writer or reader breaks their agreement. Test passing the data directly instead. Keep independent decisions separate.
+4. Verify the changed design against the same scenarios and constraints, or rerun the same tests on the changed code. Record what changed and the result. If all requirements still hold, use this version as the next baseline. Otherwise undo the change and verify the restored baseline before the next experiment.
 
 ## Which tests to write
 
