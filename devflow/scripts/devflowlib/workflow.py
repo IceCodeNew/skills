@@ -230,7 +230,6 @@ def _route_problems(flow: Flow) -> list[str]:
     found = []
     route_ids = [route.id for route in flow.routes]
     stage_ids = {stage.id for stage in flow.stages}
-    active = enabled(flow.stages)
     for route, sequence in task_types(flow):
         if route_ids.count(route.id) > 1:
             found.append(f"任务类型 id {route.id} 重复。")
@@ -241,15 +240,8 @@ def _route_problems(flow: Flow) -> list[str]:
                 found.append(f"任务类型「{route.title}」包含不存在的环节 {stage_id}。")
         if not sequence:
             found.append(f"任务类型「{route.title}」没有启用的环节。")
-        for stage in sequence:
-            target = failure_target(active, stage)
-            if target is not None and target not in sequence:
-                found.append(
-                    f"任务类型「{route.title}」包含「{stage.title}」，但它未通过时回到的「{target.title}」"
-                    f"不在这类任务中。把「{target.title}」加入这类任务，或者修改「{stage.title}」未通过时回到的环节。"
-                )
     covered = {stage_id for route in flow.routes for stage_id in route.stages}
-    for stage in active:
+    for stage in enabled(flow.stages):
         if stage.id not in covered:
             found.append(f"环节「{stage.title}」已启用，但不属于任何任务类型。把它加入某类任务，或者停用它。")
     return found

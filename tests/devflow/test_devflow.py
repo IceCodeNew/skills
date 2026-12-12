@@ -524,13 +524,17 @@ class TaskTypeTest(TestCase):
             self.project.entry_section("测试"),
         )
 
-    def test_failure_target_outside_the_task_type_blocks_the_save(self):
-        set_routes(self.project, [FEATURE, {**PR_REVIEW, "stages": ["testing", "ci", "delivery"]}])
+    def test_failure_returns_through_stages_the_task_type_normally_skips(self):
+        merge_only = {"id": "merge", "title": "只合并", "summary": "合并已完成的 PR", "stages": ["ci", "delivery"]}
+        set_routes(self.project, [FEATURE, PR_REVIEW, merge_only])
 
-        result = self.project.devflow("save", check=False)
+        self.project.devflow("save")
 
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("「评审已有 PR」包含「测试」，但它未通过时回到的「开发」不在这类任务中", result.stdout.decode())
+        self.assertIn(
+            "- 未通过时：回到「开发」，修正后按任务类型继续：「新功能」「只合并」依次重新经过「测试」「代码评审」，"
+            "再回到本环节；「评审已有 PR」依次重新经过「测试」，再回到本环节。",
+            self.project.entry_section("推送与流水线监控"),
+        )
 
     def test_enabled_stage_in_no_task_type_blocks_the_save(self):
         set_routes(self.project, [PR_REVIEW])

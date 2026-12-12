@@ -65,7 +65,7 @@ def render_entry(directory: Path, flow: Flow) -> str:
         lines.append(f"- 完成后：{_after(paths, stage)}")
         target = failure_target(active, stage)
         if target is not None:
-            lines.append(f"- 未通过时：{_on_failure(paths, stage, target)}")
+            lines.append(f"- 未通过时：{_on_failure(paths, active, stage, target)}")
     return "\n".join(lines) + "\n"
 
 
@@ -106,12 +106,15 @@ def _after(paths: list[TaskPath], stage: Stage) -> str:
     return prefix + "；".join(parts) + "。"
 
 
-def _on_failure(paths: list[TaskPath], stage: Stage, target: Stage) -> str:
+def _on_failure(paths: list[TaskPath], active: list[Stage], stage: Stage, target: Stage) -> str:
     between = []
     for route, sequence in paths:
-        if stage in sequence and target in sequence:
-            stages = sequence[sequence.index(target) + 1 : sequence.index(stage)]
-            between.append((route, tuple(s.title for s in stages)))
+        if stage not in sequence:
+            continue
+        # A return to a stage this task type skips brings back every enabled stage between the two.
+        path = sequence if target in sequence else active
+        stages = path[path.index(target) + 1 : path.index(stage)]
+        between.append((route, tuple(s.title for s in stages)))
     groups = _group(between)
     if len(groups) == 1:
         (titles, _), = groups
