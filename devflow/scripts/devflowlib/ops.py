@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -12,9 +13,15 @@ from .entry import render_entry
 from .gitrepo import BRANCH_NAME, DevflowError, Repo
 
 
+class SaveStatus(str, Enum):
+    SAVED = "saved"
+    UNCHANGED = "unchanged"
+    INVALID = "invalid"
+
+
 @dataclass(frozen=True)
 class SaveResult:
-    status: str
+    status: SaveStatus
     problems: list[str]
 
 
@@ -55,7 +62,7 @@ def save(repo: Repo) -> SaveResult:
         store.unpack(packed, candidate)
         found = [error.replace(str(candidate), str(repo.workflow_dir)) for error in workflow.problems(candidate)]
         if found:
-            return SaveResult(status="invalid", problems=found)
+            return SaveResult(status=SaveStatus.INVALID, problems=found)
         keys = store.read_keys(repo)
         store.require_identity(keys)
         parent = store.tip(repo)
@@ -75,7 +82,7 @@ def save(repo: Repo) -> SaveResult:
             retired = published_path(repo, previous)
             if retired.is_dir():
                 retired.rename(Path(tmp) / "retired")
-    return SaveResult(status="saved" if changed else "unchanged", problems=[])
+    return SaveResult(status=SaveStatus.SAVED if changed else SaveStatus.UNCHANGED, problems=[])
 
 
 def init(repo: Repo, identity: Path) -> InitResult:
@@ -92,7 +99,7 @@ def init(repo: Repo, identity: Path) -> InitResult:
     except DevflowError:
         shutil.rmtree(repo.workflow_dir)
         raise
-    if result.status != "saved":
+    if result.status != SaveStatus.SAVED:
         shutil.rmtree(repo.workflow_dir)
         raise DevflowError("模板未通过校验：" + "；".join(result.problems))
     return InitResult(guard=guard_state, identity=keys.identity, created_identity=created)

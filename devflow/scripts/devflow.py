@@ -45,11 +45,11 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
 
 def cmd_save(repo: Repo, args: argparse.Namespace) -> int:
     result = ops.save(repo)
-    if result.status == "invalid":
+    if result.status == ops.SaveStatus.INVALID:
         print("未保存。先修正以下问题：")
         print("\n".join(f"- {problem}" for problem in result.problems))
         return 1
-    if result.status == "unchanged":
+    if result.status == ops.SaveStatus.UNCHANGED:
         print(f"内容没有变化，已重新生成入口文件 {repo.entry_file}。")
     else:
         print(f"已加密保存新版本到 {BRANCH_NAME}，并更新入口文件 {repo.entry_file}。")
@@ -59,11 +59,11 @@ def cmd_save(repo: Repo, args: argparse.Namespace) -> int:
 def cmd_load(repo: Repo, args: argparse.Namespace) -> int:
     result = ops.load(repo, args.rev, args.force)
     print(f"已把版本 {args.rev} 恢复到工作副本 {repo.workflow_dir}。")
-    if result.status == "invalid":
+    if result.status == ops.SaveStatus.INVALID:
         print("该版本未通过校验，入口文件没有更新：")
         print("\n".join(f"- {problem}" for problem in result.problems))
         return 1
-    if result.status == "saved":
+    if result.status == ops.SaveStatus.SAVED:
         print(f"恢复的内容已作为新版本保存到 {BRANCH_NAME}。")
     return 0
 

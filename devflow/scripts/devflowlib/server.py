@@ -122,13 +122,13 @@ class Handler(BaseHTTPRequestHandler):
                 if form.get("revision") != store.fingerprint(self.server.repo.workflow_dir):
                     raise DevflowError(STALE_PAGE)
                 handler(form)
-                params = {"msg": ops.save(self.server.repo).status}
+                params = {"msg": ops.save(self.server.repo).status.value}
         except DevflowError as error:
             params = {"error": str(error)}
         if action in ("doc", "plugin"):
             params = {"stage": stage_id, **params}
         # Errors and validation problems render at the top of the page; an anchor would scroll them out of view.
-        if "error" in params or params.get("msg") == "invalid":
+        if "error" in params or params.get("msg") == ops.SaveStatus.INVALID:
             anchor = ""
         elif action == "stage":
             anchor = "#stage-" + quote(stage_id)

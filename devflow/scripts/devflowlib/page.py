@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .gitrepo import BRANCH_NAME
 from .guard import GuardState
+from .ops import SaveStatus
 from .preview import render_preview
 from .skillfiles import ASSETS
 from .store import History
@@ -15,9 +16,9 @@ from .templates import plugin_templates
 from .workflow import Flow, Stage, plugins, stage_doc
 
 MESSAGES = {
-    "saved": ("ok", "已保存：修改已加密提交到本地分支，入口文件已更新。"),
-    "unchanged": ("ok", "内容没有变化。"),
-    "invalid": ("warn", "修改已写入工作副本，但还没有生效。修正下方的问题后再保存一次。"),
+    SaveStatus.SAVED: ("ok", "已保存：修改已加密提交到本地分支，入口文件已更新。"),
+    SaveStatus.UNCHANGED: ("ok", "内容没有变化。"),
+    SaveStatus.INVALID: ("warn", "修改已写入工作副本，但还没有生效。修正下方的问题后再保存一次。"),
 }
 
 
@@ -207,7 +208,7 @@ def editor_html(page: PageInput, stage: Stage) -> str:
 
 def notices_html(page: PageInput) -> str:
     parts = []
-    if page.message in MESSAGES and not (page.message == "invalid" and not page.problems):
+    if page.message in MESSAGES and not (page.message == SaveStatus.INVALID and not page.problems):
         tone, text = MESSAGES[page.message]
         parts.append(f'<p class="flash {tone}" role="status">{escape(text)}</p>')
     if page.error:
