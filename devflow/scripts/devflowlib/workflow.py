@@ -75,6 +75,11 @@ def _parse_stage(item: object, index: int) -> Stage:
     for key, kind in expected.items():
         if not isinstance(item.get(key), kind):
             raise DevflowError(f"{FLOW_FILE} 的第 {index} 个环节缺少字段 {key}，或者类型不对。")
+    # The id names a directory under stages/, so it is checked before any path is built from it.
+    if not STAGE_ID.fullmatch(item["id"]):
+        raise DevflowError(
+            f"{FLOW_FILE} 的第 {index} 个环节 id {item['id']!r} 只能包含小写字母、数字和连字符，并以字母开头。"
+        )
     return Stage(**{key: item[key] for key in expected})
 
 
@@ -140,8 +145,6 @@ def problems(directory: Path) -> list[str]:
     found = []
     ids = [stage.id for stage in stages]
     for stage in stages:
-        if not STAGE_ID.fullmatch(stage.id):
-            found.append(f"环节 id {stage.id!r} 只能包含小写字母、数字和连字符，并以字母开头。")
         if ids.count(stage.id) > 1:
             found.append(f"环节 id {stage.id} 重复。")
         if not stage.title.strip():

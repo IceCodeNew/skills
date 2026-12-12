@@ -127,9 +127,11 @@ class Server:
         self.port = int(match[1])
         self.prefix = match[2]
 
-    def request(self, method, path, form=None, host=None):
+    def request(self, method, path, form=None, host=None, origin=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
         headers = {}
+        if origin is not None:
+            headers["Origin"] = origin
         body = None
         if form is not None:
             body = urllib.parse.urlencode(form)
@@ -428,6 +430,41 @@ class EditorTest(TestCase):
         status, _, _ = self.server.request("GET", "/")
 
         self.assertEqual(status, 404)
+
+    def test_cross_site_form_posts_are_refused(self):
+        before = self.project.snapshot_count()
+
+        status, _, _ = self.server.request(
+            "POST",
+            self.server.prefix + "stage",
+            self.stage_form("design", enabled=None),
+            origin="http://attacker.example",
+        )
+
+        self.assertEqual(status, 403)
+        self.assertEqual(self.project.snapshot_count(), before)
+
+    def test_negative_content_length_is_refused_without_stalling(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        connection.putrequest("POST", self.server.prefix + "stage")
+        connection.putheader("Content-Length", "-1")
+        connection.endheaders()
+
+        self.assertEqual(connection.getresponse().status, 400)
+        connection.close()
+
+    def test_stage_ids_that_leave_the_workflow_directory_are_not_followed(self):
+        outside = self.project.path / ".git" / "devflow" / "leak"
+        outside.mkdir()
+        (outside / "STAGE.md").write_text("outside the workflow\n")
+        flow = self.project.workflow / "flow.json"
+        data = json.loads(flow.read_text())
+        data["stages"][0]["id"] = "../../leak"
+        flow.write_text(json.dumps(data, ensure_ascii=False))
+
+        _, page = self.server.page("?stage=../../leak")
+
+        self.assertNotIn("outside the workflow", page)
 
     def test_requests_for_a_foreign_host_are_refused(self):
         before = self.project.snapshot_count()

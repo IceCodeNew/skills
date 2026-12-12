@@ -35,6 +35,8 @@ class EditorServer(HTTPServer):
         bound = self.server_address[1]
         # Checking Host defeats DNS rebinding, which would otherwise reach 127.0.0.1 from a web page.
         self.allowed_hosts = {f"127.0.0.1:{bound}", f"localhost:{bound}"}
+        # Browsers send Origin on form posts; a foreign one means another site submitted the form.
+        self.allowed_origins = {f"http://{host}" for host in self.allowed_hosts}
 
     @property
     def url(self) -> str:
@@ -84,7 +86,15 @@ class Handler(BaseHTTPRequestHandler):
         if routed is None:
             return
         action, _ = routed
-        length = int(self.headers.get("Content-Length") or 0)
+        origin = self.headers.get("Origin")
+        if origin is not None and origin not in self.server.allowed_origins:
+            self._send(HTTPStatus.FORBIDDEN, "forbidden")
+            return
+        declared = self.headers.get("Content-Length") or "0"
+        if not (declared.isascii() and declared.isdigit()):
+            self._send(HTTPStatus.BAD_REQUEST, "bad request")
+            return
+        length = int(declared)
         if length > MAX_BODY:
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too large")
             return
