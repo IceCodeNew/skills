@@ -11,12 +11,12 @@ Use each requirement to decide what to test and which parts of the design to kee
 
 ## Ablation during development
 
-After each design, implementation or refactoring step, try removing one potentially redundant abstraction or design choice at a time. Focus on choices in the current change, such as a wrapper that only forwards calls. Deleting required behavior just to make a test fail tells you nothing about the design.
+After each design, implementation or refactoring step, test one design decision at a time. State what should still work without it. Keep required behavior, constraints and test assertions fixed.
 
-- For a design, walk through the same acceptance scenarios without the proposed element. Check constraints such as compatibility and resource limits even if no tests cover them.
-- For code, start with passing tests. Try the simpler implementation and rerun the affected tests, including intent tests. Keep the requirements and assertions fixed so the comparison measures the change.
-
-Keep the simpler version if it still meets all requirements and constraints. Otherwise restore the element before trying the next removal. Each accepted simplification becomes the starting point for the next experiment.
+1. Establish a baseline with the acceptance scenarios or the affected tests, including intent tests.
+2. Try removing one abstraction. Bypassing a layer counts as removing it. If a factory can be replaced by direct construction, keep the class in use and verify the change first.
+3. Group abstractions only if they implement the same decision and removing either alone leaves an invalid intermediate state. Identify the shared assumption and explain why the parts cannot be removed separately. For example, when two components communicate through a private intermediate format, removing just the writer or reader breaks their agreement. Test passing the data directly instead. Keep independent decisions separate.
+4. Verify the changed design against the same scenarios and constraints, or rerun the same tests on the changed code. Record what changed and the result. If all requirements still hold, use this version as the next baseline. Otherwise undo the change and verify the restored baseline before the next experiment.
 
 ## Which tests to write
 
