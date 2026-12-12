@@ -9,6 +9,7 @@ from .guard import GuardState
 from .store import History
 from .workflow import (
     ASSETS,
+    Route,
     Stage,
     enabled,
     failure_target,
@@ -47,9 +48,11 @@ class PageInput:
     repo_top: Path
     workflow_dir: Path
     stages: list[Stage]
+    routes: list[Route]
     problems: list[str]
     history: History | None
     selected: str | None
+    demo_route: str | None
     demo_failure: str | None
     message: str | None
     error: str | None
@@ -72,11 +75,19 @@ class Slot:
     edge_hot: bool
 
 
-def build_edges(stages: list[Stage]) -> list[Edge]:
-    active = enabled(stages)
+def demo_sequence(page: PageInput) -> tuple[Route | None, list[Stage]]:
+    active = enabled(page.stages)
+    if not page.routes:
+        return None, active
+    route = next((r for r in page.routes if r.id == page.demo_route), page.routes[0])
+    wanted = set(route.stages)
+    return route, [stage for stage in active if stage.id in wanted]
+
+
+def build_edges(active: list[Stage]) -> list[Edge]:
     pairs = []
     for index, stage in enumerate(active):
-        target = failure_target(stages, stage)
+        target = failure_target(active, stage)
         if target is not None:
             pairs.append((index, active.index(target)))
     edges: list[Edge] = []
@@ -93,9 +104,9 @@ def build_edges(stages: list[Stage]) -> list[Edge]:
 def pick_demo_edge(edges: list[Edge], active: list[Stage], choice: str | None) -> Edge | None:
     if choice == NO_DEMO_FAILURE or not edges:
         return None
-    if choice is not None:
-        return next((edge for edge in edges if active[edge.source].id == choice), None)
-    return max(edges, key=lambda edge: edge.source)
+    # A choice left over from another task type falls back to the default demonstration.
+    chosen = next((edge for edge in edges if active[edge.source].id == choice), None)
+    return chosen or max(edges, key=lambda edge: edge.source)
 
 
 def timeline(active: list[Stage], demo: Edge | None) -> list[Slot]:
@@ -158,14 +169,14 @@ def flow_css(active: list[Stage], edges: list[Edge], demo: Edge | None, slots: l
     return "\n".join(rules)
 
 
-def _tags(stages: list[Stage], stage: Stage, workflow_dir: Path) -> str:
+def _tags(active: list[Stage], stage: Stage, workflow_dir: Path) -> str:
     tags = []
     if stage.confirm:
         tags.append('<span class="tag gate">完成后等待确认</span>')
     count = len(plugins(workflow_dir, stage.id))
     if count:
         tags.append(f'<span class="tag">插件 {count} 个</span>')
-    target = failure_target(stages, stage)
+    target = failure_target(active, stage)
     if target is not None:
         tags.append(f'<span class="tag back">未通过 ↩ {escape(target.title)}</span>')
     return f'<p class="tags">{"".join(tags)}</p>' if tags else ""
@@ -173,14 +184,14 @@ def _tags(stages: list[Stage], stage: Stage, workflow_dir: Path) -> str:
 
 def flow_html(page: PageInput, active: list[Stage], edges: list[Edge], demo: Edge | None, slots: list[Slot]) -> str:
     if not active:
-        return '<p class="hint">没有启用的环节。</p>'
+        return '<p class="hint">这类任务没有启用的环节。</p>'
     parts = ['<div class="flow">']
     for index, stage in enumerate(active):
         summary = f'<p class="summary">{escape(stage.summary)}</p>' if stage.summary else ""
         parts.append(
             f'<article class="node n{index}"><span class="step">{index + 1}</span>'
             f'<div class="node-body"><h3><a href="?stage={escape(stage.id)}#edit">{escape(stage.title)}</a></h3>'
-            f"{summary}{_tags(page.stages, stage, page.workflow_dir)}</div></article>"
+            f"{summary}{_tags(active, stage, page.workflow_dir)}</div></article>"
         )
     for number, edge in enumerate(edges):
         label = f"「{active[edge.source].title}」未通过时回到「{active[edge.target].title}」"
@@ -201,19 +212,29 @@ def flow_html(page: PageInput, active: list[Stage], edges: list[Edge], demo: Edg
     return "".join(parts)
 
 
-def demo_picker(page: PageInput, active: list[Stage], edges: list[Edge], demo: Edge | None) -> str:
-    options = [(NO_DEMO_FAILURE, "不演示失败", demo is None)]
-    for edge in edges:
-        stage = active[edge.source]
-        options.append((stage.id, f"「{stage.title}」未通过", edge == demo))
-    rendered = "".join(
+def _options(options: list[tuple[str, str, bool]]) -> str:
+    return "".join(
         f'<option value="{escape(value)}"{" selected" if chosen else ""}>{escape(text)}</option>'
         for value, text, chosen in options
     )
+
+
+def demo_picker(
+    page: PageInput, route: Route | None, active: list[Stage], edges: list[Edge], demo: Edge | None
+) -> str:
+    failures = [(NO_DEMO_FAILURE, "不演示失败", demo is None)]
+    for edge in edges:
+        stage = active[edge.source]
+        failures.append((stage.id, f"「{stage.title}」未通过", edge == demo))
+    route_field = ""
+    if route is not None:
+        routes = [(r.id, r.title, r.id == route.id) for r in page.routes]
+        route_field = f'<label class="field">任务类型<select name="route">{_options(routes)}</select></label>'
     keep = f'<input type="hidden" name="stage" value="{escape(page.selected)}">' if page.selected else ""
     return (
         '<form method="get" class="demo-picker">'
-        f'<label class="field">演示哪个环节未通过<select name="fail">{rendered}</select></label>'
+        f"{route_field}"
+        f'<label class="field">演示哪个环节未通过<select name="fail">{_options(failures)}</select></label>'
         f'{keep}<button type="submit" class="secondary">播放</button></form>'
     )
 
@@ -231,11 +252,57 @@ def _failure_options(stages: list[Stage], stage: Stage) -> str:
     )
 
 
+def _revision_field(page: PageInput) -> str:
+    return f'<input type="hidden" name="revision" value="{escape(page.revision)}">'
+
+
 def _post_fields(page: PageInput, stage_id: str) -> str:
-    return (
-        f'<input type="hidden" name="stage" value="{escape(stage_id)}">'
-        f'<input type="hidden" name="revision" value="{escape(page.revision)}">'
+    return f'<input type="hidden" name="stage" value="{escape(stage_id)}">{_revision_field(page)}'
+
+
+def _stage_checks(page: PageInput, chosen: list[str]) -> str:
+    boxes = []
+    for stage in page.stages:
+        note = "" if stage.enabled else "（已停用）"
+        checked = " checked" if stage.id in chosen else ""
+        boxes.append(
+            f'<label class="check"><input type="checkbox" name="stages" value="{escape(stage.id)}"{checked}>'
+            f" {escape(stage.title)}{note}</label>"
+        )
+    return f'<fieldset class="stage-checks"><legend>经过的环节</legend>{"".join(boxes)}</fieldset>'
+
+
+def routes_html(page: PageInput) -> str:
+    parts = [
+        '<section class="panel" id="routes" aria-labelledby="routes-title">',
+        '<h2 id="routes-title">任务类型</h2>',
+        '<p class="hint">不同的任务可以只经过一部分环节，例如评审已有 PR 时跳过需求澄清和方案设计。'
+        "新会话先判断任务属于哪一类，再只经过这类任务勾选的环节，顺序与环节设置一致。"
+        "不设任务类型时，所有任务经过全部启用的环节。</p>",
+    ]
+    for route in page.routes:
+        parts.append(
+            f'<form method="post" action="route" class="stage-form" id="route-{escape(route.id)}">'
+            f'<input type="hidden" name="route" value="{escape(route.id)}">{_revision_field(page)}'
+            '<div class="fields">'
+            f'<label class="field">名称<input type="text" name="title" value="{escape(route.title)}" required maxlength="40"></label>'
+            f'<label class="field wide">适用的请求<input type="text" name="summary" value="{escape(route.summary)}" maxlength="160"></label>'
+            f"</div>{_stage_checks(page, route.stages)}"
+            '<div class="actions"><button type="submit" name="op" value="update">应用</button>'
+            '<details class="confirm-delete"><summary>删除任务类型</summary>'
+            '<button type="submit" name="op" value="delete" class="danger">确认删除</button></details></div></form>'
+        )
+    parts.append(
+        '<form method="post" action="route" class="block">'
+        f'<input type="hidden" name="op" value="create">{_revision_field(page)}'
+        '<div class="fields">'
+        '<label class="field">新增任务类型：名称<input type="text" name="title" required maxlength="40" placeholder="例如 只改文档"></label>'
+        '<label class="field wide">适用的请求<input type="text" name="summary" maxlength="160" placeholder="例如 修改 README 或 docs 下的文档"></label>'
+        f"</div>{_stage_checks(page, [])}"
+        '<div class="actions"><button type="submit" class="secondary">新增</button></div></form>'
     )
+    parts.append("</section>")
+    return "".join(parts)
 
 
 def settings_html(page: PageInput) -> str:
@@ -263,7 +330,7 @@ def settings_html(page: PageInput) -> str:
             '</div><div class="actions"><button type="submit">应用</button></div></form>'
         )
     parts.append("</section>")
-    return "".join(parts)
+    return '<div class="side">' + "".join(parts) + routes_html(page) + "</div>"
 
 
 def editor_html(page: PageInput, stage: Stage) -> str:
@@ -347,8 +414,8 @@ def notices_html(page: PageInput) -> str:
 
 
 def render_page(page: PageInput) -> str:
-    active = enabled(page.stages)
-    edges = build_edges(page.stages)
+    route, active = demo_sequence(page)
+    edges = build_edges(active)
     demo = pick_demo_edge(edges, active, page.demo_failure)
     slots = timeline(active, demo) if active else []
     css = (ASSETS / "page.css").read_text(encoding="utf-8")
@@ -372,7 +439,7 @@ def render_page(page: PageInput) -> str:
         '<main class="layout">'
         '<section class="panel preview" aria-labelledby="preview-title">'
         '<h2 id="preview-title">流程预览</h2>'
-        f"{demo_picker(page, active, edges, demo)}"
+        f"{demo_picker(page, route, active, edges, demo)}"
         f"{flow_html(page, active, edges, demo, slots)}</section>"
         f"{side}</main></body></html>"
     )

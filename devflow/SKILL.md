@@ -95,6 +95,7 @@ python3 <本技能目录>/scripts/devflow.py <命令>
 | 改变某个环节的通用做法 | 编辑 `stages/<id>/STAGE.md` |
 | 补充本项目特有的做法 | 用 `add-plugin` 从模板添加插件后填写，或者在 `stages/<id>/plugins/` 下直接新增、修改、删除插件，见“环节插件” |
 | 增加模板中没有的环节 | 在 `flow.json` 的相应位置加入新环节，并创建 `stages/<id>/STAGE.md` |
+| 某类任务只经过部分环节 | 在 `flow.json` 的 `routes` 中增加或修改任务类型，列出这类任务经过的环节 |
 | 回到之前的版本 | 用 `git log _local/devflow` 找到版本，运行 `load --rev <版本>` |
 
 ## 环节插件

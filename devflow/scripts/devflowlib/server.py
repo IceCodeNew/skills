@@ -99,8 +99,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too large")
             return
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
-        form = {key: values[0] for key, values in parse_qs(raw, keep_blank_values=True).items()}
-        handler = {"stage": self._post_stage, "doc": self._post_doc, "plugin": self._post_plugin}.get(action)
+        fields = parse_qs(raw, keep_blank_values=True)
+        form = {key: values[0] for key, values in fields.items()}
+        handler = {
+            "stage": self._post_stage,
+            "doc": self._post_doc,
+            "plugin": self._post_plugin,
+            "route": lambda form: self._post_route(form, fields.get("stages", [])),
+        }.get(action)
         if handler is None:
             self._send(HTTPStatus.NOT_FOUND, "not found")
             return
@@ -113,13 +119,15 @@ class Handler(BaseHTTPRequestHandler):
             params = {"msg": ops.save(self.server.repo).status}
         except DevflowError as error:
             params = {"error": str(error)}
-        if action != "stage":
+        if action in ("doc", "plugin"):
             params = {"stage": stage_id, **params}
         # Errors and validation problems render at the top of the page; an anchor would scroll them out of view.
         if "error" in params or params.get("msg") == "invalid":
             anchor = ""
         elif action == "stage":
             anchor = "#stage-" + quote(stage_id)
+        elif action == "route":
+            anchor = "#routes"
         else:
             anchor = "#edit"
         location = f"{self.server.prefix}?{urlencode(params)}{anchor}"
@@ -154,19 +162,34 @@ class Handler(BaseHTTPRequestHandler):
         else:
             raise DevflowError(f"未知的插件操作：{operation}")
 
+    def _post_route(self, form: dict[str, str], stage_ids: list[str]) -> None:
+        directory = self.server.repo.workflow_dir
+        operation = form.get("op")
+        title, summary = form.get("title", ""), form.get("summary", "")
+        if operation == "update":
+            workflow.update_route(directory, form.get("route", ""), title, summary, stage_ids)
+        elif operation == "create":
+            workflow.create_route(directory, title, summary, stage_ids)
+        elif operation == "delete":
+            workflow.delete_route(directory, form.get("route", ""))
+        else:
+            raise DevflowError(f"未知的任务类型操作：{operation}")
+
     def _page_input(self, query: dict[str, str]) -> PageInput:
         repo = self.server.repo
         try:
-            stages = workflow.load_flow(repo.workflow_dir)
+            flow = workflow.load_flow(repo.workflow_dir)
         except DevflowError:
-            stages = []
+            flow = workflow.Flow(stages=[], routes=[])
         return PageInput(
             repo_top=repo.top,
             workflow_dir=repo.workflow_dir,
-            stages=stages,
+            stages=flow.stages,
+            routes=flow.routes,
             problems=workflow.problems(repo.workflow_dir),
             history=store.history(repo),
             selected=query.get("stage"),
+            demo_route=query.get("route"),
             demo_failure=query.get("fail"),
             message=query.get("msg"),
             error=query.get("error"),

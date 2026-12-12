@@ -134,7 +134,7 @@ class Server:
             headers["Origin"] = origin
         body = None
         if form is not None:
-            body = urllib.parse.urlencode(form)
+            body = urllib.parse.urlencode(form, doseq=True)
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         if host is not None:
             headers["Host"] = host
@@ -478,6 +478,102 @@ class EditorTest(TestCase):
 
         self.assertEqual(status, 403)
         self.assertEqual(self.project.snapshot_count(), before)
+
+
+ALL_STAGES = ["requirements", "design", "development", "testing", "review", "ci", "delivery"]
+
+
+def set_routes(project, routes):
+    flow = project.workflow / "flow.json"
+    data = json.loads(flow.read_text())
+    data["routes"] = routes
+    flow.write_text(json.dumps(data, ensure_ascii=False))
+
+
+FEATURE = {"id": "feature", "title": "新功能", "summary": "新增或修改功能", "stages": ALL_STAGES}
+PR_REVIEW = {
+    "id": "pr-review",
+    "title": "评审已有 PR",
+    "summary": "评审并修复已经提交的 PR",
+    "stages": ["development", "testing", "ci", "delivery"],
+}
+
+
+class TaskTypeTest(TestCase):
+    def setUp(self):
+        super().setUp()
+        self.project.init()
+
+    def test_entry_lists_each_task_type_with_its_stages(self):
+        set_routes(self.project, [FEATURE, PR_REVIEW])
+
+        self.project.devflow("save")
+
+        self.assertIn(
+            "| 评审已有 PR | 评审并修复已经提交的 PR | 开发 → 测试 → 推送与流水线监控 → 交付 |",
+            self.project.entry(),
+        )
+
+    def test_stage_followed_by_different_stages_names_each_task_type(self):
+        set_routes(self.project, [FEATURE, PR_REVIEW])
+
+        self.project.devflow("save")
+
+        self.assertIn(
+            "- 完成后：按任务类型继续：「新功能」进入「代码评审」；「评审已有 PR」进入「推送与流水线监控」。",
+            self.project.entry_section("测试"),
+        )
+
+    def test_failure_target_outside_the_task_type_blocks_the_save(self):
+        set_routes(self.project, [FEATURE, {**PR_REVIEW, "stages": ["testing", "ci", "delivery"]}])
+
+        result = self.project.devflow("save", check=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("「评审已有 PR」包含「测试」，但它未通过时回到的「开发」不在这类任务中", result.stdout.decode())
+
+    def test_enabled_stage_in_no_task_type_blocks_the_save(self):
+        set_routes(self.project, [PR_REVIEW])
+
+        result = self.project.devflow("save", check=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("「需求澄清」已启用，但不属于任何任务类型", result.stdout.decode())
+
+
+class TaskTypeEditorTest(TestCase):
+    def setUp(self):
+        super().setUp()
+        self.project.init()
+        set_routes(self.project, [FEATURE, PR_REVIEW])
+        self.project.devflow("save")
+        self.server = Server(self.project)
+        self.addCleanup(self.server.close)
+
+    def test_task_type_edited_in_the_page_reaches_the_entry(self):
+        self.server.post(
+            "route",
+            {
+                "route": "pr-review",
+                "op": "update",
+                "title": "评审已有 PR",
+                "summary": "评审并修复已经提交的 PR",
+                "stages": ["review", "development", "testing", "ci", "delivery"],
+            },
+        )
+
+        self.assertIn(
+            "| 评审已有 PR | 评审并修复已经提交的 PR | 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 |",
+            self.project.entry(),
+        )
+
+    def test_preview_plays_the_chosen_task_type(self):
+        _, page = self.server.page("?route=pr-review")
+
+        self.assertIn(
+            "演示路径：开发 → 测试 → 推送与流水线监控（未通过） → 开发 → 测试 → 推送与流水线监控 → 交付 → 完成",
+            page,
+        )
 
 
 class PluginFileTest(TestCase):

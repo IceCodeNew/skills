@@ -25,6 +25,20 @@ class Stage:
     on_failure: str | None
 
 
+@dataclass
+class Route:
+    id: str
+    title: str
+    summary: str
+    stages: list[str]
+
+
+@dataclass
+class Flow:
+    stages: list[Stage]
+    routes: list[Route]
+
+
 @dataclass(frozen=True)
 class Plugin:
     name: str
@@ -52,7 +66,7 @@ def install_template(destination: Path) -> None:
             target.write_bytes(path.read_bytes())
 
 
-def load_flow(directory: Path) -> list[Stage]:
+def load_flow(directory: Path) -> Flow:
     path = directory / FLOW_FILE
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -62,7 +76,13 @@ def load_flow(directory: Path) -> list[Stage]:
         raise DevflowError(f"{FLOW_FILE} 不是有效的 JSON：{error}") from error
     if not isinstance(raw, dict) or not isinstance(raw.get("stages"), list):
         raise DevflowError(f"{FLOW_FILE} 的顶层必须是含 stages 列表的对象。")
-    return [_parse_stage(item, index) for index, item in enumerate(raw["stages"], 1)]
+    routes = raw.get("routes", [])
+    if not isinstance(routes, list):
+        raise DevflowError(f"{FLOW_FILE} 的 routes 必须是列表。")
+    return Flow(
+        stages=[_parse_stage(item, index) for index, item in enumerate(raw["stages"], 1)],
+        routes=[_parse_route(item, index) for index, item in enumerate(routes, 1)],
+    )
 
 
 def _parse_stage(item: object, index: int) -> Stage:
@@ -83,8 +103,27 @@ def _parse_stage(item: object, index: int) -> Stage:
     return Stage(**{key: item[key] for key in expected})
 
 
-def write_flow(directory: Path, stages: list[Stage]) -> None:
-    text = json.dumps({"stages": [asdict(stage) for stage in stages]}, ensure_ascii=False, indent=2)
+def _parse_route(item: object, index: int) -> Route:
+    expected = {"id": str, "title": str, "summary": str, "stages": list}
+    if not isinstance(item, dict):
+        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个任务类型不是对象。")
+    for key, kind in expected.items():
+        if not isinstance(item.get(key), kind):
+            raise DevflowError(f"{FLOW_FILE} 的第 {index} 个任务类型缺少字段 {key}，或者类型不对。")
+    if not all(isinstance(stage_id, str) for stage_id in item["stages"]):
+        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个任务类型的 stages 只能包含环节 id。")
+    if not STAGE_ID.fullmatch(item["id"]):
+        raise DevflowError(
+            f"{FLOW_FILE} 的第 {index} 个任务类型 id {item['id']!r} 只能包含小写字母、数字和连字符，并以字母开头。"
+        )
+    return Route(**{key: item[key] for key in expected})
+
+
+def write_flow(directory: Path, flow: Flow) -> None:
+    data: dict[str, object] = {"stages": [asdict(stage) for stage in flow.stages]}
+    if flow.routes:
+        data["routes"] = [asdict(route) for route in flow.routes]
+    text = json.dumps(data, ensure_ascii=False, indent=2)
     (directory / FLOW_FILE).write_text(text + "\n", encoding="utf-8")
 
 
@@ -92,12 +131,27 @@ def enabled(stages: list[Stage]) -> list[Stage]:
     return [stage for stage in stages if stage.enabled]
 
 
-def failure_target(stages: list[Stage], stage: Stage) -> Stage | None:
-    active = enabled(stages)
-    if stage.on_failure is None or stage not in active:
+def failure_target(sequence: list[Stage], stage: Stage) -> Stage | None:
+    if stage.on_failure is None or stage not in sequence:
         return None
-    earlier = active[: active.index(stage)]
+    earlier = sequence[: sequence.index(stage)]
     return next((s for s in earlier if s.id == stage.on_failure), None)
+
+
+def route_stages(flow: Flow, route: Route) -> list[Stage]:
+    wanted = set(route.stages)
+    return [stage for stage in flow.stages if stage.enabled and stage.id in wanted]
+
+
+def task_types(flow: Flow) -> list[tuple[Route, list[Stage]]]:
+    return [(route, route_stages(flow, route)) for route in flow.routes]
+
+
+def find_route(flow: Flow, route_id: str) -> Route:
+    for route in flow.routes:
+        if route.id == route_id:
+            return route
+    raise DevflowError(f"找不到任务类型 {route_id}。")
 
 
 def find_stage(stages: list[Stage], stage_id: str) -> Stage:
@@ -139,9 +193,10 @@ def placeholders(path: Path) -> int:
 
 def problems(directory: Path) -> list[str]:
     try:
-        stages = load_flow(directory)
+        flow = load_flow(directory)
     except DevflowError as error:
         return [str(error)]
+    stages = flow.stages
     found = []
     ids = [stage.id for stage in stages]
     for stage in stages:
@@ -154,7 +209,7 @@ def problems(directory: Path) -> list[str]:
     if not enabled(stages):
         found.append("至少需要启用一个环节。")
     for stage in enabled(stages):
-        if stage.on_failure is not None and failure_target(stages, stage) is None:
+        if stage.on_failure is not None and failure_target(enabled(stages), stage) is None:
             found.append(
                 f"「{stage.title}」（{stage.id}）未通过时回到的环节 {stage.on_failure} "
                 "不在它之前，或者没有启用。"
@@ -166,6 +221,37 @@ def problems(directory: Path) -> list[str]:
             count = placeholders(plugin.path)
             if count:
                 found.append(f"「{stage.title}」的插件 {plugin.name} 还有 {count} 处待填写（{{{{…}}}}）。")
+    return found + _route_problems(flow)
+
+
+def _route_problems(flow: Flow) -> list[str]:
+    if not flow.routes:
+        return []
+    found = []
+    route_ids = [route.id for route in flow.routes]
+    stage_ids = {stage.id for stage in flow.stages}
+    active = enabled(flow.stages)
+    for route, sequence in task_types(flow):
+        if route_ids.count(route.id) > 1:
+            found.append(f"任务类型 id {route.id} 重复。")
+        if not route.title.strip():
+            found.append(f"任务类型 {route.id} 没有名称。")
+        for stage_id in route.stages:
+            if stage_id not in stage_ids:
+                found.append(f"任务类型「{route.title}」包含不存在的环节 {stage_id}。")
+        if not sequence:
+            found.append(f"任务类型「{route.title}」没有启用的环节。")
+        for stage in sequence:
+            target = failure_target(active, stage)
+            if target is not None and target not in sequence:
+                found.append(
+                    f"任务类型「{route.title}」包含「{stage.title}」，但它未通过时回到的「{target.title}」"
+                    f"不在这类任务中。把「{target.title}」加入这类任务，或者修改「{stage.title}」未通过时回到的环节。"
+                )
+    covered = {stage_id for route in flow.routes for stage_id in route.stages}
+    for stage in active:
+        if stage.id not in covered:
+            found.append(f"环节「{stage.title}」已启用，但不属于任何任务类型。把它加入某类任务，或者停用它。")
     return found
 
 
@@ -178,14 +264,50 @@ def update_stage(
     confirm: bool,
     on_failure: str | None,
 ) -> None:
-    stages = load_flow(directory)
-    stage = find_stage(stages, stage_id)
+    flow = load_flow(directory)
+    stage = find_stage(flow.stages, stage_id)
     stage.title = title.strip()
     stage.summary = " ".join(summary.split())
     stage.enabled = is_enabled
     stage.confirm = confirm
     stage.on_failure = on_failure or None
-    write_flow(directory, stages)
+    write_flow(directory, flow)
+
+
+def _ordered_stage_ids(flow: Flow, chosen: list[str]) -> list[str]:
+    wanted = set(chosen)
+    return [stage.id for stage in flow.stages if stage.id in wanted]
+
+
+def update_route(directory: Path, route_id: str, title: str, summary: str, stage_ids: list[str]) -> None:
+    flow = load_flow(directory)
+    route = find_route(flow, route_id)
+    route.title = title.strip()
+    route.summary = " ".join(summary.split())
+    route.stages = _ordered_stage_ids(flow, stage_ids)
+    write_flow(directory, flow)
+
+
+def create_route(directory: Path, title: str, summary: str, stage_ids: list[str]) -> str:
+    flow = load_flow(directory)
+    taken = {route.id for route in flow.routes}
+    route_id = next(f"type-{number}" for number in range(1, len(taken) + 2) if f"type-{number}" not in taken)
+    flow.routes.append(
+        Route(
+            id=route_id,
+            title=title.strip(),
+            summary=" ".join(summary.split()),
+            stages=_ordered_stage_ids(flow, stage_ids),
+        )
+    )
+    write_flow(directory, flow)
+    return route_id
+
+
+def delete_route(directory: Path, route_id: str) -> None:
+    flow = load_flow(directory)
+    flow.routes.remove(find_route(flow, route_id))
+    write_flow(directory, flow)
 
 
 def normalize(body: str) -> str:
@@ -194,7 +316,7 @@ def normalize(body: str) -> str:
 
 
 def write_stage_doc(directory: Path, stage_id: str, body: str) -> None:
-    find_stage(load_flow(directory), stage_id)
+    find_stage(load_flow(directory).stages, stage_id)
     stage_doc(directory, stage_id).write_text(normalize(body), encoding="utf-8")
 
 
@@ -211,7 +333,7 @@ def plugin_file_name(name: str) -> str:
 
 
 def _plugin_path(directory: Path, stage_id: str, name: str) -> Path:
-    find_stage(load_flow(directory), stage_id)
+    find_stage(load_flow(directory).stages, stage_id)
     return plugin_dir(directory, stage_id) / plugin_file_name(name)
 
 
