@@ -1,15 +1,22 @@
 ---
 name: testing-discipline
-description: "Guides test-first development: intent tests derived from requirements, the red-green loop, a necessity gate for every other test, and real dependencies in place of mocks. Use when writing or changing business code, or when writing or reviewing tests. Not for finding the root cause of a failure or reviewing a whole pull request."
-when_to_use: "写业务代码, 实现需求, 实现功能, 改代码, 修 bug, 写测试, 补测试, 改测试, 评审测试, 意图测试, 端到端测试, 回归测试, 单元测试, 集成测试, 测试驱动, 覆盖率, 不用 mock, implement a feature, write code, change business code, fix a bug, write tests, review tests, intent test, e2e test, regression test, unit test, integration test, TDD, red-green, coverage, replace mocks"
-dispatch_intent: "Implementing a requirement or changing business code, bug fix that needs a regression test, writing or reviewing tests, coverage gaps, replacing mocks with real dependencies"
+description: "Guides test-first development with intent tests, real dependencies and ablation experiments to remove unnecessary abstractions. Use when designing, implementing, changing or refactoring code, or writing or reviewing tests. Not for diagnosing a failure or reviewing an entire pull request."
+when_to_use: "写业务代码, 实现需求, 实现功能, 改代码, 修 bug, 写测试, 补测试, 改测试, 评审测试, 意图测试, 端到端测试, 回归测试, 单元测试, 集成测试, 测试驱动, 覆盖率, 不用 mock, 设计方案, 重构代码, 消融实验, 简化设计, 去除多余抽象, implement a feature, write code, change business code, fix a bug, write tests, review tests, intent test, e2e test, regression test, unit test, integration test, TDD, red-green, coverage, replace mocks, refactor code, ablation, simplify design, remove unnecessary abstractions"
+dispatch_intent: "Designing, implementing or refactoring code, simplifying a design through ablation, fixing a bug with a regression test, writing or reviewing tests, assessing coverage gaps, replacing mocks with real dependencies"
 ---
 
-# Testing Discipline
+# Testing and ablation
 
-Load this skill whenever you write or change business code, not only when you edit a test. During development, write the intent test for a requirement before the code that meets it. The test fails until the code meets the requirement and fails again when a later change breaks it, so code that departs from the requirement shows up as a failing test while it is being written.
+Use each requirement to decide what to test and which parts of the design to keep. An intent test captures the outcome that must survive simplification.
 
-The global prompt decides *when* each kind of test is written; this skill decides *how*, and which tests are worth writing at all.
+## Ablation during development
+
+After each design, implementation or refactoring step, try removing one potentially redundant abstraction or design choice at a time. Focus on choices in the current change, such as a wrapper that only forwards calls. Deleting required behavior just to make a test fail tells you nothing about the design.
+
+- For a design, walk through the same acceptance scenarios without the proposed element. Check constraints such as compatibility and resource limits even if no tests cover them.
+- For code, start with passing tests. Try the simpler implementation and rerun the affected tests, including intent tests. Keep the requirements and assertions fixed so the comparison measures the change.
+
+Keep the simpler version if it still meets all requirements and constraints. Otherwise restore the element before trying the next removal. Each accepted simplification becomes the starting point for the next experiment.
 
 ## Which tests to write
 
@@ -39,7 +46,7 @@ Never compute the expected value the way the code computes it (`expect(add(a, b)
 
 - Red before green. Write the failing test first and watch it fail, then write only enough code to pass it. Don't anticipate future tests or add speculative features.
 - One slice at a time. One seam, one test, one minimal implementation per cycle. Work in vertical slices: each test is a tracer bullet that responds to what the last cycle taught you. Never write all the tests first and then all the implementation — bulk tests verify imagined behavior and commit to a test structure before the implementation is understood.
-- Refactoring is not part of the loop. It belongs to the review stage, not the red-green cycle.
+- Once the tests pass, check for unnecessary abstractions before starting the next requirement. Leave unrelated refactoring for review.
 - Red-green must be run, not assumed. For a regression test, run it against the unfixed code in an isolated temporary checkout or fixture, then against the fix. A regression test that has only ever been observed passing pins nothing.
 - Negative assertions need a paired positive case. "Output must not contain X" passes forever if X was never emitted under any code version; pair it with a case proving the assertion can fail at all. The same caution applies to any framework where a failing assertion mid-test may not fail the test — confirm with a minimal repro rather than reasoning about it.
 
