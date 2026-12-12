@@ -1,0 +1,146 @@
+{
+  "stages": [
+    {
+      "id": "requirements",
+      "title": "需求澄清",
+      "summary": "和用户确认要解决的问题、完成的标准和不做的内容。",
+      "enabled": true,
+      "confirm": true,
+      "on_failure": null
+    },
+    {
+      "id": "design",
+      "title": "方案设计",
+      "summary": "确定实现方案、改动范围和风险，用户同意后再开发。",
+      "enabled": true,
+      "confirm": true,
+      "on_failure": "requirements"
+    },
+    {
+      "id": "review-input",
+      "title": "评审意见收集",
+      "summary": "收集已有 PR 的评审意见，或者评审指定的代码，逐条核实，整理出问题清单。",
+      "enabled": true,
+      "confirm": false,
+      "on_failure": null
+    },
+    {
+      "id": "development",
+      "title": "开发",
+      "summary": "在任务分支上修改，先写测试再写实现，完成后提交。",
+      "enabled": true,
+      "confirm": false,
+      "on_failure": null
+    },
+    {
+      "id": "testing",
+      "title": "测试",
+      "summary": "推送前运行项目的全部检查，失败时在未改动的基线上复现。",
+      "enabled": true,
+      "confirm": false,
+      "on_failure": "development"
+    },
+    {
+      "id": "review",
+      "title": "代码评审",
+      "summary": "评审完整的改动和提交，修复全部成立的发现，直到没有阻塞问题。",
+      "enabled": true,
+      "confirm": false,
+      "on_failure": "development"
+    },
+    {
+      "id": "ci",
+      "title": "推送与流水线监控",
+      "summary": "检查待推送的内容后推送，创建或更新 PR，等待本次推送触发的全部检查通过。",
+      "enabled": true,
+      "confirm": false,
+      "on_failure": "development"
+    },
+    {
+      "id": "benchmark",
+      "title": "性能与产物验证",
+      "summary": "代码冻结后测量性能，构建并校验要交付的产物。",
+      "enabled": false,
+      "confirm": false,
+      "on_failure": "development"
+    },
+    {
+      "id": "merge",
+      "title": "合并",
+      "summary": "用户要求合并时，确认合并条件全部满足后合并 PR。",
+      "enabled": true,
+      "confirm": false,
+      "on_failure": "development"
+    },
+    {
+      "id": "delivery",
+      "title": "交付",
+      "summary": "附上实际运行的验证结果向用户汇报，清理本次任务创建的临时资源。",
+      "enabled": true,
+      "confirm": false,
+      "on_failure": null
+    }
+  ],
+  "routes": [
+    {
+      "id": "feature",
+      "title": "新功能、行为变更或缺陷修复",
+      "summary": "新增或修改功能、修复缺陷、重构代码。",
+      "stages": [
+        "requirements",
+        "design",
+        "development",
+        "testing",
+        "review",
+        "ci",
+        "merge",
+        "delivery"
+      ]
+    },
+    {
+      "id": "pr-review",
+      "title": "评审并修复已有 PR",
+      "summary": "评审已经提交的 PR 并修复问题，或者处理 PR 上的评审意见和合并冲突。",
+      "stages": [
+        "review-input",
+        "development",
+        "testing",
+        "review",
+        "ci",
+        "merge",
+        "delivery"
+      ]
+    },
+    {
+      "id": "docs",
+      "title": "只改文档",
+      "summary": "只修改 README、文档或注释，不改变程序的行为。",
+      "stages": [
+        "development",
+        "testing",
+        "review",
+        "ci",
+        "merge",
+        "delivery"
+      ]
+    },
+    {
+      "id": "review-only",
+      "title": "只评审，不修改",
+      "summary": "评审 PR、指定的代码或整个仓库，只报告问题，不修改文件。",
+      "stages": [
+        "review-input",
+        "delivery"
+      ]
+    },
+    {
+      "id": "merge-only",
+      "title": "合并已完成的 PR",
+      "summary": "PR 已经完成评审和修复，只需确认合并条件并合并。",
+      "stages": [
+        "merge",
+        "delivery"
+      ]
+    }
+  ]
+}

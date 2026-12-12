@@ -17,3 +17,12 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - run: uv run --script scripts/check_skill_frontmatter.py
+
+  devflow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install --yes age rsync
+      - run: python3 -m unittest discover --start-directory tests/devflow --verbose
