@@ -24,7 +24,9 @@ This audit classifies a codebase by how far a change spreads. It builds the desi
 | Decoupled | Lower triangular with at least one off-diagonal mark after reordering | A change may require rechecking later FRs in that order. |
 | Coupled | At least one mark above the diagonal in every order | A dependency cycle prevents a one-way sequence of checks. |
 
-Keep each FR paired with its DP when reordering. For each off-diagonal mark at (FRi, DPj), draw an edge from pair j to pair i. A topological order places every such mark below the diagonal. A cycle makes that order impossible.
+Keep each FR paired with its DP when reordering. For each off-diagonal mark at (FRi, DPj), draw an edge from pair j to pair i.
+
+A **strongly connected component (SCC)** is a maximal set of pairs that can all reach one another. An edge belongs to a cycle exactly when both endpoints are in the same SCC. A one-way dependency between SCCs remains outside every cycle, regardless of its matrix position.
 
 ## Procedure
 
@@ -33,9 +35,11 @@ Keep each FR paired with its DP when reordering. For each off-diagonal mark at (
 3. Assign one DP to each FR. Name the concrete module, subsystem, or file set that satisfies the FR.
 4. Record a finding when two FRs claim the same DP, or when one FR needs two equal DPs.
 5. Fill the matrix from code evidence, not from impressions. For each pair, ask whether a change to DPj forces a recheck of FRi. Treat imports, shared state, shared schemas, and callbacks as evidence. Mark a cell `?` when the evidence does not settle it.
-6. Check the graph for cycles. If it has none, reorder the pairs in topological order.
-7. Classify the design with the verdict table. List each mark above the diagonal as one coupling, with its mechanism and its severity.
-8. On request, propose one refactor move per coupling. Prefer the smallest move that clears the mark. Invert the dependency, split a DP that serves two FRs, or merge two DPs that depend on each other.
+6. Find the SCCs in the graph of confirmed dependencies. Keep `?` cells separate.
+7. Collapse each SCC into one node and sort the resulting acyclic graph topologically. Keep each component's pairs together in the matrix.
+8. Classify the design using the verdict table. If unresolved cells could change the verdict, mark it as provisional.
+9. Report each SCC containing multiple pairs as a coupled group. List every off-diagonal mark within that group, including those below the diagonal. Keep dependencies between groups in the matrix only.
+10. On request, propose one refactoring per coupling. Prefer the smallest change that breaks the corresponding dependency. Invert the dependency, split a DP that serves two FRs, or merge two DPs that depend on each other.
 
 ## Example
 
@@ -49,6 +53,8 @@ DP3 writes directly to the session store, so changing DP3 requires rechecking FR
 
 Now suppose changes to DP1 also require rechecking FR3. The new mark at (FR3, DP1) creates a cycle between pairs 1 and 3. Every order leaves one mark above the diagonal, so the design is **coupled**.
 
+Suppose changes to DP2 also require rechecking FR1, adding (FR1, DP2). Pairs 1 and 3 form one SCC. Neither pair can reach pair 2. Place pair 2 first and report only the two dependencies between pairs 1 and 3 as cyclic.
+
 ## Report format
 
 Use this template for the audit report:
@@ -59,12 +65,13 @@ FR1 — <outcome> → DP1 — <module>
 ...
 
 ## Design matrix
-<the matrix, in the best order found>
+<the matrix in topological order of SCCs, with each SCC grouped together>
 
 ## Verdict
-<Uncoupled | Decoupled | Coupled> — <one sentence that gives the reason>
+<Uncoupled | Decoupled | Coupled> <provisional if applicable> — <one sentence that gives the reason>
 
 ## Couplings
+### <pairs in one SCC>
 - FRi × DPj — <mechanism of interference> — severity: <number of FRs a change to DPj can disturb>
 
 ## Unsettled cells
