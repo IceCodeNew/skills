@@ -21,10 +21,10 @@ This audit classifies a codebase by how far a change spreads. It builds the desi
 | Class | Matrix shape | Effect on changes |
 | --- | --- | --- |
 | Uncoupled | Diagonal | Each DP affects only its own FR. You can replace one module without a recheck of the rest. |
-| Decoupled | Lower-triangular after a reordering of rows and columns | A safe order exists. Work in diagonal order, and each change stays local. |
-| Coupled | Marks above the diagonal under every reordering | A change to one DP breaks an FR that another DP owns. Fixes spread across the codebase. |
+| Decoupled | Lower triangular with at least one off-diagonal mark after reordering | A change may require rechecking later FRs in that order. |
+| Coupled | At least one mark above the diagonal in every order | A dependency cycle prevents a one-way sequence of checks. |
 
-A reordering exists exactly when the dependency graph between FRs and DPs has no cycle. Read a mark below the diagonal as order dependence, and a mark above the diagonal as coupling.
+Keep each FR paired with its DP when reordering. For each off-diagonal mark at (FRi, DPj), draw an edge from pair j to pair i. A topological order places every such mark below the diagonal. A cycle makes that order impossible.
 
 ## Procedure
 
@@ -33,7 +33,7 @@ A reordering exists exactly when the dependency graph between FRs and DPs has no
 3. Assign one DP to each FR. Name the concrete module, subsystem, or file set that satisfies the FR.
 4. Record a finding when two FRs claim the same DP, or when one FR needs two equal DPs.
 5. Fill the matrix from code evidence, not from impressions. For each pair, ask whether a change to DPj forces a recheck of FRi. Treat imports, shared state, shared schemas, and callbacks as evidence. Mark a cell `?` when the evidence does not settle it.
-6. Reorder the rows and columns, and keep each FR beside its DP. Stop when every mark sits on or below the diagonal, or when no move clears the marks above it.
+6. Check the graph for cycles. If it has none, reorder the pairs in topological order.
 7. Classify the design with the verdict table. List each mark above the diagonal as one coupling, with its mechanism and its severity.
 8. On request, propose one refactor move per coupling. Prefer the smallest move that clears the mark: invert the dependency, split a DP that serves two FRs, or merge two DPs that depend on each other.
 
@@ -45,7 +45,9 @@ A three-FR audit of a small web service:
 - FR2: users export a report file → DP2: the report generator
 - FR3: admins ban a user → DP3: the admin panel
 
-DP3 writes the session store directly, so a change to DP3 forces a recheck of FR1. The matrix holds a mark at (FR1, DP3), above the diagonal, so the design is coupled. The smallest fix routes DP3 through the revoke function of the session module. The mark clears, and the matrix turns diagonal.
+DP3 writes directly to the session store, so changing DP3 requires rechecking FR1. The only off-diagonal mark is at (FR1, DP3). Ordering the pairs as 3, 1, 2 moves that mark below the diagonal. The design is **decoupled**.
+
+Now suppose changes to DP1 also require rechecking FR3. The new mark at (FR3, DP1) creates a cycle between pairs 1 and 3. Every order leaves one mark above the diagonal, so the design is **coupled**.
 
 ## Report format
 
