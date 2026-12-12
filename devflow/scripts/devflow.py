@@ -5,10 +5,10 @@ import argparse
 import sys
 from pathlib import Path
 
-from devflowlib import guard, ops, pointer, server, templates, workflow
-from devflowlib.gitrepo import BRANCH_NAME, DevflowError, Repo, find_repo
-
 MIN_PYTHON = (3, 10)
+if sys.version_info >= MIN_PYTHON:
+    from devflowlib import guard, ops, pointer, server, templates, workflow
+    from devflowlib.gitrepo import BRANCH_NAME, DevflowError, Repo, find_repo
 
 
 def cmd_init(repo: Repo, args: argparse.Namespace) -> int:
