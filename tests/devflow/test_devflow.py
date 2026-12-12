@@ -250,6 +250,11 @@ class InitTest(TestCase):
 
         self.assertIn(f"在委派内容中写明本文件的路径 `{entry_path}`", self.project.entry())
 
+    def test_template_routes_read_only_reviews_through_the_review_stages(self):
+        self.project.init()
+
+        self.assertRegex(self.project.entry(), r"\| 只评审，不修改 \| [^|]+ \| 评审意见收集 → 交付 \|")
+
     def test_second_init_is_refused(self):
         self.project.init()
 
