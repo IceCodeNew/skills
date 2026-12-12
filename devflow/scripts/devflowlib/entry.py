@@ -18,7 +18,7 @@ RULE_WITH_TYPES = (
 TaskPath = tuple[Route | None, list[Stage]]
 
 
-def render_entry(directory: Path, flow: Flow) -> str:
+def render_entry(directory: Path, entry_file: Path, flow: Flow) -> str:
     active = enabled(flow.stages)
     types = task_types(flow)
     paths: list[TaskPath] = list(types) or [(None, active)]
@@ -39,6 +39,9 @@ def render_entry(directory: Path, flow: Flow) -> str:
         "本流程各环节写明要做的操作，用户已经同意，例如提交、推送任务分支、创建或更新 PR，执行时不再逐次征求同意。"
         "只在环节设置了完成后等待用户确认，或者要做的操作没有写在流程中时，才停下来询问，"
         "例如删除任务开始前就存在的分支、强制推送到共享分支。",
+        "",
+        f"把本仓库的任务委派给子会话或其他 agent 时，在委派内容中写明本文件的路径 `{entry_file}`，"
+        "要求对方先完整阅读本文件，再按其中的环节工作；不要把流程的内容复制进委派内容。",
         "",
         "某个环节未通过而回到前面的环节时，把未通过的原因带回去：在回到的环节中先复现或确认这个原因，再按该环节的做法继续；"
         "无法复现时，停下来告知用户。",

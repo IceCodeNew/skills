@@ -244,6 +244,12 @@ class InitTest(TestCase):
 
         self.assertIn("本流程各环节写明要做的操作，用户已经同意", self.project.entry())
 
+    def test_entry_tells_sessions_to_hand_the_entry_to_delegated_sessions(self):
+        self.project.init()
+        entry_path = self.project.path / ".git" / "devflow" / "AGENTS.md"
+
+        self.assertIn(f"在委派内容中写明本文件的路径 `{entry_path}`", self.project.entry())
+
     def test_second_init_is_refused(self):
         self.project.init()
 

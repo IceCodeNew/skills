@@ -23,7 +23,7 @@ class InitResult:
 
 
 def expected_entry(repo: Repo) -> str:
-    return render_entry(repo.workflow_dir, workflow.load_flow(repo.workflow_dir))
+    return render_entry(repo.workflow_dir, repo.entry_file, workflow.load_flow(repo.workflow_dir))
 
 
 def write_entry(repo: Repo) -> None:
