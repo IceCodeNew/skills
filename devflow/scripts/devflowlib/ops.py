@@ -4,7 +4,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import guard, pointer, store, workflow
+from . import guard, pointer, store, templates, workflow
 from .entry import render_entry
 from .gitrepo import BRANCH_NAME, DevflowError, Repo
 
@@ -56,7 +56,7 @@ def init(repo: Repo, identity: Path) -> InitResult:
         raise DevflowError(f"{repo.workflow_dir} 已存在，但流程分支不存在。确认其中没有需要的内容后删除它，再运行 init。")
     keys, created = store.create_keys(repo, identity)
     guard_state = guard.install(repo)
-    workflow.install_template(repo.workflow_dir)
+    templates.install_template(repo.workflow_dir)
     try:
         result = save(repo)
     except DevflowError:

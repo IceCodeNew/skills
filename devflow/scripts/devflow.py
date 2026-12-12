@@ -5,7 +5,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from devflowlib import guard, ops, pointer, server, workflow
+from devflowlib import guard, ops, pointer, server, templates, workflow
 from devflowlib.gitrepo import BRANCH_NAME, DevflowError, Repo, find_repo
 
 MIN_PYTHON = (3, 10)
@@ -27,7 +27,7 @@ def cmd_init(repo: Repo, args: argparse.Namespace) -> int:
 
 
 def cmd_add_plugin(repo: Repo, args: argparse.Namespace) -> int:
-    name = workflow.add_plugin_from_template(repo.workflow_dir, args.stage, args.template)
+    name = templates.add_plugin_from_template(repo.workflow_dir, args.stage, args.template)
     path = workflow.plugin_dir(repo.workflow_dir, args.stage) / name
     print(f"已从模板 {args.template} 添加插件：{path}")
     count = workflow.placeholders(path)

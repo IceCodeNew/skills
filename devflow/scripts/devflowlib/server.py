@@ -5,7 +5,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from . import guard, ops, store, workflow
+from . import guard, ops, store, templates, workflow
 from .gitrepo import DevflowError, Repo
 from .page import PageInput, render_page
 
@@ -152,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         stage_id = form.get("stage", "")
         operation = form.get("op")
         if operation == "template":
-            workflow.add_plugin_from_template(directory, stage_id, form.get("template", ""))
+            templates.add_plugin_from_template(directory, stage_id, form.get("template", ""))
         elif operation == "create":
             workflow.create_plugin(directory, stage_id, form.get("name", ""), form.get("body", ""))
         elif operation == "update":

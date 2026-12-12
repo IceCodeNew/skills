@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .gitrepo import DevflowError, Repo
-from .workflow import ASSETS
+from .skillfiles import ASSETS
 
 GUARD_SCRIPT = ASSETS / "pre-push"
 MARKER = "devflow pre-push guard"

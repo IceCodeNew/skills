@@ -7,13 +7,13 @@ from pathlib import Path
 from .gitrepo import BRANCH_NAME
 from .guard import GuardState
 from .store import History
+from .skillfiles import ASSETS
+from .templates import plugin_templates
 from .workflow import (
-    ASSETS,
     Route,
     Stage,
     enabled,
     failure_target,
-    plugin_templates,
     plugins,
     stage_doc,
 )
