@@ -233,6 +233,17 @@ class InitTest(TestCase):
 
         self.assertIn(str(self.project.identity), result.stdout.decode())
 
+    def test_init_never_creates_private_keys_inside_a_linked_worktree(self):
+        linked = self.project.base / "linked"
+        self.project.git("worktree", "add", "-q", "--detach", linked)
+        target = linked / "private" / "key.txt"
+        result = self.project.devflow("init", "--identity", target, check=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("工作树", result.stderr.decode())
+        self.assertFalse(target.parent.exists())
+        self.assertEqual(self.project.git("branch", "--list", BRANCH).stdout, b"")
+
     def test_entry_points_to_the_format_reference(self):
         self.project.init()
 
@@ -729,6 +740,19 @@ class SaveTest(TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.project.entry(), previous)
+        self.assertEqual(self.project.snapshot_count(), 1)
+
+    def test_save_refuses_a_recipient_that_cannot_be_decrypted_locally(self):
+        self.project.init()
+        other = self.project.base / "other.key"
+        run(self.project.path, "age-keygen", "-o", other, env=self.project.env)
+        recipient = run(self.project.path, "age-keygen", "-y", other, env=self.project.env).stdout.decode().strip()
+        self.project.git("config", "devflow.recipient", recipient)
+        (self.project.workflow / "stages/testing/STAGE.md").write_text("# 测试\n新规则\n")
+        result = self.project.devflow("save", check=False)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("devflow.recipient", result.stderr.decode())
         self.assertEqual(self.project.snapshot_count(), 1)
 
     def test_save_without_changes_adds_no_snapshot(self):

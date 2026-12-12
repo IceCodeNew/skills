@@ -38,6 +38,9 @@ def require_age() -> None:
 
 def create_keys(repo: Repo, identity: Path) -> tuple[Keys, bool]:
     identity = identity.expanduser().resolve()
+    parent = next((path for path in identity.parents if path.is_dir()), identity)
+    if succeeds(["git", "rev-parse", "--show-toplevel"], parent) or identity.is_relative_to(repo.common_dir):
+        raise DevflowError(f"身份文件 {identity} 位于 Git 工作树或仓库目录内。请在仓库外选择密钥文件。")
     created = not identity.exists()
     if created:
         identity.parent.mkdir(parents=True, exist_ok=True)
@@ -108,6 +111,9 @@ def unpack(data: bytes, destination: Path) -> None:
 
 
 def encrypt(repo: Repo, data: bytes, keys: Keys) -> bytes:
+    recipient = run(["age-keygen", "-y", str(keys.identity)], repo.top).decode().strip()
+    if recipient != keys.recipient:
+        raise DevflowError("devflow.recipient 与身份文件的公钥不符。请核对仓库的加密配置。")
     return run(["age", "--encrypt", "--recipient", keys.recipient], repo.top, input=data)
 
 
