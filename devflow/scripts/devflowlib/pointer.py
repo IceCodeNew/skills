@@ -13,7 +13,7 @@ BODY = (
     "## 项目开发流程\n"
     "\n"
     "在 git 仓库中开始处理任务之前，运行 `git rev-parse --path-format=absolute --git-common-dir`。"
-    f"如果输出的目录下存在 `{DATA_DIR}/{ENTRY_FILE}`，完整阅读该文件，并按其中的环节推进任务。"
+    f"如果输出的目录下存在 `{DATA_DIR}/{ENTRY_FILE}`，完整阅读该文件，并按它的要求处理任务。"
     "该文件只存在于本机，不要把其中的内容写进仓库中被跟踪的文件。\n"
 )
 
@@ -21,8 +21,13 @@ BODY = (
 BLOCK = f"{BEGIN}\n{BODY}{END}\n"
 
 
-def has_block(path: Path) -> bool:
-    return path.is_file() and BLOCK in path.read_text(encoding="utf-8")
+def block_state(path: Path) -> str:
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if BLOCK in text:
+        return "current"
+    if BEGIN in text and END in text:
+        return "outdated"
+    return "missing"
 
 
 def record(repo: Repo, path: Path) -> None:

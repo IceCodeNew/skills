@@ -673,6 +673,14 @@ class StatusTest(TestCase):
 
         self.assertIn(f"{rules}（缺少指引块", self.project.status())
 
+    def test_status_tells_an_outdated_pointer_block_from_a_missing_one(self):
+        self.project.init()
+        rules = self.project.base / "CLAUDE.md"
+        self.project.devflow("sync", "--file", rules)
+        rules.write_text("<!-- devflow:begin -->\n旧的指引\n<!-- devflow:end -->\n")
+
+        self.assertIn(f"{rules}（指引块已过时", self.project.status())
+
     def test_missing_identity_is_named_and_status_still_reports_the_rest(self):
         self.project.init()
         self.project.identity.rename(self.project.identity.with_name("moved.txt"))

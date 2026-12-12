@@ -125,9 +125,13 @@ def status(repo: Repo) -> list[str]:
     files = pointer.recorded(repo)
     if not files:
         lines.append("指引块：还没有写入任何说明文件。运行 sync 写入。")
+    states = {
+        "current": "已写入",
+        "outdated": "指引块已过时，运行 sync 更新",
+        "missing": "缺少指引块，运行 sync 重新写入",
+    }
     for path in files:
-        state = "已写入" if pointer.has_block(path) else "缺少指引块，运行 sync 重新写入"
-        lines.append(f"指引块：{path}（{state}）")
+        lines.append(f"指引块：{path}（{states[pointer.block_state(path)]}）")
     state = guard.state(repo)
     if state.installed:
         lines.append(f"推送保护：已安装（{state.hook}）")
