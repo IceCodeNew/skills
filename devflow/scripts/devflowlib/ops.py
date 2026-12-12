@@ -59,7 +59,8 @@ def save(repo: Repo) -> SaveResult:
         keys = store.read_keys(repo)
         store.require_identity(keys)
         parent = store.tip(repo)
-        changed = parent is None or store.read_snapshot(repo, parent, keys) != packed
+        previous = store.read_snapshot(repo, parent, keys) if parent else None
+        changed = previous != packed
         if changed:
             store.write_snapshot(repo, packed, keys, parent)
         published.parent.mkdir(mode=0o700, exist_ok=True)
@@ -70,6 +71,10 @@ def save(repo: Repo) -> SaveResult:
         staging = Path(tmp) / "entry"
         staging.write_text(expected_entry(repo, published), encoding="utf-8")
         staging.replace(repo.entry_file)
+        if changed and previous is not None:
+            retired = published_path(repo, previous)
+            if retired.is_dir():
+                retired.rename(Path(tmp) / "retired")
     return SaveResult(status="saved" if changed else "unchanged", problems=[])
 
 

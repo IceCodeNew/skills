@@ -828,6 +828,16 @@ class SaveTest(TestCase):
         plugin.unlink()
         self.assertTrue(published.is_file())
 
+    def test_a_successful_save_retires_the_old_plaintext_instructions(self):
+        self.project.init()
+        old_doc = Path(re.search(r"说明文件：`([^`]+)`", self.project.entry_section("测试"))[1])
+        (self.project.workflow / "stages/testing/STAGE.md").write_text("# 新测试说明\n")
+        self.project.devflow("save")
+        new_doc = Path(re.search(r"说明文件：`([^`]+)`", self.project.entry_section("测试"))[1])
+        self.assertEqual(new_doc.read_text(), "# 新测试说明\n")
+        self.assertFalse(old_doc.exists())
+        self.assertIn("stages/testing/STAGE.md", self.project.decrypted_snapshot(BRANCH + "~1").getnames())
+
     def test_snapshot_failure_keeps_the_active_entry_and_previous_revision(self):
         self.project.init()
         previous = self.project.entry()
