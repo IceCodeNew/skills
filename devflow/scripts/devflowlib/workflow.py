@@ -77,7 +77,7 @@ def _parse_stage(item: object, index: int) -> Stage:
     if not isinstance(item, dict):
         raise DevflowError(f"{FLOW_FILE} 的第 {index} 个环节不是对象。")
     for key, kind in expected.items():
-        if not isinstance(item.get(key), kind):
+        if key not in item or not isinstance(item[key], kind):
             raise DevflowError(f"{FLOW_FILE} 的第 {index} 个环节缺少字段 {key}，或者类型不对。")
     # The id names a directory under stages/, so it is checked before any path is built from it.
     if not STAGE_ID.fullmatch(item["id"]):
@@ -92,7 +92,7 @@ def _parse_route(item: object, index: int) -> Route:
     if not isinstance(item, dict):
         raise DevflowError(f"{FLOW_FILE} 的第 {index} 个任务类型不是对象。")
     for key, kind in expected.items():
-        if not isinstance(item.get(key), kind):
+        if key not in item or not isinstance(item[key], kind):
             raise DevflowError(f"{FLOW_FILE} 的第 {index} 个任务类型缺少字段 {key}，或者类型不对。")
     if not all(isinstance(stage_id, str) for stage_id in item["stages"]):
         raise DevflowError(f"{FLOW_FILE} 的第 {index} 个任务类型的 stages 只能包含环节 id。")
@@ -343,4 +343,3 @@ def delete_plugin(directory: Path, stage_id: str, name: str) -> None:
     if not path.is_file():
         raise DevflowError(f"找不到插件 {path.name}。")
     path.unlink()
-

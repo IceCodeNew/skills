@@ -813,6 +813,16 @@ class SaveTest(TestCase):
 
         self.assertEqual(self.project.snapshot_count(), 1)
 
+    def test_missing_failure_field_reports_a_configuration_error(self):
+        self.project.init()
+        path = self.project.workflow / "flow.json"
+        flow = json.loads(path.read_text())
+        del flow["stages"][0]["on_failure"]
+        path.write_text(json.dumps(flow))
+        result = self.project.devflow("save", check=False)
+        self.assertIn("on_failure", result.stdout.decode())
+        self.assertEqual(self.project.snapshot_count(), 1)
+
     def test_invalid_failure_target_blocks_the_save(self):
         self.project.init()
         flow = self.project.workflow / "flow.json"
