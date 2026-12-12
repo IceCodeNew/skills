@@ -184,17 +184,12 @@ class Handler(BaseHTTPRequestHandler):
         return PageInput(
             repo_top=repo.top,
             workflow_dir=repo.workflow_dir,
-            stages=flow.stages,
-            routes=flow.routes,
+            flow=flow,
             problems=workflow.problems(repo.workflow_dir),
             history=store.history(repo),
-            selected=query.get("stage"),
-            demo_route=query.get("route"),
-            demo_failure=query.get("fail"),
-            message=query.get("msg"),
-            error=query.get("error"),
             revision=store.fingerprint(repo.workflow_dir),
             guard=guard.state(repo),
+            query=query,
         )
 
 
