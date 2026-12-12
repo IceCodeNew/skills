@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -42,7 +41,15 @@ class PluginTemplate:
 
 
 def install_template(destination: Path) -> None:
-    shutil.copytree(ASSETS / "template", destination)
+    source = ASSETS / "template"
+    destination.mkdir(parents=True)
+    # Copy contents only: copytree would also copy the modes of a read-only skill install.
+    for path in sorted(source.rglob("*")):
+        target = destination / path.relative_to(source)
+        if path.is_dir():
+            target.mkdir(exist_ok=True)
+        else:
+            target.write_bytes(path.read_bytes())
 
 
 def load_flow(directory: Path) -> list[Stage]:

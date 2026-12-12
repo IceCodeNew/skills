@@ -424,6 +424,24 @@ class PluginFileTest(TestCase):
         self.assertIn("plugins/database.md`：测试数据库", section)
 
 
+class ReadOnlyInstallTest(TestCase):
+    def test_workflow_stays_editable_when_the_skill_is_installed_read_only(self):
+        installed = self.project.base / "devflow"
+        run(self.project.base, "cp", "-r", ROOT / "devflow", installed, env=self.project.env)
+        run(self.project.base, "chmod", "-R", "a-w", installed, env=self.project.env)
+        self.addCleanup(subprocess.run, ["chmod", "-R", "u+w", str(installed)])
+        cli = installed / "scripts" / "devflow.py"
+        run(self.project.path, sys.executable, cli, "init", env=self.project.env)
+
+        run(
+            self.project.path, sys.executable, cli, "add-plugin",
+            "--stage", "testing", "--template", "testing/services.md", env=self.project.env,
+        )
+        (self.project.workflow / "stages" / "review" / "STAGE.md").write_text("# 代码评审\n\n只看 diff。\n")
+
+        self.assertTrue((self.project.workflow / "stages" / "testing" / "plugins" / "services.md").is_file())
+
+
 class AddPluginTest(TestCase):
     def test_template_added_from_the_command_line_lands_in_the_stage(self):
         self.project.init()
