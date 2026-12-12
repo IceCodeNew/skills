@@ -1,55 +1,19 @@
 ---
 name: code-review-page
-description: "Extends the review-walkthrough skill for pull request review: one HTML walkthrough per pull request, including stacked ones, with findings that export as English pull request comments. Runs the review skills matching each changed file's language and kind in two phases, ablates unneeded abstractions, measures complexity, and talks to the user in Chinese on a Chinese page interface. Use when a pull request review should be delivered as an interactive HTML walkthrough. Not for chat-only reviews."
+description: "Extends review-walkthrough with Chinese explanations, English PR comments and reviews tailored to the changed languages. Checks test coverage, complexity and unnecessary abstractions before reporting longer audits separately. Use when reviewing a branch, a pull request or a stack of pull requests as an interactive HTML walkthrough. Not for chat-only reviews."
 when_to_use: "评审页面, 代码评审页, PR 评审页, 中文代码评审, 做个 review 页面, 多个 PR 一起评审, 堆叠 PR 评审, 按语言评审, 消融实验, 去掉多余抽象, 复杂度热点, 可维护性评审, review page, code review page, HTML review page, review walkthrough, stacked PR review, multiple PR review, language-aware review, ablation, unnecessary abstraction, complexity hotspots, maintainability review"
-dispatch_intent: "PR review delivered as an interactive HTML walkthrough, stacked or multi-PR review, language- and file-specific review skills run automatically, ablation of unneeded abstractions, complexity and maintainability evidence, review comments exported to GitHub"
+dispatch_intent: "HTML walkthrough for a branch or pull requests, language-specific reviews, ablation of unnecessary abstractions, complexity measurements, English GitHub review comments"
 ---
 
 # Code review page
 
-This skill wraps the `review-walkthrough` skill. `review-walkthrough` captures
-the patch, groups it into steps, writes explanations and findings, validates the
-result, and renders a page whose findings the user can turn into pull request
-comments. This skill adds review of several or stacked pull requests, the review
-skills that match the changed files, ablation of unneeded abstractions, measured
-complexity evidence, and Chinese for the conversation, the walkthrough text, and
-the page interface. It delivers the review in two phases, so the user reads the
-first results while the long-running reviews continue.
+Read the installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` in full. Follow its capture, review, validation and rendering instructions with the additions below. Use its bundled renderer and template unchanged. Keep the checkout read-only and create each output at a new path in a private temporary directory outside the checkout.
 
-Where this file is silent, `review-walkthrough` governs. Where they differ, this
-file governs.
+## Language
 
-## Load review-walkthrough
+Use natural, precise Chinese for the conversation, reports, page title, step titles and explanations. State what changed, why it matters and where to look. Preserve identifiers, commands, paths, error messages and the certainty of each claim. Use established technical terms.
 
-Find the `review-walkthrough` directory among the installed skills, for example
-`~/.claude/skills/review-walkthrough` or `~/.codex/skills/review-walkthrough`.
-If it is missing, install it from
-<https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough>
-as described under [Install the skills](#install-the-skills). Read its
-`SKILL.md` in full before starting.
-
-## Languages
-
-Talk to the user in Chinese: questions, progress notes, and the reports.
-Write the walkthrough `title`, each step's `message`, and the explanations in
-Chinese, following `writing-tech` and `writing-zh`. Write each finding's
-`title` and `body` in English, following `writing-tech` and `writing-en`: the
-page exports findings verbatim as pull request comments, and pull request
-comments are written in English. `review-walkthrough` sizes an explanation at
-50–150 English words; the Chinese equivalent is roughly 100–300 characters.
-
-Compose the Chinese text directly instead of translating an English draft, and
-meet three standards:
-
-- **Faithful.** Keep identifiers, paths, commands, configuration keys, error
-  messages, and API names exactly as they appear in the code, inside `<code>`.
-  Keep the severity, certainty, and scope of every claim: "may race" does not
-  become "races".
-- **Fluent.** Follow Chinese sentence order instead of English clause order.
-  Use the established Chinese term where one exists, such as 竞态条件, 幂等,
-  回归 or 向后兼容, and keep the English term where none does, such as ETag or
-  CORS. Do not coin terms.
-- **Concise.** Use plain technical prose and drop openers that state no fact.
+Write finding titles and bodies in English so they can stand alone as GitHub comments. Describe the trigger, consequence and proposed fix. Keep the original diff, schema values and interface labels unchanged. Let the user decide which comments to export. Never execute the generated command.
 
 ## One walkthrough per pull request
 
@@ -238,28 +202,6 @@ Merge the phase 2 findings into the phase 1 walkthrough data, update or drop
 the ablation findings that the verification changed, and render the result to
 `/tmp/review-<slug>/pr-<N>-full.html`. A new file leaves the phase 1 page the
 user may have open, with any comments drafted in it, intact.
-
-## Render with Chinese interface labels
-
-Render with this skill's `scripts/render_zh.py` in place of the
-`review-walkthrough` renderer command. It runs the same validation and
-rendering through that renderer, after replacing the whole interface strings of
-the page template with Chinese ones. Labels assembled from variables, such as
-the step number, line ranges and severity, and the format of exported comments
-stay as `review-walkthrough` writes them.
-
-```bash
-uv run --no-project <this-skill>/scripts/render_zh.py \
-  --walkthrough-dir <review-walkthrough> \
-  --input /tmp/review-<slug>/pr-<N>.json \
-  --diff /tmp/review-<slug>/pr-<N>.patch \
-  --output /tmp/review-<slug>/pr-<N>.html
-```
-
-Fix input errors it reports exactly as `review-walkthrough` describes. When the
-installed template no longer contains a string the script translates, the
-script leaves that label in English and names it on standard error; mention
-those labels in the report.
 
 ## Deliver
 
