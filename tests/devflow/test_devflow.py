@@ -222,6 +222,17 @@ class InitTest(TestCase):
 
         self.assertIn(str(self.project.identity), result.stdout.decode())
 
+    def test_entry_points_to_the_format_reference(self):
+        self.project.init()
+
+        reference = re.search(r"格式和校验规则见 `([^`]+)`", self.project.entry())[1]
+        self.assertIn("## flow.json", Path(reference).read_text())
+
+    def test_entry_lets_sessions_run_the_listed_steps_without_asking(self):
+        self.project.init()
+
+        self.assertIn("本流程各环节写明要做的操作，用户已经同意", self.project.entry())
+
     def test_second_init_is_refused(self):
         self.project.init()
 

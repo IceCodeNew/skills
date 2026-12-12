@@ -6,6 +6,7 @@ from pathlib import Path
 from .workflow import Flow, Route, Stage, enabled, failure_target, plugins, stage_doc, task_types
 
 SCRIPT = Path(__file__).resolve().parents[1] / "devflow.py"
+FORMAT = Path(__file__).resolve().parents[2] / "references" / "format.md"
 RULE_WITHOUT_TYPES = (
     "修改代码、配置或文档的任务，按下表的顺序经过各个环节；只回答问题、不修改文件的任务不使用本流程。"
 )
@@ -28,11 +29,16 @@ def render_entry(directory: Path, flow: Flow) -> str:
         f"本文件由 devflow 根据流程目录 `{directory}` 生成，只存在于本机。"
         "不要直接修改本文件，也不要把本文件或流程目录中的内容写进仓库中被跟踪的文件。"
         f"修改流程时，编辑流程目录中的文件后运行 `python3 {script} save`；"
-        f"需要在网页上预览和调整流程时，在后台运行 `python3 {script} serve`。",
+        f"需要在网页上预览和调整流程时，在后台运行 `python3 {script} serve`。"
+        f"流程目录中各文件的格式和校验规则见 `{FORMAT}`。",
         "",
         (RULE_WITH_TYPES if types else RULE_WITHOUT_TYPES)
         + "进入一个环节时，先完整阅读该环节的说明文件和全部插件文件，再开始该环节的工作。"
         "插件补充或修改环节说明中的做法，两者冲突时以插件为准。",
+        "",
+        "本流程各环节写明要做的操作，用户已经同意，例如提交、推送任务分支、创建或更新 PR，执行时不再逐次征求同意。"
+        "只在环节设置了完成后等待用户确认，或者要做的操作没有写在流程中时，才停下来询问，"
+        "例如删除任务开始前就存在的分支、强制推送到共享分支。",
         "",
         "某个环节未通过而回到前面的环节时，把未通过的原因带回去：在回到的环节中先复现或确认这个原因，再按该环节的做法继续；"
         "无法复现时，停下来告知用户。",
