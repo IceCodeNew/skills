@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -49,6 +52,23 @@ class Repo:
     @property
     def entry_file(self) -> Path:
         return self.data_dir / ENTRY_FILE
+
+    @contextmanager
+    def edit(self) -> Iterator[None]:
+        self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (self.data_dir / "edit.lock").open("a+b") as lock:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, PermissionError) as error:
+                raise DevflowError("流程正在由其他会话修改。请在保存结束后刷新页面并重试。") from error
+            yield
 
     def git(self, *args: str, input: bytes | None = None, env: dict[str, str] | None = None) -> str:
         return run(["git", *args], self.top, input=input, env=env).decode().strip()

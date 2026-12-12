@@ -142,7 +142,11 @@ def main(argv: list[str]) -> int:
         return 1
     args = parse(argv)
     try:
-        return args.run(find_repo(Path.cwd()), args)
+        repo = find_repo(Path.cwd())
+        if args.run in (cmd_status, cmd_serve):
+            return args.run(repo, args)
+        with repo.edit():
+            return args.run(repo, args)
     except DevflowError as error:
         print(f"devflow：{error}", file=sys.stderr)
         return 1

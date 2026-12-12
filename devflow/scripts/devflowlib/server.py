@@ -46,6 +46,7 @@ class EditorServer(HTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server: EditorServer
     server_version = "devflow"
+    timeout = 10
 
     def log_message(self, format: str, *args: object) -> None:
         pass
@@ -94,11 +95,16 @@ class Handler(BaseHTTPRequestHandler):
         if not (declared.isascii() and declared.isdigit()):
             self._send(HTTPStatus.BAD_REQUEST, "bad request")
             return
-        length = int(declared)
+        digits = declared.lstrip("0") or "0"
+        length = int(digits) if len(digits) <= len(str(MAX_BODY)) else MAX_BODY + 1
         if length > MAX_BODY:
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too large")
             return
-        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        body = self.rfile.read(length)
+        if len(body) != length:
+            self._send(HTTPStatus.BAD_REQUEST, "incomplete request")
+            return
+        raw = body.decode("utf-8", errors="replace")
         fields = parse_qs(raw, keep_blank_values=True)
         form = {key: values[0] for key, values in fields.items()}
         handler = {
@@ -112,11 +118,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         stage_id = form.get("stage", "")
         try:
-            # A form carries the revision it was rendered from, so a stale page cannot undo a newer edit.
-            if form.get("revision") != store.fingerprint(self.server.repo.workflow_dir):
-                raise DevflowError(STALE_PAGE)
-            handler(form)
-            params = {"msg": ops.save(self.server.repo).status}
+            with self.server.repo.edit():
+                if form.get("revision") != store.fingerprint(self.server.repo.workflow_dir):
+                    raise DevflowError(STALE_PAGE)
+                handler(form)
+                params = {"msg": ops.save(self.server.repo).status}
         except DevflowError as error:
             params = {"error": str(error)}
         if action in ("doc", "plugin"):

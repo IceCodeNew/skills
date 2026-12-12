@@ -5,12 +5,14 @@ import io
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -514,6 +516,42 @@ class EditorTest(TestCase):
 
         self.assertEqual(status, 403)
         self.assertEqual(self.project.snapshot_count(), before)
+
+    def test_a_short_body_is_rejected_before_processing_the_form(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        self.addCleanup(connection.close)
+        connection.request("POST", self.server.prefix + "stage", b"stage=testing", {"Content-Length": "100"})
+        connection.sock.shutdown(1)
+        self.assertEqual(connection.getresponse().status, 400)
+        self.server.page()
+
+    def test_a_second_editor_cannot_write_during_a_pending_save(self):
+        other = Server(self.project)
+        self.addCleanup(other.close)
+        entered = self.project.base / "entered"
+        release = self.project.base / "release"
+        os.mkfifo(entered)
+        os.mkfifo(release)
+        hook = self.project.path / ".git/hooks/reference-transaction"
+        hook.write_text(
+            '#!/bin/sh\n[ "$1" = prepared ] || exit 0\n'
+            f'echo ready > "{entered}"\nread -r line < "{release}"\n'
+        )
+        hook.chmod(0o755)
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            entered.open("r+b", buffering=0) as signal,
+            release.open("r+b", buffering=0) as resume,
+        ):
+            first = pool.submit(self.server.post, "doc", {"stage": "testing", "body": "# First"})
+            try:
+                self.assertTrue(select.select([signal], [], [], 10)[0])
+                second = other.post("doc", {"stage": "testing", "body": "# Second"})
+            finally:
+                resume.write(b"continue\n")
+            self.assertIn("msg=saved", first.result())
+        self.assertIn("error=", second)
+        self.assertEqual((self.project.workflow / "stages/testing/STAGE.md").read_text(), "# First\n")
 
     def test_negative_content_length_is_refused_without_stalling(self):
         connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
