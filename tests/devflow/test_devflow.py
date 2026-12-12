@@ -734,6 +734,18 @@ class SyncTest(TestCase):
         self.assertEqual(text.count("<!-- devflow:begin -->"), 1)
         self.assertIn("devflow/AGENTS.md", text)
 
+    def test_each_worktree_checks_its_own_pointer_file(self):
+        self.project.init()
+        self.project.devflow("sync", "--file", self.project.path / "AGENTS.md")
+        self.project.git("add", "AGENTS.md")
+        self.project.git("commit", "-q", "-m", "Add the devflow pointer")
+        linked = self.project.base / "linked"
+        self.project.git("worktree", "add", "-q", linked)
+
+        status = run(linked, sys.executable, CLI, "status", env=self.project.env).stdout.decode()
+
+        self.assertIn(f"指引块：{linked / 'AGENTS.md'}（已写入）", status)
+
 
 class RollbackTest(TestCase):
     def setUp(self):

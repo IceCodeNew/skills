@@ -31,12 +31,15 @@ def block_state(path: Path) -> str:
 
 
 def record(repo: Repo, path: Path) -> None:
-    if str(path) not in repo.config_all(CONFIG_KEY):
-        repo.git("config", "--local", "--add", CONFIG_KEY, str(path))
+    top = repo.top.resolve()
+    # A file inside the worktree is stored relative to it, so each linked worktree checks its own copy.
+    value = path.relative_to(top).as_posix() if path.is_relative_to(top) else str(path)
+    if value not in repo.config_all(CONFIG_KEY):
+        repo.git("config", "--local", "--add", CONFIG_KEY, value)
 
 
 def recorded(repo: Repo) -> list[Path]:
-    return [Path(value) for value in repo.config_all(CONFIG_KEY)]
+    return [repo.top / value for value in repo.config_all(CONFIG_KEY)]
 
 
 def sync_pointer(path: Path) -> str:

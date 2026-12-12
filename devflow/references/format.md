@@ -119,7 +119,7 @@
 
 - `devflow.identity`：age 身份文件的路径。
 - `devflow.recipient`：由身份文件导出的 age 公钥。
-- `devflow.pointer`：`sync` 写入过指引块的说明文件，可以有多个。`status` 检查这些文件中的指引块。
+- `devflow.pointer`：`sync` 写入过指引块的说明文件，可以有多个。`status` 检查这些文件中的指引块。仓库内的文件记录相对于工作树根目录的路径，所以每个工作树检查的是自己的那一份。
 
 手动查看某个版本中的文件：
 
