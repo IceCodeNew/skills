@@ -26,59 +26,58 @@ After each design, implementation or refactoring step, test one design decision 
 
 ## What a good test is
 
-Tests verify behavior through public interfaces, not implementation details. Code can change entirely; tests shouldn't. A good test reads like a specification: "user can checkout with valid cart" tells you exactly what capability exists, and it survives refactors because it doesn't care about internal structure. One logical assertion per test. Test names describe WHAT, not HOW.
+Test behavior through public interfaces so the tests remain valid when the implementation changes. Use one logical assertion per test. Name each test after the behavior it verifies: "A user can check out with a valid cart."
 
 ## Seams: where tests go
 
 A seam is the public boundary you test at: the interface where behavior is observed without reaching inside. Tests live at seams, never against internals.
 
-You can't test everything. Choose seams on the critical paths and the complex logic, not every edge case. Prefer, in order: an integration seam (proves two modules cooperate) over a high fan-in symbol over a leaf function. For each proposed seam, note in one line what it catches and what it misses. When fixing a bug, draw the contract from the outside: read the callers to learn the preconditions and argument shapes they actually rely on, and write the test against that observed contract.
+You can't test everything. Choose seams on the critical paths and the complex logic, not every edge case. Prefer, in order: an integration seam (proves two modules cooperate) over a high fan-in symbol over a leaf function. For each proposed seam, note in one line what it catches and what it misses. When fixing a bug, draw the contract from the outside. Read the callers to learn the preconditions and argument shapes they rely on. Write the test against that contract.
 
 ## The necessity gate
 
-Before adding a test, answer three questions: what observable behavior, invariant, or independent contract does it protect; what credible regression would make it fail; and why the existing proof misses it. A test with no answer to the second question pins nothing. A contract gets one primary test at its strongest boundary: do not replay the same regression at every layer it crosses, and add a second layer only for a distinct transport or lifecycle risk.
+Before adding a test, answer three questions. What observable behavior, invariant or contract does it protect? What credible regression would make it fail? Why does the existing proof miss it? If you cannot identify a credible regression, omit the test. A contract gets one primary test at its strongest boundary. Do not replay the same regression at every layer it crosses. Add a second layer only for a distinct transport or lifecycle risk.
 
 ## Expected values come from an independent source
 
-Never compute the expected value the way the code computes it (`expect(add(a, b)).toBe(a + b)`, an expected total built with the same reduce). Such a test passes by construction and can never disagree with the code. Expected values come from the spec, a worked example, or a known-good literal.
+Derive expected values from the specification, a worked example or a known-good literal. Repeating the implementation's calculation can reproduce the same error in the expected value. For example, use `expect(add(2, 3)).toBe(5)` instead of `expect(add(a, b)).toBe(a + b)`.
 
 ## Rules of the loop
 
 - Red before green. Write the failing test first and watch it fail, then write only enough code to pass it. Don't anticipate future tests or add speculative features.
-- One slice at a time. One seam, one test, one minimal implementation per cycle. Work in vertical slices: each test is a tracer bullet that responds to what the last cycle taught you. Never write all the tests first and then all the implementation — bulk tests verify imagined behavior and commit to a test structure before the implementation is understood.
+- Work in vertical slices. Each cycle covers one seam, one test and the smallest implementation that passes it. Use the result to choose the next test. Do not write all tests before starting implementation. Doing so can encode unverified assumptions about behavior.
 - Once the tests pass, check for unnecessary abstractions before starting the next requirement. Leave unrelated refactoring for review.
-- Red-green must be run, not assumed. For a regression test, run it against the unfixed code in an isolated temporary checkout or fixture, then against the fix. A regression test that has only ever been observed passing pins nothing.
-- Negative assertions need a paired positive case. "Output must not contain X" passes forever if X was never emitted under any code version; pair it with a case proving the assertion can fail at all. The same caution applies to any framework where a failing assertion mid-test may not fail the test — confirm with a minimal repro rather than reasoning about it.
+- Run each regression test against the unfixed code in an isolated checkout or fixture. Confirm it fails for the reported reason. Then verify that the same test passes with the fix.
+- Negative assertions need a paired positive case. "Output must not contain X" passes forever if X was never emitted under any version. Pair it with a case proving the assertion can fail at all. The same caution applies where a failing assertion mid-test may not fail the test. Confirm such a case with a minimal repro instead of reasoning about it.
 
 ## Coverage is a diagnostic, not a quota
 
-Only after the rules above hold, look at branch coverage — as a question, not a target. The useful output is the list of what is uncovered and why, failure paths first. If the project's CI or lint enforces a coverage threshold, close the gap with tests that each pass the necessity gate.
+Only after the rules above hold, look at branch coverage — as a question, not a target. The useful output is the list of what is uncovered and why, failure paths first. If the project's CI or lint enforces a coverage threshold, close the gap. Each added test must pass the necessity gate.
 
-Where any rule in this skill can be enforced mechanically, encode it as a lint or CI check instead of relying on discipline.
+If a rule in this skill can be enforced mechanically, encode it as a lint or CI check. Do not rely on discipline.
 
 ## Anti-patterns
 
-- Implementation-coupled: mocks internal collaborators, tests private methods, asserts on call counts or order, or verifies through a side channel (querying the database instead of using the interface). The tell: the test breaks when you refactor but behavior hasn't changed.
-- Tautological: the assertion recomputes the expected value the way the code does, or asserts a constant equal to itself.
-- Hollow green: a test that passes without exercising the real path — skipped cases, early returns, assertions that are true on empty output.
-
+- Implementation coupling: the test depends on private methods, internal mocks, call counts or call order. It may also bypass the public interface by querying the database directly. A refactor can then break the test without changing observable behavior.
+- Circular expectations: the test repeats the implementation's calculation or compares a constant with itself.
+- False positives: a test skips the relevant code, returns early or accepts empty output without checking its contents.
 - Source-text proof: greps over source code, copied inventories, or assertions on call shape. It breaks on identifier-only refactors and proves nothing about behavior.
 - Fabricated fixtures: a fixture that invents receipts, ordering, or a persistence path the real code never writes. The test passes against a fiction.
 
 ## Dependencies in tests
 
-Do not use mocks or hand-written fakes. Their behavior is the test author's model of the dependency: an in-memory store without the unique index, or a mock that raises an error the real client never raises. The test passes against that model, and the code that talks to the real dependency never runs.
+Do not use mocks or hand-written fakes. Their behavior is the test author's model of the dependency. An in-memory store lacks the unique index; a mock raises an error the real client never raises. The test passes against that model, and the code that talks to the real dependency never runs.
 
-- Run a dependency that can run in the test environment as a real instance, started as an auxiliary service: a database, cache, queue, object store, or an emulator that its vendor ships for testing.
-- For a third-party service that cannot run locally, use the vendor's sandbox where one exists. Otherwise, replay responses recorded from the real service at the network boundary, so the code's own client, serialization, and error mapping still run. Re-record them when the vendor's API changes. Hand-write only protocol-level faults: a status code, a timeout, a dropped connection.
-- Time is an input that no auxiliary service can supply. Where code only reads the current time, pass the time in as a parameter. Where code waits on timeouts, backoff, or tickers, control time with the fake clock of the runtime or test framework, such as Go's `testing/synctest` or the fake timers of Vitest and Jest. Never sleep and hope.
+- Run a dependency that can run in the test environment as a real instance. Start it as an auxiliary service: a database, cache, queue, object store, or a vendor test emulator.
+- For a third-party service that cannot run locally, use the vendor's sandbox where one exists. Otherwise, replay responses recorded from the real service at the network boundary. Then the code's own client, serialization and error mapping still run. Re-record them when the vendor's API changes. Hand-write only protocol-level faults: a status code, a timeout, a dropped connection.
+- Time is an input that no auxiliary service can supply. Where code only reads the current time, pass the time in as a parameter. Where code waits on timeouts, backoff or tickers, control time with the runtime's fake clock. Go provides `testing/synctest`; Vitest and Jest provide fake timers. Never sleep and hope.
 
-Design boundaries for this: pass external dependencies in, such as a database connection or a client with its base URL, rather than creating them internally, so a test can point the code at the test instance.
+Pass external dependencies in rather than creating them internally. A database connection or a client with its base URL lets a test point the code at the test instance.
 
 ## Intent tests, specifically
 
-- Derive them from the requirement, never from the implementation. An intent test written from the agent's own reading of the code is circular: it locks the agent's misunderstanding in as the target.
+- Derive them from the requirement, never from the implementation. Deriving an intent test from the code can turn a bug into the expected behavior.
 - Keep them few: the main path of the requirement, plus at most the critical failure paths. Do not chase coverage with them, and do not grow them as the implementation grows.
 - Change them only when the requirement changes. An intent test that fails after a pure refactor is testing the wrong level.
-- Write them as acceptance scenarios: name them for the user-visible capability, in Given / When / Then form where the framework allows, so a user or PM can read them. Never write a scenario by reading the implementation back — that proves the code matches itself.
-- Run them in tiers: on each change, run the tests the change and its dependencies actually touch; run the full set periodically and at milestones. A two-line change must not wait on the whole suite.
+- Write them as acceptance scenarios. Name each for the user-visible capability, in Given / When / Then form where the framework allows. A user or PM can then read them. Never write a scenario by reading the implementation back; that proves the code matches itself.
+- Run them in tiers. On each change, run the tests the change and its dependencies touch. Run the full set periodically and at milestones. A two-line change must not wait on the whole suite.
