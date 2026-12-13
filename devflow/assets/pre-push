@@ -1,0 +1,41 @@
+#!/bin/sh
+# devflow pre-push guard: devflow finds this marker to tell its own hook from one it must chain.
+set -eu
+guarded=@GUARDED_REF@
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat >"$tmp/input"
+reject() { echo "devflow：已拒绝推送。流程分支 $guarded 及其快照只能保存在本机。" >&2; exit 1; }
+
+while read -r local_ref local_sha remote_ref _; do
+	# An all-zero object name is a deletion, which publishes nothing.
+	case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+	[ "$local_ref" = "$guarded" ] || [ "$remote_ref" = "$guarded" ] && reject
+	printf '%s\n' "$local_sha"
+done <"$tmp/input" >"$tmp/targets"
+
+if git show-ref --verify --quiet "$guarded"; then
+	# Unrelated histories can contain the same encrypted blob; a damaged commit may point elsewhere.
+	git --no-replace-objects log --no-patch --no-decorate --no-notes --no-show-signature --no-color --format='%H %T' "$guarded" -- >"$tmp/history"
+	awk '{print $2 ":workflow.tar.age"}' "$tmp/history" | git --no-replace-objects cat-file --batch-check='%(objectname) %(objecttype)' >"$tmp/blobs"
+	paste "$tmp/history" "$tmp/blobs" | awk '{print $1} $4 == "blob" {print $2; print $3}' >"$tmp/private"
+	git --no-replace-objects rev-list --objects --no-object-names --stdin <"$tmp/targets" >"$tmp/outgoing"
+	if grep -Fxf "$tmp/private" "$tmp/outgoing" >/dev/null; then reject; else [ "$?" -eq 1 ] || exit 1; fi
+else
+	# A damaged loose ref can look absent to show-ref even though private objects still exist.
+	[ "$?" -eq 1 ] || reject
+	ref_path=$(git rev-parse --git-path "$guarded")
+	[ -e "$ref_path" ] || [ -L "$ref_path" ] && reject
+	common=$(git rev-parse --path-format=absolute --git-common-dir)
+	[ ! -f "$common/devflow/AGENTS.md" ] || reject
+fi
+
+chained="$(dirname "$0")/pre-push.devflow-chained"
+if [ -x "$chained" ]; then
+	# Shell dispatchers use the original $0 to select the hook and locate sibling scripts.
+	case $(head -n 1 "$chained") in
+	'#!/bin/sh'|'#!/usr/bin/env sh') sh -c '. "$0.devflow-chained"' "$0" "$@" <"$tmp/input" ;;
+	'#!/bin/bash'|'#!/usr/bin/env bash') bash -c '. "$0.devflow-chained"' "$0" "$@" <"$tmp/input" ;;
+	*) "$chained" "$@" <"$tmp/input" ;;
+	esac
+fi

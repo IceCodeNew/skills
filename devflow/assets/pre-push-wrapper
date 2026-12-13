@@ -1,0 +1,14 @@
+#!/bin/sh
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+if [ -f "$common/devflow/AGENTS.md" ] || [ -L "$common/refs/heads/_local/devflow" ] || [ -e "$common/refs/heads/_local/devflow" ] ||
+    git show-ref --verify --quiet refs/heads/_local/devflow; then
+    refs=$(mktemp) || exit 1
+    trap 'rm -f "$refs"' EXIT
+    cat >"$refs" || exit 1
+    "$common/devflow/pre-push-guard" "$@" <"$refs" || exit 1
+    exec <"$refs"
+    rm -f "$refs"
+    trap - EXIT
+else
+    [ "$?" -eq 1 ] || exit 1
+fi
