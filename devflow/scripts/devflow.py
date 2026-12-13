@@ -12,7 +12,7 @@ from tempfile import mkdtemp
 
 MIN_PYTHON = (3, 10)
 if sys.version_info >= MIN_PYTHON:
-    from devflowlib import entry, guard, pointer, storage, workflow
+    from devflowlib import entry, guard, pointer, server, storage, workflow
     from devflowlib.storage import BRANCH, BRANCH_NAME, CLI, FORMAT_REFERENCE, DevflowError, Repo, find_repo
 
 POINTER_STATES = {
@@ -206,6 +206,9 @@ def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
     handlers = {"init": cmd_init, "status": cmd_status, "save": cmd_save, "load": cmd_load}
     if args.command in handlers:
         return handlers[args.command](repo, args)
+    if args.command == "serve":
+        server.serve(repo, args.port, save_workflow)
+        return 0
     if args.command == "guard":
         installed, hook, reason = guard.install(repo)
         print(f"推送保护：已安装（{hook}）" if installed else f"推送保护：未安装。{reason}")
@@ -245,11 +248,12 @@ def main(argv: list[str]) -> int:
     load_p = sub.add_parser("load")
     load_p.add_argument("--rev", default=BRANCH_NAME)
     load_p.add_argument("--force", action="store_true")
+    sub.add_parser("serve").add_argument("--port", type=int, default=0)
     sub.add_parser("sync").add_argument("--file", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         repo = find_repo(Path.cwd())
-        if args.command == "status" and not repo.data_dir.exists():
+        if args.command == "serve" or (args.command == "status" and not repo.data_dir.exists()):
             return _dispatch(repo, args)
         with repo.edit():
             return _dispatch(repo, args)
