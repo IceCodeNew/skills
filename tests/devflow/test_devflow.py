@@ -486,5 +486,139 @@ class WorkflowLifecycleTest(TestCase):
                 published.chmod(0o755)
 
 
+class IntegrationsTest(TestCase):
+    def _remote_sync_cmd(self, dest, prefix=""):
+        plugin = ROOT / "devflow/assets/plugins/development/remote-build.md"
+        script = plugin.read_text(encoding="utf-8").split("```bash\n", 1)[1].split("```", 1)[0]
+        return ["bash", "-c", prefix + script + 'sync_sources "$1"', "bash", dest]
+
+    def test_add_plugin_readonly_install_and_numbering(self):
+        installed = self.project.base / "devflow"
+        run(self.project.base, "cp", "-r", ROOT / "devflow", installed, env=self.project.env)
+        run(self.project.base, "chmod", "-R", "a-w", installed, env=self.project.env)
+        self.addCleanup(subprocess.run, ["chmod", "-R", "u+w", str(installed)])
+        cli = installed / "scripts/devflow.py"
+        run(self.project.path, sys.executable, cli, "init", env=self.project.env)
+        run(self.project.path, sys.executable, cli, "add-plugin", "--stage", "testing", "--template", "testing/services.md", env=self.project.env)
+        plugins = self.project.workflow / "stages/testing/plugins"
+        self.assertTrue((plugins / "services.md").is_file())
+        for n in range(2, 100):
+            (plugins / f"services-{n}.md").touch()
+        run(self.project.path, sys.executable, cli, "add-plugin", "--stage", "testing", "--template", "testing/services.md", env=self.project.env)
+        self.assertTrue((plugins / "services-100.md").is_file())
+        bad = run(self.project.path, sys.executable, cli, "add-plugin", "--stage", "../..", "--template", "unknown.md", env=self.project.env, check=False)
+        self.assertIn("找不到环节", bad.stderr.decode())
+
+    def test_sync_default_targets_explicit_files_crlf_and_worktrees(self):
+        self.project.init()
+        rules = self.project.path / "AGENTS.md"
+        original = b"# Project\r\n\r\nRules\r\n"
+        rules.write_bytes(original)
+        claude = self.project.path / ".claude/CLAUDE.md"
+        claude.parent.mkdir()
+        claude.write_text("项目规则\n", encoding="utf-8")
+        self.project.devflow("sync")
+        self.project.devflow("sync")
+        current = rules.read_bytes()
+        self.assertTrue(current.startswith(original) and b"\n" not in current.replace(b"\r\n", b""))
+        self.assertEqual(current.count(b"<!-- devflow:begin -->"), 1)
+        self.assertIn("<!-- devflow:begin -->", claude.read_text(encoding="utf-8"))
+        # Replacing an outdated block preserves trailing bytes; new CLAUDE.md is discovered automatically.
+        suffix = b"More\nLast\r\n"
+        rules.write_bytes(original + b"\r\n<!-- devflow:begin -->\r\nold\r\n<!-- devflow:end -->\r\n" + suffix)
+        self.assertIn("指引块已过时", self.project.status())
+        self.project.devflow("sync")
+        self.assertEqual(rules.read_bytes(), current + suffix)
+        (self.project.path / "CLAUDE.md").write_text("# Rules\n", encoding="utf-8")
+        self.assertIn("缺少指引块", self.project.status())
+        self.project.devflow("sync")
+        self.assertIn(f"{self.project.path / 'CLAUDE.md'}（已写入）", self.project.status())
+        # Worktrees track their own copy; explicit paths with newlines work.
+        self.project.git("add", "AGENTS.md")
+        self.project.git("commit", "-qm", "pointer")
+        linked = self.project.base / ("linked " if os.name != "nt" else "linked")
+        self.project.git("worktree", "add", "-q", "--detach", linked)
+        self.assertIn(f"指引块：{linked / 'AGENTS.md'}（已写入）", run(linked, sys.executable, CLI, "status", env=self.project.env).stdout.decode())
+        if os.name != "nt":
+            nl_path = self.project.base / "two\nlines.md"
+            self.project.devflow("sync", "--file", nl_path)
+            self.assertIn(f"{nl_path}（已写入）", self.project.status())
+
+    def test_sync_rejects_malformed_markers_git_paths_and_external_symlinks(self):
+        self.project.init()
+        rules = self.project.path / "AGENTS.md"
+        bad_claude = self.project.path / "CLAUDE.md"
+        bad_claude.write_text("<!-- devflow:begin -->\nkeep\n", encoding="utf-8")
+        self.assertNotEqual(self.project.devflow("sync", check=False).returncode, 0)
+        self.assertFalse(rules.exists())
+        bad_claude.unlink()
+        self.project.devflow("sync")
+        block = rules.read_text(encoding="utf-8")
+        for text in ("<!-- devflow:end -->\n<!-- devflow:begin -->", "<!-- devflow:begin -->", block * 2):
+            rules.write_text(text, encoding="utf-8")
+            self.assertIn("指引标记异常", self.project.status())
+            self.assertNotEqual(self.project.devflow("sync", check=False).returncode, 0)
+        rules.unlink()
+        shared = self.project.base / "shared.md"
+        shared.write_text("shared\n", encoding="utf-8")
+        bad_claude.symlink_to(shared)
+        self.assertNotEqual(self.project.devflow("sync", check=False).returncode, 0)
+        self.assertIn("工作树以外", self.project.status())
+        self.project.devflow("sync", "--file", shared)
+        self.assertNotIn("工作树以外", self.project.status())
+        linked = self.project.base / "linked"
+        self.project.git("worktree", "add", "-q", "--detach", linked)
+        (linked / "AGENTS.md").symlink_to(".git")
+        for args in ([], ["--file", "AGENTS.md"]):
+            self.assertNotEqual(run(linked, sys.executable, CLI, "sync", *args, env=self.project.env, check=False).returncode, 0)
+
+    def test_remote_build_sync_privacy_exclusions_submodules_symlinks_and_stdin(self):
+        plugin = ROOT / "devflow/assets/plugins/development/remote-build.md"
+        build_script = plugin.read_text(encoding="utf-8").split("<<'REMOTE_BUILD'\n", 1)[1].split("\nREMOTE_BUILD", 1)[0]
+        for build, expected in (("cat >/dev/null", 0), ("false", 1)):
+            body = re.sub(r"\{\{测试命令.*?\}\}", "echo tested", re.sub(r"\{\{编译命令.*?\}\}", build, build_script))
+            res = run(self.project.path, "bash", "-se", input=(body + "\n").encode(), env=self.project.env, check=False)
+            self.assertEqual((res.returncode, res.stdout), (expected, b"tested\n" if expected == 0 else b""))
+
+        dest = self.project.base / "build"
+        dest.mkdir(mode=0o700)
+        (dest / "obsolete").write_text("old", encoding="utf-8")
+        (self.project.path / ".gitignore").write_text("local.env\n", encoding="utf-8")
+        for name in ("local.env", ".env", "local.key", "new source.c"):
+            (self.project.path / name).write_text(name, encoding="utf-8")
+        self.project.git("add", ".gitignore", "new source.c")
+        run(self.project.path, *self._remote_sync_cmd(dest, "umask 022\n"), env=self.project.env)
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), [".gitignore", "README.md", "new source.c"])
+        (self.project.path / "README.md").write_bytes(b"next\n")
+        run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env)
+        self.assertEqual((dest / "README.md").read_bytes(), b"next\n")
+
+        # Submodule sources included; uninitialized submodule fails without wiping dest.
+        self.project.git("push", "origin", "main")
+        self.project.git("-C", self.project.remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.project.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", self.project.remote, "vendor/lib")
+        (self.project.path / "vendor/lib/README.md").write_bytes(b"sub")
+        (self.project.path / "vendor/lib/.env").write_bytes(b"secret")
+        run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env)
+        self.assertEqual((dest / "vendor/lib/README.md").read_bytes(), b"sub")
+        self.assertFalse((dest / "vendor/lib/.env").exists())
+        self.project.git("submodule", "deinit", "-f", "--", "vendor/lib")
+        self.assertNotEqual(run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False).returncode, 0)
+
+        # Replaced symlink directory is refused.
+        src_dir = self.project.path / "config"
+        src_dir.mkdir()
+        (src_dir / "s.json").write_bytes(b"ok")
+        self.project.git("add", "config/s.json")
+        src_dir.rename(self.project.base / "orig")
+        priv = self.project.base / "priv"
+        priv.mkdir()
+        (priv / "s.json").write_bytes(b"secret")
+        src_dir.symlink_to(priv, target_is_directory=True)
+        self.assertNotEqual(run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False).returncode, 0)
+        self.assertFalse((dest / "config/s.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -149,6 +149,9 @@ def apply_edit(directory: Path, action: str, form: dict[str, str], stage_ids: li
         return
     elif action == "plugin":
         stage_id, op = form.get("stage", ""), form.get("op", "")
+        if op == "template":
+            add_plugin_from_template(directory, stage_id, form.get("template", ""))
+            return
         _find(stages, stage_id, "环节")
         stem = form.get("name", "").strip().removesuffix(".md")
         if not (0 < len(stem) <= 48 and not stem.startswith(("-", "_")) and all(c.isalnum() or c in "-_" for c in stem)):
@@ -178,3 +181,19 @@ def install_template(destination: Path) -> None:
         target.mkdir(exist_ok=True) if path.is_dir() else target.write_bytes(path.read_bytes())
 
 
+def plugin_templates(stage_id: str) -> list[tuple[str, str, Path, bool]]:
+    root, rec = ASSETS / "plugins", list(dict.fromkeys(("common", stage_id)))
+    groups = {p.name: p for p in root.iterdir() if p.is_dir() and not p.is_symlink()}
+    order = [g for g in rec if g in groups] + sorted(groups.keys() - set(rec))
+    return [(f"{g}/{p.name}", markdown_title(p), p, g in rec) for g in order for p in sorted(groups[g].glob("*.md"))]
+
+
+def add_plugin_from_template(directory: Path, stage_id: str, key: str) -> Path:
+    _find(load_flow(directory)[0], stage_id, "环节")
+    if (template := next((t for t in plugin_templates(stage_id) if t[0] == key), None)) is None:
+        raise DevflowError(f"环节 {stage_id} 没有插件模板 {key}。")
+    stem, existing = template[2].stem, {name.casefold() for name, _, _ in plugins(directory, stage_id)}
+    name = next(n for n in (f"{stem}.md", *(f"{stem}-{i}.md" for i in range(2, len(existing) + 3))) if n.casefold() not in existing)
+    path = directory / "stages" / stage_id / "plugins" / name
+    _write_md(path, template[2].read_text(encoding="utf-8"))
+    return path

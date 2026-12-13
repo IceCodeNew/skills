@@ -12,8 +12,14 @@ from tempfile import mkdtemp
 
 MIN_PYTHON = (3, 10)
 if sys.version_info >= MIN_PYTHON:
-    from devflowlib import entry, guard, storage, workflow
+    from devflowlib import entry, guard, pointer, storage, workflow
     from devflowlib.storage import BRANCH, BRANCH_NAME, CLI, FORMAT_REFERENCE, DevflowError, Repo, find_repo
+
+POINTER_STATES = {
+    "current": "已写入", "ambiguous": "指引标记异常，先手动修正",
+    "outdated": "指引块已过时，运行 {command} 更新", "missing": "缺少指引块，运行 {command} 重新写入",
+}
+
 
 def _cleanup(directory: Path) -> None:
     try:
@@ -174,6 +180,8 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
         pub is not None and pub.is_dir() and storage.pack(pub) == saved and repo.entry_file.is_file()
         and repo.entry_file.read_text(encoding="utf-8") == entry.render_entry(pub, repo.workflow_dir, repo.entry_file, workflow.load_flow(pub), CLI, FORMAT_REFERENCE)
     )
+    files, warnings = pointer.recorded(repo)
+    found.extend(warnings)
     installed, hook, reason = guard.state(repo)
     if not installed:
         found.append(f"推送保护未安装：{reason}")
@@ -183,6 +191,8 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
         f"流程分支：{BRANCH_NAME}，共 {hist[0]} 个版本，最近保存于 {hist[1]}",
         f"工作副本：{repo.workflow_dir}{wc}",
         f"入口文件：{repo.entry_file}" + ("" if saved is None or ok else "，与流程目录不一致，可能被手动修改过，或者技能目录移动过。运行 save 重新生成。"),
+        *(["指引块：还没有写入任何说明文件。运行 sync 写入。"] if not files and not warnings else []),
+        *(f"指引块：{p}（{POINTER_STATES[pointer.block_state(p)].format(command=r)}）" for p, r in files.items()),
         f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}",
         f"加密：age，身份文件 {keys[0]}",
         "问题：无" if not found else "问题：",
@@ -200,6 +210,15 @@ def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
         installed, hook, reason = guard.install(repo)
         print(f"推送保护：已安装（{hook}）" if installed else f"推送保护：未安装。{reason}")
         return 0 if installed else 1
+    if args.command == "sync":
+        for path, changed in pointer.sync(repo, args.file):
+            print(f"已在 {path} 中写入读取流程的指引。" if changed else f"{path} 中已有读取流程的指引，没有修改。")
+        return 0
+    if args.command == "add-plugin":
+        path = workflow.add_plugin_from_template(repo.workflow_dir, args.stage, args.template)
+        count = workflow.placeholders(path)
+        print(f"已从模板 {args.template} 添加插件：{path}\n" + (f"插件中有 {count} 处待填写的内容（{{{{…}}}}）。填完后运行 save。" if count else "运行 save 使插件生效。"))
+        return 0
     command = args.editor[1:] if args.editor[:1] == ["--"] else args.editor
     if not command:
         raise DevflowError("请用 edit -- <命令> 指定编辑命令。")
@@ -220,9 +239,13 @@ def main(argv: list[str]) -> int:
     for name in ("status", "save", "guard"):
         sub.add_parser(name)
     sub.add_parser("edit").add_argument("editor", nargs=argparse.REMAINDER, metavar="命令")
+    add_p = sub.add_parser("add-plugin")
+    add_p.add_argument("--stage", required=True)
+    add_p.add_argument("--template", required=True)
     load_p = sub.add_parser("load")
     load_p.add_argument("--rev", default=BRANCH_NAME)
     load_p.add_argument("--force", action="store_true")
+    sub.add_parser("sync").add_argument("--file", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         repo = find_repo(Path.cwd())
