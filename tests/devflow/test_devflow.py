@@ -1,15 +1,20 @@
 """End-to-end tests using real git repositories, age binaries, rsync, and loopback HTTP."""
 
+import http.client
 import io
 import json
 import os
 import re
+import select
 import shlex
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,6 +97,62 @@ class Project:
         fn(data)
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         return data
+
+
+class Server:
+    def __init__(self, project: Project):
+        self.process = subprocess.Popen(
+            [sys.executable, str(CLI), "serve", "--port", "0"],
+            cwd=project.path, env=project.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=True, text=True, encoding="utf-8",
+        )
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            try:
+                line = reader.submit(self.process.stdout.readline).result(timeout=10)
+            except TimeoutError:
+                self.process.kill()
+                line = "startup timeout"
+        match = re.search(r"http://127\.0\.0\.1:(\d+)(/\S+/)", line)
+        if not match:
+            self.process.kill()
+            raise AssertionError(f"no URL in {line!r}: {self.process.communicate(timeout=10)[1]}")
+        self.port, self.prefix = int(match[1]), match[2]
+
+    def request(self, method, path, form=None, host=None, origin=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        headers = {**({"Origin": origin} if origin is not None else {}), **({"Host": host} if host is not None else {})}
+        body = None
+        if form is not None:
+            body = urllib.parse.urlencode(form, doseq=True)
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        conn.request(method, path, body=body, headers=headers)
+        res = conn.getresponse()
+        text = res.read().decode()
+        conn.close()
+        return res.status, dict(res.getheaders()), text
+
+    def page(self, query=""):
+        status, headers, text = self.request("GET", self.prefix + query)
+        if status != 200:
+            raise AssertionError(f"GET returned {status}: {text}")
+        return headers, text
+
+    def post(self, action, form, opened_page=None):
+        if opened_page is None:
+            _, opened_page = self.page()
+        rev = re.search(r'name="revision" value="([^"]*)"', opened_page)[1]
+        status, headers, text = self.request("POST", self.prefix + action, {**form, "revision": rev})
+        if status != 303:
+            raise AssertionError(f"POST {action} returned {status}: {text}")
+        return headers["Location"]
+
+    def close(self):
+        self.process.terminate()
+        try:
+            self.process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.communicate(timeout=10)
 
 
 class TestCase(unittest.TestCase):
@@ -618,6 +679,170 @@ class IntegrationsTest(TestCase):
         src_dir.symlink_to(priv, target_is_directory=True)
         self.assertNotEqual(run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False).returncode, 0)
         self.assertFalse((dest / "config/s.json").exists())
+
+
+class EditorTest(TestCase):
+    def setUp(self):
+        super().setUp()
+        self.project.init()
+        self.server = Server(self.project)
+        self.addCleanup(self.server.close)
+
+    def stage_form(self, stage, **changes):
+        form = {"stage": stage, "title": TEMPLATE_STAGES[stage], "summary": "摘要", "enabled": "on", "on_failure": "", **changes}
+        return {k: v for k, v in form.items() if v is not None}
+
+    def test_editor_renders_no_js_preview_and_edits_stages_docs_plugins_and_routes(self):
+        headers, page = self.server.page()
+        self.assertEqual(headers["Referrer-Policy"], "origin")
+        self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
+        self.assertNotIn("<script", page.lower())
+        self.assertEqual(re.findall(r'<article class="node [^"]+">.*?<h3><a [^>]+>([^<]+)</a></h3>', page), list(TEMPLATE_STAGES.values()))
+        self.assertIn("「推送与流水线监控」未通过，回到「开发」", page)
+        self.assertIn("@keyframes", page)
+
+        # Edit stage properties, doc (including missing stage dir), plugins, and routes.
+        self.server.post("stage", self.stage_form("ci", on_failure="testing"))
+        self.assertIn("未通过时：回到「测试」", self.project.entry_section("推送与流水线监控"))
+        self.server.post("stage", self.stage_form("testing", confirm="on", on_failure="development"))
+        self.assertIn("等用户确认后再进入「代码评审」", self.project.entry_section("测试"))
+        self.server.post("stage", self.stage_form("design", enabled=None))
+        self.assertNotIn("方案设计", self.project.entry())
+
+        (self.project.workflow / "stages/testing").rename(self.project.base / "bak")
+        self.server.post("doc", {"stage": "testing", "body": "# 测试\n\n只运行 `make check`。\n"})
+        self.assertIn("make check", self.project.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read().decode())
+
+        self.server.post("plugin", {"stage": "development", "op": "template", "template": "development/remote-build.md"})
+        self.assertIn("待填写", self.server.page("?stage=development")[1])
+        self.assertNotIn("remote-build.md", self.project.entry())
+        plugin = self.project.workflow / "stages/development/plugins/remote-build.md"
+        self.server.post("plugin", {"stage": "development", "op": "update", "name": "remote-build.md", "body": re.sub(r"\{\{[^}]*\}\}", "build-box", plugin.read_text(encoding="utf-8"))})
+        self.assertIn("remote-build.md", self.project.entry_section("开发"))
+        self.server.post("plugin", {"stage": "development", "op": "delete", "name": "remote-build.md"})
+        self.assertNotIn("remote-build.md", self.project.entry())
+
+        # Task types and preview of skipped-stage failure returns.
+        push_only = {"id": "push", "title": "只推送", "summary": "推送", "stages": ["ci", "delivery"]}
+        self.project.edit_flow(lambda d: (
+            [s.update(enabled=True) for s in d["stages"] if s["id"] == "design"],
+            [s.update(on_failure="development") for s in d["stages"] if s["id"] == "ci"],
+            d.update(routes=[FEATURE, PR_REVIEW, push_only]),
+        ))
+        self.project.devflow("save")
+        self.assertIn("演示路径：推送与流水线监控（未通过） → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 → 完成", self.server.page("?route=push&fail=ci")[1])
+        self.assertIn("tesing", urllib.parse.unquote_plus(self.server.post("route", {"op": "update", "route": "feature", "title": "功能", "stages": ["development", "tesing"]})))
+        self.server.post("route", {"route": "pr-review", "op": "update", "title": "评审已有 PR", "summary": "修复 PR", "stages": ["review", "development", "testing", "ci", "delivery"]})
+        self.assertIn("| 评审已有 PR | 修复 PR | 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 |", self.project.entry())
+
+    def test_editor_security_boundaries_ports_and_malformed_requests(self):
+        for port in ("-1", "65536", str(self.server.port)):
+            res = self.project.devflow("serve", "--port", port, check=False)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("端口", res.stderr.decode())
+        self.assertEqual(self.server.request("GET", "/")[0], 404)
+        self.assertEqual(self.server.request("POST", self.server.prefix + "stage", self.stage_form("design", enabled=None), origin="http://attacker.example")[0], 403)
+        self.assertEqual(self.server.request("POST", self.server.prefix + "stage", self.stage_form("design", enabled=None), host="attacker.example")[0], 403)
+        # Truncated body & negative Content-Length & idle connection.
+        _, page = self.server.page()
+        rev = re.search(r'name="revision" value="([^"]*)"', page)[1]
+        body = urllib.parse.urlencode({**self.stage_form("design", enabled=None), "revision": rev}).encode()
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        conn.request("POST", self.server.prefix + "stage", body, {"Content-Length": str(len(body) + 1)})
+        conn.sock.shutdown(1)
+        self.assertEqual(conn.getresponse().status, 400)
+        conn.close()
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        conn.putrequest("POST", self.server.prefix + "stage")
+        conn.putheader("Content-Length", "-1")
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 400)
+        conn.close()
+        idle = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=3)
+        self.addCleanup(idle.close)
+        idle.connect()
+        self.assertEqual(self.server.request("GET", self.server.prefix)[0], 200)
+        # Path traversal in stage id is never followed.
+        outside = self.project.path / ".git/devflow/leak"
+        outside.mkdir()
+        (outside / "STAGE.md").write_text("outside secret\n", encoding="utf-8")
+        self.project.edit_flow(lambda d: d["stages"][0].update(id="../../leak"))
+        self.assertNotIn("outside secret", self.server.page("?stage=../../leak")[1])
+
+    def test_stale_page_cannot_overwrite_concurrent_edits(self):
+        _, opened = self.server.page()
+        data = self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "design").update(enabled=False))
+        self.project.devflow("save")
+        loc = self.server.post("stage", self.stage_form("design"), opened)
+        self.assertIn("页面打开之后", urllib.parse.unquote_plus(loc))
+        self.assertEqual(json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8")), data)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFOs")
+    def test_edit_lock_and_graceful_shutdown_across_cli_and_editors(self):
+        # Agent `edit --` holds the same lock as browser POST.
+        _, page = self.server.page()
+        entered, release = self.project.base / "e1", self.project.base / "r1"
+        os.mkfifo(entered)
+        os.mkfifo(release)
+        script = "from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b'x'); open(sys.argv[2], 'rb').read(1); Path('stages/testing/STAGE.md').write_bytes(b'# Agent')"
+        with ThreadPoolExecutor(max_workers=1) as pool, entered.open("r+b", buffering=0) as s, release.open("r+b", buffering=0) as r:
+            editing = pool.submit(self.project.devflow, "edit", "--", sys.executable, "-I", "-c", script, entered, release)
+            try:
+                self.assertTrue(select.select([s], [], [], 5)[0])
+                self.assertIn("其他会话", urllib.parse.unquote_plus(self.server.post("doc", {"stage": "testing", "body": "# Browser"}, page)))
+            finally:
+                r.write(b"x")
+            editing.result()
+        self.assertEqual(self.project.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read(), b"# Agent")
+
+        # Second editor & CLI blocked during pending ref transaction; SIGINT waits for save.
+        other = Server(self.project)
+        self.addCleanup(other.close)
+        _, opened = other.page()
+        e2, r2 = self.project.base / "e2", self.project.base / "r2"
+        os.mkfifo(e2)
+        os.mkfifo(r2)
+        hook = self.project.path / ".git/hooks/reference-transaction"
+        hook.write_text(f'#!/bin/sh\n[ "$1" = prepared ] || exit 0\necho ok > {shlex.quote(str(e2))}\nread -r _ < {shlex.quote(str(r2))}\n', encoding="utf-8")
+        hook.chmod(0o755)
+        with ThreadPoolExecutor(max_workers=1) as pool, e2.open("r+b", buffering=0) as s, r2.open("r+b", buffering=0) as r:
+            first = pool.submit(self.server.post, "doc", {"stage": "testing", "body": "# First"})
+            try:
+                self.assertTrue(select.select([s], [], [], 10)[0])
+                self.assertIn("其他会话", self.project.devflow("save", check=False).stderr.decode())
+                self.assertEqual(other.request("GET", other.prefix)[0], 503)
+                second = other.post("doc", {"stage": "testing", "body": "# Second"}, opened)
+                self.server.process.send_signal(signal.SIGINT)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    self.server.process.wait(timeout=1)
+            finally:
+                r.write(b"go\n")
+            self.assertIn("msg=saved", first.result())
+        hook.unlink()
+        self.assertIn("其他会话", urllib.parse.unquote_plus(second))
+        self.assertEqual((self.project.workflow / "stages/testing/STAGE.md").read_text(encoding="utf-8"), "# First\n")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFOs")
+    def test_interrupt_after_ref_update_rolls_back_snapshot(self):
+        before, original = self.project.git("rev-parse", BRANCH).stdout, self.project.entry()
+        ready, release = self.project.base / "e3", self.project.base / "r3"
+        os.mkfifo(ready)
+        os.mkfifo(release)
+        hook = self.project.path / ".git/hooks/reference-transaction"
+        hook.write_text(f'#!/bin/sh\n[ "$1" = committed ] || exit 0\necho ok > {shlex.quote(str(ready))}\nread -r _ < {shlex.quote(str(release))}\n', encoding="utf-8")
+        hook.chmod(0o755)
+        with ThreadPoolExecutor(max_workers=1) as pool, ready.open("r+b", buffering=0) as s, release.open("r+b", buffering=0) as r:
+            pending = pool.submit(self.server.post, "doc", {"stage": "testing", "body": "# Interrupted"})
+            try:
+                self.assertTrue(select.select([s], [], [], 10)[0])
+                hook.unlink()
+                os.killpg(self.server.process.pid, signal.SIGINT)
+                self.server.process.wait(timeout=5)
+            finally:
+                r.write(b"go\n")
+            pending.result()
+        self.assertEqual(self.project.git("rev-parse", BRANCH).stdout, before)
+        self.assertEqual(self.project.entry(), original)
 
 
 if __name__ == "__main__":
