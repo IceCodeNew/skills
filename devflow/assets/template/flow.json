@@ -1,0 +1,21 @@
+{
+  "stages": [
+    {"id": "requirements", "title": "需求澄清", "summary": "明确任务范围和验收条件。", "enabled": true, "confirm": true, "on_failure": null},
+    {"id": "design", "title": "方案设计", "summary": "确定实现方案和验证方法。", "enabled": true, "confirm": true, "on_failure": "requirements"},
+    {"id": "review-input", "title": "评审意见收集", "summary": "汇总并核实指定范围内的评审意见。", "enabled": true, "confirm": false, "on_failure": null},
+    {"id": "development", "title": "开发", "summary": "按方案或已核实的问题清单完成修改。", "enabled": true, "confirm": false, "on_failure": null},
+    {"id": "testing", "title": "测试", "summary": "验证改动，区分新增问题与基线上的失败。", "enabled": true, "confirm": false, "on_failure": "development"},
+    {"id": "review", "title": "代码评审", "summary": "核实本次改动是否满足验收条件。", "enabled": true, "confirm": false, "on_failure": "development"},
+    {"id": "ci", "title": "推送与流水线监控", "summary": "跟踪当前版本的持续集成检查。", "enabled": true, "confirm": false, "on_failure": "development"},
+    {"id": "benchmark", "title": "性能与产物验证", "summary": "按项目指标验证性能或交付产物。", "enabled": false, "confirm": false, "on_failure": "development"},
+    {"id": "merge", "title": "合并", "summary": "按授权和项目条件决定是否合并。", "enabled": true, "confirm": false, "on_failure": "development"},
+    {"id": "delivery", "title": "交付", "summary": "交付结果并说明剩余事项。", "enabled": true, "confirm": false, "on_failure": null}
+  ],
+  "routes": [
+    {"id": "feature", "title": "新功能、行为变更或缺陷修复", "summary": "新增或修改功能、修复缺陷、重构代码。", "stages": ["requirements", "design", "development", "testing", "review", "ci", "merge", "delivery"]},
+    {"id": "pr-review", "title": "评审并修复已有 PR", "summary": "评审已经提交的 PR 并修复问题，或者处理 PR 上的评审意见和合并冲突。", "stages": ["review-input", "development", "testing", "review", "ci", "merge", "delivery"]},
+    {"id": "docs", "title": "只改文档", "summary": "只修改 README、文档或注释，不改变程序的行为。", "stages": ["development", "testing", "review", "ci", "merge", "delivery"]},
+    {"id": "review-only", "title": "只评审，不修改", "summary": "评审 PR、指定的代码或整个仓库，只报告问题，不修改文件。", "stages": ["review-input", "delivery"]},
+    {"id": "merge-only", "title": "合并已完成的 PR", "summary": "PR 已经完成评审和修复，只需确认合并条件并合并。", "stages": ["merge", "delivery"]}
+  ]
+}
