@@ -3,7 +3,8 @@
 # requires-python = ">=3.12"
 # dependencies = ["pyyaml>=6"]
 # ///
-import re, sys
+import re
+import sys
 from pathlib import Path
 import yaml
 
