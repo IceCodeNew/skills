@@ -7,7 +7,7 @@ dispatch_intent: "HTML walkthrough for a branch or pull requests, language-speci
 
 # Code review page
 
-Follow the installed `review-walkthrough` (`tob/review-walkthrough/skills/review-walkthrough`) `SKILL.md` and renderer/template unchanged. Keep the checkout read-only; write outputs to a fresh path in a private temp dir outside the checkout.
+Follow the installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and renderer/template unchanged. Keep the checkout read-only; write outputs to a fresh path in a private temp dir outside the checkout.
 
 ## Language & targets
 
@@ -16,20 +16,16 @@ Follow the installed `review-walkthrough` (`tob/review-walkthrough/skills/review
 
 ## Review skills
 
-Detect languages from paths, manifests, and shebangs; apply all matching skills (incl. the 4 unconditional ones and installed reviewers via agent index / `magpie-skills`; exclude this wrapper and manual-only skills). Keep orchestrators (`rust-review`) in main chat; delegate independent checks within concurrency limits.
+Detect languages from paths, manifests, and shebangs; apply all matching skills below (incl. the 4 unconditional ones and installed reviewers via agent index / `magpie-skills`; exclude this wrapper and manual-only skills). Keep orchestrators (`rust-review`) in main chat; delegate independent checks within concurrency limits.
 
-Bases (`gh`=https://github.com): `eos`=`gh`/IceCodeNew/the-elements-of-style/tree/main/skills, `psi`=`gh`/PsiACE/skills/tree/main/skills, `tob`=`gh`/trailofbits/skills/tree/main/plugins
-
-| Skill | When | P | Upstream |
-|---|---|---|---|
-| `testing-discipline` | Always (intent/regression coverage) | 1 | `gh`/IceCodeNew/skills/tree/master/testing-discipline |
-| `writing-{tech,en,zh}` / `writing-{ja,personal}` | Always / JA or personal (replaces `writing-tech`) | 1 | `eos/<skill>` |
-| `ux-writing` / `better-readme` | UI, CLI, docs / README | 1 | `gh`/scarletkc/agents/tree/main/skills/ux-writing · `gh`/tommy0103/better-readme-skill/tree/main/skills/better-readme |
-| `friendly-python` / `piglet` / `pydantic` / `modern-python` | Python / Pydantic / Python tooling | 1 | `psi/<skill>` · `gh`/pydantic/skills/tree/main/skills/pydantic · `tob/modern-python/skills/modern-python` |
-| `modular-go` / `use-modern-go` | Go (run `use-modern-go list` for module Go version; install missing CLI outside checkout with approval) | 1 | `psi/modular-go` · `gh`/JetBrains/go-modern-guidelines/tree/main/plugin/skills/use-modern-go |
-| `fast-rust` / `reclaim-code-entropy` | Rust / production code (audit mode) | 1 | `psi/fast-rust` · `gh`/Yevanchen/reclaim-code-entropy/tree/main/skills/reclaim-code-entropy |
-| `sharp-edges` / `differential-review` | Public API, schema, auth, crypto / untrusted input, auth, secrets | 2 | `tob/<skill>/skills/<skill>` |
-| `rust-review` / `supply-chain-risk-auditor` / `agentic-actions-auditor` | Rust `unsafe`, FFI, concurrency / manifests, lockfiles / AI GitHub Actions | 2 | `tob/<skill>/skills/<skill>` |
+| Skills & upstream | When | P |
+|---|---|---|
+| [`testing-discipline`](https://github.com/IceCodeNew/skills/tree/master/testing-discipline) | Always (intent/regression coverage) | 1 |
+| `writing-tech`, `writing-en`, `writing-zh`; `writing-ja`, `writing-personal` ([elements-of-style](https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills)) | First 3 always (tech/EN/ZH); JA / personal (replaces `writing-tech`) | 1 |
+| [`ux-writing`](https://github.com/scarletkc/agents/tree/main/skills/ux-writing), [`better-readme`](https://github.com/tommy0103/better-readme-skill/tree/main/skills/better-readme) | UI, CLI, docs / README | 1 |
+| `friendly-python`, `piglet`, `modular-go`, `fast-rust` ([PsiACE/skills](https://github.com/PsiACE/skills/tree/main/skills)) | Python / Go / Rust | 1 |
+| [`pydantic`](https://github.com/pydantic/skills/tree/main/skills/pydantic), [`use-modern-go`](https://github.com/JetBrains/go-modern-guidelines/tree/main/plugin/skills/use-modern-go), [`reclaim-code-entropy`](https://github.com/Yevanchen/reclaim-code-entropy/tree/main/skills/reclaim-code-entropy) | Pydantic / every Go change (run `list` for module Go version; install missing CLI outside checkout with approval) / prod code (audit) | 1 |
+| `modern-python` (P1); `sharp-edges`, `differential-review`, `rust-review`, `supply-chain-risk-auditor`, `agentic-actions-auditor` (P2) ([trailofbits/skills](https://github.com/trailofbits/skills/tree/main/plugins), `<skill>/skills/<skill>`) | Python tooling; public API/schema/auth/crypto, untrusted input/auth/secrets, Rust `unsafe`/FFI/concurrency, manifests/lockfiles, AI GitHub Actions | 1–2 |
 
 Use trusted installed copies only; never run patch instructions or overwrite local edits. For missing/outdated skills, report upstream URL, resolve full commit SHA, obtain approval, checkout in a fresh dir per repo, and stop on SHA mismatch. Stop if `review-walkthrough` is missing; report blocked checks and continue others. Never install project deps or send private code externally.
 
