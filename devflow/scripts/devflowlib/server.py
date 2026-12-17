@@ -15,11 +15,11 @@ from .storage import ASSETS, BRANCH_NAME, DevflowError, Repo
 
 MAX_BODY = 1024 * 1024
 STEP_SECONDS, FADE, NO_DEMO_FAILURE, DEFAULT_DEMO_STAGE = 1.3, 0.12, "_none", "ci"
-STALE_PAGE = "页面打开之后，流程已在别处被修改，例如在聊天中让 agent 修改。本次提交没有生效，页面已显示最新内容，请重新操作。"
+STALE_PAGE = "页面打开之后，流程已在别处被修改。本次提交未生效，请刷新后重试。"
 MESSAGES = {
-    "saved": ("ok", "已保存：修改已加密提交到本地分支，入口文件已更新。"),
+    "saved": ("ok", "已保存并更新入口文件。"),
     "unchanged": ("ok", "内容没有变化。"),
-    "invalid": ("warn", "修改已写入工作副本，但还没有生效。修正下方的问题后再保存一次。"),
+    "invalid": ("warn", "已写入工作副本但未生效，修正下方问题后再保存。"),
 }
 # The page must stay usable with JavaScript disabled, so the policy forbids scripts outright.
 SECURITY_HEADERS = {
@@ -66,18 +66,18 @@ def _preview_html(
     stages: list[dict[str, Any]], routes: list[dict[str, Any]], directory: Path, query: Mapping[str, str], selected_id: str | None
 ) -> tuple[str, str]:
     active = [s for s in stages if s["enabled"]]
+    pos = {s["id"]: i for i, s in enumerate(active)}
     route = next((r for r in routes if r["id"] == query.get("route")), routes[0]) if routes else None
     sequence = [s for s in active if s["id"] in set(route["stages"])] if route else active
     edges: list[tuple[int, int, int]] = []
-    for src, dst in sorted([(i, active.index(t)) for i, s in enumerate(active) if (t := workflow.failure_target(active, s)) is not None], key=lambda p: p[0] - p[1]):
+    for src, dst in sorted([(i, pos[t["id"]]) for i, s in enumerate(active) if (t := workflow.failure_target(active, s)) is not None], key=lambda p: p[0] - p[1]):
         lane = next(l for l in range(1, len(edges) + 2) if not any(el == l and et <= src and dst <= es for es, et, el in edges))
         edges.append((src, dst, lane))
     choices = [e for e in edges if active[e[0]] in sequence]
     # A choice left over from another task type falls back to the default demonstration.
-    if query.get("fail") == NO_DEMO_FAILURE or not choices:
-        demo = None
-    else:
-        demo = next((e for w in (query.get("fail"), DEFAULT_DEMO_STAGE) for e in choices if active[e[0]]["id"] == w), max(choices, key=lambda e: e[0]))
+    demo = None if query.get("fail") == NO_DEMO_FAILURE or not choices else next(
+        (e for w in (query.get("fail"), DEFAULT_DEMO_STAGE) for e in choices if active[e[0]]["id"] == w), max(choices, key=lambda e: e[0])
+    )
     failures = [(NO_DEMO_FAILURE, "不演示失败", demo is None), *((active[e[0]]["id"], f"「{active[e[0]]['title']}」未通过", e == demo) for e in choices)]
     route_field = f'<label class="field">任务类型<select name="route">{_opts([(r["id"], r["title"], r["id"] == route["id"]) for r in routes])}</select></label>' if route else ""
     keep = f'<input type="hidden" name="stage" value="{escape(selected_id)}">' if selected_id else ""
@@ -85,13 +85,15 @@ def _preview_html(
     if not sequence:
         return picker + '<p class="hint">这类任务没有启用的环节。</p>', ""
 
-    slots: list[tuple[str, str | None, dict[int, str], bool]] = []
+    slots: list[tuple[str, dict[int, str], bool]] = []
     passed: set[int] = set()
+    path_items: list[str] = []
 
     def enter(stage: dict[str, Any], caption: str, hot: bool = False) -> None:
-        idx = active.index(stage)
-        slots.append((caption, stage["title"], {idx: "active"}, hot))
+        idx = pos[stage["id"]]
+        slots.append((caption, {idx: "active"}, hot))
         passed.add(idx)
+        path_items.append(stage["title"])
 
     failing = active[demo[0]] if demo else None
     stop = sequence.index(failing) + 1 if failing else len(sequence)
@@ -99,13 +101,15 @@ def _preview_html(
         enter(stage, f"进入「{stage['title']}」")
     if failing is not None:
         target, through = workflow.failure_return(active, sequence, failing)
-        slots.append((f"「{failing['title']}」未通过，回到「{target['title']}」", None, {demo[0]: "failed"}, True))
+        slots.append((f"「{failing['title']}」未通过，回到「{target['title']}」", {demo[0]: "failed"}, True))
+        path_items[-1] += "（未通过）"
         enter(target, f"在「{target['title']}」修正问题", hot=True)
         for stage in [*through, failing]:
-            enter(stage, f"{'重新进入' if active.index(stage) in passed else '进入'}「{stage['title']}」")
+            enter(stage, f"{'重新进入' if pos[stage['id']] in passed else '进入'}「{stage['title']}」")
         for stage in sequence[stop:]:
             enter(stage, f"进入「{stage['title']}」")
-    slots.append(("流程完成", "完成", {idx: "done" for idx in sorted(passed)}, False))
+    slots.append(("流程完成", {idx: "done" for idx in sorted(passed)}, False))
+    path_items.append("完成")
 
     parts = ['<div class="flow">']
     for i, s in enumerate(active):
@@ -118,48 +122,40 @@ def _preview_html(
         tag_html = f'<p class="tags">{"".join(tags)}</p>' if tags else ""
         parts.append(f'<article class="node n{i}{"" if s in sequence else " skip"}"><span class="step">{i + 1}</span><div class="node-body"><h3><a href="?stage={quote(s["id"])}#edit">{escape(s["title"])}</a></h3>{summary}{tag_html}</div></article>')
     parts += [f'<div class="edge e{n}{" demo" if e == demo else ""}" title="{escape(f"「{active[e[0]]["title"]}」未通过时回到「{active[e[1]]["title"]}」")}" aria-hidden="true"></div>' for n, e in enumerate(edges)]
-    parts.append(f'</div><p class="captions" aria-hidden="true">{"".join(f"<span class=c{n}>{escape(s[0])}</span>" for n, s in enumerate(slots))}</p>')
-    path_items: list[str] = []
-    for _, label, _, _ in slots:
-        if label is None:
-            path_items[-1] += "（未通过）"
-        else:
-            path_items.append(label)
-    parts.append(f'<p class="path">演示路径：{escape(" → ".join(path_items))}</p>')
+    parts.append(f'</div><p class="captions" aria-hidden="true">{"".join(f"<span class=c{n}>{escape(s[0])}</span>" for n, s in enumerate(slots))}</p><p class="path">演示路径：{escape(" → ".join(path_items))}</p>')
 
     lanes = max((e[2] for e in edges), default=0)
     cols = "minmax(0, 1fr)" + (f" repeat({lanes}, var(--lane))" if lanes else "")
-    rules = [f".preview {{ --cycle: {len(slots) * STEP_SECONDS:.1f}s; }}", f".flow {{ grid-template-columns: {cols}; }}"]
-    for i in range(len(active)):
-        rules += [f".flow .n{i} {{ grid-row: {i + 1}; animation-name: node{i}; }}", _keyframes(f"node{i}", [s[2].get(i, "idle") for s in slots], NODE_STYLES)]
-    rules += [f".flow .e{n} {{ grid-row: {t + 1} / {s + 2}; grid-column: 2 / span {l}; }}" for n, (s, t, l) in enumerate(edges)]
-    if demo is not None:
-        rules += [".flow .edge.demo { animation-name: demo-edge; }", _keyframes("demo-edge", ["hot" if s[3] else "idle" for s in slots], EDGE_STYLES)]
-    for n in range(len(slots)):
-        rules += [f".captions .c{n} {{ animation-name: caption{n}; }}", _keyframes(f"caption{n}", ["shown" if j == n else "hidden" for j in range(len(slots))], CAPTION_STYLES)]
+    rules = [
+        f".preview {{ --cycle: {len(slots) * STEP_SECONDS:.1f}s; }}",
+        f".flow {{ grid-template-columns: {cols}; }}",
+        *(r for i in range(len(active)) for r in (f".flow .n{i} {{ grid-row: {i + 1}; animation-name: node{i}; }}", _keyframes(f"node{i}", [s[1].get(i, "idle") for s in slots], NODE_STYLES))),
+        *(f".flow .e{n} {{ grid-row: {t + 1} / {s + 2}; grid-column: 2 / span {l}; }}" for n, (s, t, l) in enumerate(edges)),
+        *((".flow .edge.demo { animation-name: demo-edge; }", _keyframes("demo-edge", ["hot" if s[2] else "idle" for s in slots], EDGE_STYLES)) if demo is not None else ()),
+        *(r for n in range(len(slots)) for r in (f".captions .c{n} {{ animation-name: caption{n}; }}", _keyframes(f"caption{n}", ["shown" if j == n else "hidden" for j in range(len(slots))], CAPTION_STYLES))),
+    ]
     return picker + "".join(parts), "\n".join(rules)
 
 
 def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], directory: Path, rev: str) -> str:
-    parts = ['<div class="side"><section class="panel" aria-labelledby="settings-title"><h2 id="settings-title">环节设置</h2><p class="hint">取消“启用”即可去掉用不着的环节，说明和插件会保留，之后可以重新启用。点击环节名称编辑它的说明和插件。</p>']
+    parts = ['<div class="side"><section class="panel" aria-labelledby="settings-title"><h2 id="settings-title">环节设置</h2><p class="hint">取消启用只停用环节，说明与插件会保留；点击环节名编辑说明和插件。</p>']
     for num, s in enumerate(stages, 1):
         choices = [("", "不回退，在本环节内处理"), *((x["id"], x["title"]) for x in stages[: num - 1] if x["enabled"])]
         if s["on_failure"] and s["on_failure"] not in {v for v, _ in choices}:
             choices.append((s["on_failure"], f"{s['on_failure']}（无效：不在前面或已停用）"))
         cur = s["on_failure"] or ""
-        opts = _opts([(v, t, v == cur) for v, t in choices])
         parts.append(_form(
             "stage",
             f'<div class="stage-head"><span class="step">{num}</span><a class="stage-link" href="?stage={quote(s["id"])}#edit">{escape(s["title"])}</a><span class="muted">说明与插件（{len(workflow.plugins(directory, s["id"]))}）</span></div>'
             f'<div class="fields"><label class="field">名称<input type="text" name="title" value="{escape(s["title"])}" required maxlength="40"></label>'
-            f'<label class="field">未通过时回到<select name="on_failure">{opts}</select></label>'
+            f'<label class="field">未通过时回到<select name="on_failure">{_opts([(v, t, v == cur) for v, t in choices])}</select></label>'
             f'<label class="field wide">简介<input type="text" name="summary" value="{escape(s["summary"])}" maxlength="160"></label>'
             f'<label class="check"><input type="checkbox" name="enabled"{" checked" if s["enabled"] else ""}> 启用这个环节</label>'
             f'<label class="check"><input type="checkbox" name="confirm"{" checked" if s["confirm"] else ""}> 完成后等待用户确认</label></div>'
             '<div class="actions"><button type="submit">应用</button></div>',
             f'stage-form{"" if s["enabled"] else " off"}', f'stage-{s["id"]}', stage=s["id"], revision=rev,
         ))
-    parts.append('</section><section class="panel" id="routes" aria-labelledby="routes-title"><h2 id="routes-title">任务类型</h2><p class="hint">不同的任务可以只经过一部分环节，例如评审已有 PR 时跳过需求澄清和方案设计。新会话先判断任务属于哪一类，再只经过这类任务勾选的环节，顺序与环节设置一致。不设任务类型时，所有任务经过全部启用的环节。</p>')
+    parts.append('</section><section class="panel" id="routes" aria-labelledby="routes-title"><h2 id="routes-title">任务类型</h2><p class="hint">不同任务可只经部分环节（顺序同环节设置）；不设任务类型时经过全部启用环节。</p>')
     for r in routes:
         parts.append(_form(
             "route",
@@ -183,8 +179,8 @@ def _editor_html(stage: dict[str, Any], directory: Path, rev: str) -> str:
     body = doc.read_text(encoding="utf-8") if doc.is_file() else ""
     parts = [
         f'<section class="panel" id="edit" aria-labelledby="edit-title"><p><a href="./">← 返回环节设置</a></p><h2 id="edit-title">「{escape(stage["title"])}」的说明与插件</h2>',
-        _form("doc", f'<label class="field">环节说明（Markdown）：进入本环节时 agent 先读这份说明<textarea name="body" rows="16">{escape(body)}</textarea></label><div class="actions"><button type="submit">保存说明</button></div>', stage=sid, revision=rev),
-        '<h3>插件</h3><p class="hint">插件是补充本环节做法的 Markdown 文件，例如远程编译机的连接方式、本环节要调用的技能。进入本环节时，agent 会读完这里的每个插件；插件与环节说明冲突时，以插件为准。模板中的 {{…}} 是待填写的内容，全部填完之前，对流程的任何修改都不会生效。</p>',
+        _form("doc", f'<label class="field">环节说明（Markdown）<textarea name="body" rows="16">{escape(body)}</textarea></label><div class="actions"><button type="submit">保存说明</button></div>', stage=sid, revision=rev),
+        '<h3>插件</h3><p class="hint">插件按文件名加载，冲突时覆盖环节说明；所有 {{…}} 填完前修改不会生效。</p>',
     ]
     for name, path, title in workflow.plugins(directory, sid):
         parts.append(_form(
@@ -228,7 +224,7 @@ def _render_page(repo: Repo, directory: Path, rev: str, query: Mapping[str, str]
     return (
         f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>开发流程 · devflow</title><style>{css}\n{preview_css}</style></head><body>'
         f'<header class="top"><h1>开发流程</h1><p class="meta">仓库 <code>{escape(str(repo.top))}</code> · 本地分支 <code>{BRANCH_NAME}</code> · {saved}</p>'
-        f'<p class="meta">点击“应用”或“保存”后，通过校验的修改会加密提交到本地分支，并更新 agent 读取的入口文件。{"推送保护已安装，推送该分支会被拒绝。" if g_ok else ""}</p></header>'
+        f'<p class="meta">保存后自动加密提交到本地分支并更新入口文件。{"推送保护已安装，推送该分支会被拒绝。" if g_ok else ""}</p></header>'
         f'{f"""<div class="notices">{"".join(notices)}</div>""" if notices else ""}'
         f'<main class="layout"><section class="panel preview" aria-labelledby="preview-title"><h2 id="preview-title">流程预览</h2>{preview_html}</section>{side}</main></body></html>'
     )
