@@ -15,11 +15,11 @@ from .storage import ASSETS, BRANCH_NAME, DevflowError, Repo
 
 MAX_BODY = 1024 * 1024
 STEP_SECONDS, FADE, NO_DEMO_FAILURE, DEFAULT_DEMO_STAGE = 1.3, 0.12, "_none", "ci"
-STALE_PAGE = "页面打开之后，流程已在别处被修改。本次提交未生效，请刷新后重试。"
+STALE_PAGE = "页面打开之后，流程已在别处被修改，例如在聊天中让 agent 修改。本次提交没有生效，页面已显示最新内容，请重新操作。"
 MESSAGES = {
-    "saved": ("ok", "已保存并更新入口文件。"),
+    "saved": ("ok", "已保存：修改已加密提交到本地分支，入口文件已更新。"),
     "unchanged": ("ok", "内容没有变化。"),
-    "invalid": ("warn", "已写入工作副本但未生效，修正下方问题后再保存。"),
+    "invalid": ("warn", "修改已写入工作副本，但还没有生效。修正下方的问题后再保存一次。"),
 }
 # The page must stay usable with JavaScript disabled, so the policy forbids scripts outright.
 SECURITY_HEADERS = {
@@ -138,7 +138,7 @@ def _preview_html(
 
 
 def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], directory: Path, rev: str) -> str:
-    parts = ['<div class="side"><section class="panel" aria-labelledby="settings-title"><h2 id="settings-title">环节设置</h2><p class="hint">取消启用只停用环节，说明与插件会保留；点击环节名编辑说明和插件。</p>']
+    parts = ['<div class="side"><section class="panel" aria-labelledby="settings-title"><h2 id="settings-title">环节设置</h2><p class="hint">取消“启用”即可去掉用不着的环节，说明和插件会保留，之后可以重新启用。点击环节名称编辑它的说明和插件。</p>']
     for num, s in enumerate(stages, 1):
         choices = [("", "不回退，在本环节内处理"), *((x["id"], x["title"]) for x in stages[: num - 1] if x["enabled"])]
         if s["on_failure"] and s["on_failure"] not in {v for v, _ in choices}:
@@ -155,7 +155,7 @@ def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], d
             '<div class="actions"><button type="submit">应用</button></div>',
             f'stage-form{"" if s["enabled"] else " off"}', f'stage-{s["id"]}', stage=s["id"], revision=rev,
         ))
-    parts.append('</section><section class="panel" id="routes" aria-labelledby="routes-title"><h2 id="routes-title">任务类型</h2><p class="hint">不同任务可只经部分环节（顺序同环节设置）；不设任务类型时经过全部启用环节。</p>')
+    parts.append('</section><section class="panel" id="routes" aria-labelledby="routes-title"><h2 id="routes-title">任务类型</h2><p class="hint">不同的任务可以只经过一部分环节，例如评审已有 PR 时跳过需求澄清和方案设计。新会话先判断任务属于哪一类，再只经过这类任务勾选的环节，顺序与环节设置一致。不设任务类型时，所有任务经过全部启用的环节。</p>')
     for r in routes:
         parts.append(_form(
             "route",
@@ -179,8 +179,8 @@ def _editor_html(stage: dict[str, Any], directory: Path, rev: str) -> str:
     body = doc.read_text(encoding="utf-8") if doc.is_file() else ""
     parts = [
         f'<section class="panel" id="edit" aria-labelledby="edit-title"><p><a href="./">← 返回环节设置</a></p><h2 id="edit-title">「{escape(stage["title"])}」的说明与插件</h2>',
-        _form("doc", f'<label class="field">环节说明（Markdown）<textarea name="body" rows="16">{escape(body)}</textarea></label><div class="actions"><button type="submit">保存说明</button></div>', stage=sid, revision=rev),
-        '<h3>插件</h3><p class="hint">插件按文件名加载，冲突时覆盖环节说明；所有 {{…}} 填完前修改不会生效。</p>',
+        _form("doc", f'<label class="field">环节说明（Markdown）：进入本环节时 agent 先读这份说明<textarea name="body" rows="16">{escape(body)}</textarea></label><div class="actions"><button type="submit">保存说明</button></div>', stage=sid, revision=rev),
+        '<h3>插件</h3><p class="hint">插件是补充本环节做法的 Markdown 文件，例如远程编译机的连接方式、本环节要调用的技能。进入本环节时，agent 会读完这里的每个插件；插件与环节说明冲突时，以插件为准。模板中的 {{…}} 是待填写的内容，全部填完之前，对流程的任何修改都不会生效。</p>',
     ]
     for name, path, title in workflow.plugins(directory, sid):
         parts.append(_form(
@@ -224,7 +224,7 @@ def _render_page(repo: Repo, directory: Path, rev: str, query: Mapping[str, str]
     return (
         f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>开发流程 · devflow</title><style>{css}\n{preview_css}</style></head><body>'
         f'<header class="top"><h1>开发流程</h1><p class="meta">仓库 <code>{escape(str(repo.top))}</code> · 本地分支 <code>{BRANCH_NAME}</code> · {saved}</p>'
-        f'<p class="meta">保存后自动加密提交到本地分支并更新入口文件。{"推送保护已安装，推送该分支会被拒绝。" if g_ok else ""}</p></header>'
+        f'<p class="meta">点击“应用”或“保存”后，通过校验的修改会加密提交到本地分支，并更新 agent 读取的入口文件。{"推送保护已安装，推送该分支会被拒绝。" if g_ok else ""}</p></header>'
         f'{f"""<div class="notices">{"".join(notices)}</div>""" if notices else ""}'
         f'<main class="layout"><section class="panel preview" aria-labelledby="preview-title"><h2 id="preview-title">流程预览</h2>{preview_html}</section>{side}</main></body></html>'
     )
