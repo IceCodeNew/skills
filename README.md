@@ -2,6 +2,16 @@
 
 Personal skills for LLM agents. One directory holds one skill, and the `SKILL.md` in that directory is the entry point.
 
+## Feature development subagents
+
+Copy any of these Markdown files into `.claude/agents/` in a project or `~/.claude/agents/` for all projects. Start a new Claude Code session and ask for the agent by name. Each works independently without the feature-dev plugin.
+
+- [`code-explorer`](agents/code-explorer.md) traces a feature from its entry point to its result and lists the files to read first.
+- [`code-architect`](agents/code-architect.md) recommends one design and maps it to files, implementation steps and tests.
+- [`code-reviewer`](agents/code-reviewer.md) checks unstaged changes by default or reviews a scope you specify. It uses Bash for Git inspection and reports findings with at least 80% confidence.
+
+These definitions adapt [Anthropic’s feature-dev agents](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents). The files in `agents/` use the [Apache License 2.0](agents/LICENSE). Include that license when redistributing them.
+
 ## Skills
 
 | Directory | What it does |
@@ -29,4 +39,4 @@ python3 -m unittest discover -s tests/devflow
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+The [MIT license](LICENSE) applies except in [`agents/`](agents/), which uses the [Apache License 2.0](agents/LICENSE).
