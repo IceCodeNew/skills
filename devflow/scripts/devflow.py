@@ -13,7 +13,7 @@ from tempfile import mkdtemp
 MIN_PYTHON = (3, 10)
 if sys.version_info >= MIN_PYTHON:
     from devflowlib import entry, guard, pointer, server, storage, workflow
-    from devflowlib.storage import BRANCH, BRANCH_NAME, DevflowError, Repo, find_repo
+    from devflowlib.storage import BRANCH, BRANCH_NAME, CLI, FORMAT_REFERENCE, DevflowError, Repo, find_repo
 
 POINTER_STATES = {
     "current": "已写入", "ambiguous": "指引标记异常，先手动修正",
@@ -66,7 +66,7 @@ def _publish(
                     rollback.callback(published.rename, candidate)
                 staged_entry = tmp / "entry"
                 staged_entry.write_text(
-                    entry.render_entry(repo, published, workflow.load_flow(published)),
+                    entry.render_entry(published, repo.workflow_dir, repo.entry_file, workflow.load_flow(published), CLI, FORMAT_REFERENCE),
                     encoding="utf-8",
                 )
                 if changed:
@@ -178,7 +178,7 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
     pub = repo.data_dir / "published" / storage.fingerprint(saved) if saved is not None else None
     ok = (
         pub is not None and pub.is_dir() and storage.pack(pub) == saved and repo.entry_file.is_file()
-        and repo.entry_file.read_text(encoding="utf-8") == entry.render_entry(repo, pub, workflow.load_flow(pub))
+        and repo.entry_file.read_text(encoding="utf-8") == entry.render_entry(pub, repo.workflow_dir, repo.entry_file, workflow.load_flow(pub), CLI, FORMAT_REFERENCE)
     )
     files, warnings = pointer.recorded(repo)
     found.extend(warnings)
