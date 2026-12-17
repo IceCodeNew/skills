@@ -9,6 +9,7 @@ Personal skills for LLM agents. One directory holds one skill, and the `SKILL.md
 | `axiomatic-design-audit/` | Audits a codebase with MIT axiomatic design: extracts functional requirements, maps each one to a design parameter, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. |
 | [`code-review-page/`](code-review-page/SKILL.md) | Extends [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) with language-specific reviews, Chinese explanations and English findings. Uses the upstream HTML page and its PR comment export unchanged. |
 | [`devflow/`](devflow/SKILL.md) | Sets up a private development workflow that agent sessions share across a repository’s worktrees. Edit stages, task types and failure paths in a browser without JavaScript. An age-encrypted local Git branch stores the history. |
+| [`team-onboarding/`](team-onboarding/SKILL.md) | Turns recent project activity and repository instructions into a teammate’s setup guide with a first task and expected results. |
 | [`testing-discipline/`](testing-discipline/SKILL.md) | Guides test-first development with intent tests and real dependencies. Test one design decision at a time. Remove abstractions separately unless they implement the same decision and cannot be removed independently. |
 
 ## System prompt
