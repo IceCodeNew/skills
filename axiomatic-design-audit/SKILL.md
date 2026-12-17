@@ -7,85 +7,70 @@ dispatch_intent: "Coupling or modularity audit, change propagation, axiomatic de
 
 # Axiomatic design audit
 
-This audit classifies a codebase by how far a change spreads. It builds the design matrix of the codebase and reads the verdict from the shape of the matrix.
+Classify how far a change spreads through a codebase by building an FR × DP design matrix and reading the verdict from its shape.
 
-## Terms
+## Core concepts and verdicts
 
-- A **functional requirement (FR)** states what the system must do. It names an outcome, never a mechanism.
-- A **design parameter (DP)** is the module or mechanism that satisfies one FR.
-- The **design matrix** has one row per FR and one column per DP. FRi pairs with DPi on the diagonal.
-- A cell holds a mark when a change to the DP of that column forces a recheck of the FR of that row.
+- **Functional requirement (FR)**: what the system must achieve — always an outcome, never a mechanism.
+- **Design parameter (DP)**: the concrete module, subsystem, or file set that satisfies one FR (`FRi` pairs with `DPi` on the diagonal).
+- **Design matrix**: rows are FRs, columns are DPs. Mark cell `(FRi, DPj)` when changing `DPj` forces a recheck of `FRi` (directed edge `j → i`), or `?` when evidence is inconclusive.
+- **Strongly connected component (SCC)**: a maximal set of `(FR, DP)` pairs that can all reach one another. An edge is cyclic if and only if both endpoints belong to the same SCC; one-way dependencies between SCCs are never cyclic regardless of matrix position.
 
-## Verdicts
-
-| Class | Matrix shape | Effect on changes |
+| Class | Matrix shape (after reordering paired FR/DP) | Effect on changes |
 | --- | --- | --- |
-| Uncoupled | Diagonal | Each DP affects only its own FR. You can replace one module without a recheck of the rest. |
-| Decoupled | Lower triangular with at least one off-diagonal mark after reordering | A change may require rechecking later FRs in that order. |
-| Coupled | At least one mark above the diagonal in every order | A dependency cycle prevents a one-way sequence of checks. |
-
-Keep each FR paired with its DP when reordering. For each off-diagonal mark at (FRi, DPj), draw an edge from pair j to pair i.
-
-A **strongly connected component (SCC)** is a maximal set of pairs that can all reach one another. An edge belongs to a cycle exactly when both endpoints are in the same SCC. A one-way dependency between SCCs remains outside every cycle, regardless of its matrix position.
+| Uncoupled | Diagonal | Each DP affects only its own FR; modules can be replaced independently. |
+| Decoupled | Lower triangular (≥1 off-diagonal mark) | Changes propagate one way in topological order. |
+| Coupled | ≥1 mark above the diagonal in every order | A dependency cycle prevents a one-way sequence of checks. |
 
 ## Procedure
 
-1. State the level of decomposition. Audit one level at a time, because a matrix that mixes levels supports no verdict.
-2. Extract the FRs from the README, the docs, the entry points, and the module layout. Phrase each FR as an outcome. Aim for 5 to 15 FRs at the top level.
-3. Assign one DP to each FR. Name the concrete module, subsystem, or file set that satisfies the FR.
-4. Record a finding when two FRs claim the same DP, or when one FR needs two equal DPs.
-5. Fill the matrix from code evidence, not from impressions. For each pair, ask whether a change to DPj forces a recheck of FRi. Treat imports, shared state, shared schemas, and callbacks as evidence. Mark a cell `?` when the evidence does not settle it.
-6. Find the SCCs in the graph of confirmed dependencies. Keep `?` cells separate.
-7. Collapse each SCC into one node and sort the resulting acyclic graph topologically. Keep each component's pairs together in the matrix.
-8. Classify the design using the verdict table. If unresolved cells could change the verdict, mark it as provisional.
-9. Report each SCC containing multiple pairs as a coupled group. List every off-diagonal mark within that group, including those below the diagonal. Keep dependencies between groups in the matrix only.
-10. On request, propose one refactoring per coupling. Prefer the smallest change that breaks the corresponding dependency. Invert the dependency, split a DP that serves two FRs, or merge two DPs that depend on each other.
+1. Fix one level of decomposition and audit it alone, because a matrix that mixes levels supports no verdict.
+2. Extract 5–15 top-level FRs (phrased as outcomes) from the README, docs, entry points, and module layout, then assign one DP to each. Flag when two FRs share one DP or one FR splits across two equal DPs.
+3. Fill the matrix from code evidence — imports, shared state, shared schemas, callbacks — not impressions. Keep `?` cells separate from confirmed edges.
+4. Compute SCCs over confirmed edges, condense each SCC into one node, and sort topologically with each SCC's pairs adjacent. Classify per the verdict table, marking `provisional` if `?` cells could change the verdict.
+5. Report every multi-pair SCC as a coupled group, listing all internal off-diagonal marks (including those below the diagonal). Leave inter-SCC dependencies in the matrix only.
+6. On request, propose the smallest refactoring per cycle: invert a dependency, split a DP serving two FRs, or merge two mutually dependent DPs.
 
 ## Example
 
-A three-FR audit of a small web service:
+Three-FR audit of a small web service:
 
-- FR1: users sign in and stay signed in → DP1: the session module
-- FR2: users export a report file → DP2: the report generator
-- FR3: admins ban a user → DP3: the admin panel
+- `FR1`: users sign in and stay signed in → `DP1`: session module
+- `FR2`: users export a report file → `DP2`: report generator
+- `FR3`: admins ban a user → `DP3`: admin panel
 
-DP3 writes directly to the session store, so changing DP3 requires rechecking FR1. The only off-diagonal mark is at (FR1, DP3). Ordering the pairs as 3, 1, 2 moves that mark below the diagonal. The design is **decoupled**.
-
-Now suppose changes to DP1 also require rechecking FR3. The new mark at (FR3, DP1) creates a cycle between pairs 1 and 3. Every order leaves one mark above the diagonal, so the design is **coupled**.
-
-Suppose changes to DP2 also require rechecking FR1, adding (FR1, DP2). Pairs 1 and 3 form one SCC. Neither pair can reach pair 2. Place pair 2 first and report only the two dependencies between pairs 1 and 3 as cyclic.
+1. **Decoupled**: `DP3` writes directly to the session store, marking `(FR1, DP3)`. Reordering pairs as `3, 1, 2` places the mark below the diagonal.
+2. **Coupled**: if changing `DP1` also forces rechecking `FR3`, `(FR3, DP1)` creates a `{1, 3}` cycle — every order leaves a mark above the diagonal.
+3. **Inter-SCC edge stays non-cyclic**: if `DP2` also affects `FR1`, adding `(FR1, DP2)`, pairs `{1, 3}` form one SCC that cannot reach pair `2`. Order pair `2` first and report only the two marks between `{1, 3}` as cyclic.
 
 ## Report format
 
-Use this template for the audit report:
+Use this template, omitting `Couplings` unless coupled and omitting `Unsettled cells` when no `?` cells exist:
 
-```
+```markdown
 ## Functional requirements
 FR1 — <outcome> → DP1 — <module>
-...
 
 ## Design matrix
-<the matrix in topological order of SCCs, with each SCC grouped together>
+<rows = FR, cols = DP, in SCC topological order with each SCC grouped together>
 
 ## Verdict
-<Uncoupled | Decoupled | Coupled> <provisional if applicable> — <one sentence that gives the reason>
+<Uncoupled | Decoupled | Coupled> [provisional] — <one-sentence reason>
 
 ## Couplings
 ### <pairs in one SCC>
-- FRi × DPj — <mechanism of interference> — severity: <number of FRs a change to DPj can disturb>
+- FRi × DPj — <mechanism of interference> — severity: <number of FRs changing DPj can disturb>
 
 ## Unsettled cells
-- FRi × DPj — <the evidence that would settle this cell>
+- FRi × DPj — <evidence that would settle this cell>
 ```
-
-Omit the Couplings section for an uncoupled or decoupled verdict. Omit the Unsettled cells section when no cell holds a `?`.
 
 ## Read the result with care
 
-- The FR list sets the value of the whole audit. A matrix built on missing or invented FRs looks precise and says nothing. Present the FR and DP lists for human confirmation before you trust the matrix. Fix the lists first when they are wrong.
-- An integration FR is exempt from the diagonal test. An FR that assembles the parts into the working product depends on every DP by definition. Keep it as the last row, and do not count its marks as couplings.
-- Intentional fan-in is not coupling. Several guards on one action, such as approval gates and policy checks before a send or a charge, can be a deliberate safety design. Check instead that each guard is configurable, replaceable, and testable on its own.
-- Some designs resist the matrix. Type erasure, plugin registries, and runtime dispatch can fill a matrix with marks while a stable contract contains the real propagation. Report the matrix as evidence about change propagation, not as a score.
-- Decoupling is a means, not the goal. The goal is a design that a maintainer can change without fear. Weigh the cost and the performance effect of each refactor move, and say when a coupling is worth its price.
+- **Confirm FRs and DPs first**: a matrix built on missing or invented FRs looks precise while saying nothing. Present the lists for human confirmation before trusting the verdict.
+- **Exempt integration FRs**: an FR that assembles parts into the working product depends on every DP by definition. Place it in the last row and exclude its marks from coupling counts.
+- **Distinguish intentional safety fan-in**: multiple guards on one action (approval gates, policy checks) can be deliberate safety design rather than coupling; check instead that each guard is configurable, replaceable, and independently testable.
+- **Treat the matrix as evidence, not a score**: type erasure, plugin registries, and runtime dispatch can over-mark a matrix even when a stable contract contains real propagation.
+- **Weigh refactor cost**: decoupling is a means toward safe maintenance, not the end goal. Account for complexity and performance cost, and note when a coupling is worth keeping.
 
-Reference: @goldengrape, “MIT 公理设计” post and thread, https://x.com/goldengrape/status/2125757143051809049
+Reference: @goldengrape, “MIT 公理设计” post and thread, <https://x.com/goldengrape/status/2125757143051809049>

@@ -17,14 +17,14 @@ These definitions adapt [Anthropic’s feature-dev agents](https://github.com/an
 | Directory | What it does |
 |---|---|
 | `axiomatic-design-audit/` | Audits a codebase with MIT axiomatic design: extracts functional requirements, maps each one to a design parameter, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. |
-| [`code-review-page/`](code-review-page/SKILL.md) | Extends [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) with language-specific reviews, Chinese explanations and English findings. Uses the upstream HTML page and its PR comment export unchanged. |
+| [`code-review-page/`](code-review-page/SKILL.md) | Extends [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) with language-specific reviews, scope, contract and boundary checks, Chinese explanations and English findings. Uses the upstream HTML page and its PR comment export unchanged. |
 | [`devflow/`](devflow/SKILL.md) | Sets up a private development workflow that agent sessions share across a repository’s worktrees. Edit stages, task types and failure paths in a browser without JavaScript. An age-encrypted local Git branch stores the history. |
 | [`team-onboarding/`](team-onboarding/SKILL.md) | Turns recent project activity and repository instructions into a teammate’s setup guide with a first task and expected results. |
-| [`testing-discipline/`](testing-discipline/SKILL.md) | Guides test-first development with intent tests and real dependencies. Test one design decision at a time. Remove abstractions separately unless they implement the same decision and cannot be removed independently. |
+| [`testing-discipline/`](testing-discipline/SKILL.md) | Guides testing settled behavior with intent tests and real dependencies. Test one design decision at a time. Remove abstractions separately unless they implement the same decision and cannot be removed independently. |
 
 ## System prompt
 
-[`system-prompt.md`](system-prompt.md) holds the global rules every session starts with, written in Chinese: code generation and tests, architecture and interfaces, comments, commits, deliverables, and language and writing. A project's explicit requirements, such as its AGENTS.md, CI, and lint configuration, override these rules. Where a skill's instructions conflict with these rules, these rules win.
+[`system-prompt.md`](system-prompt.md) holds the global rules every session starts with, written in Chinese: execution boundaries and evidence, code generation and tests, architecture and interfaces, comments, commits, deliverables, and language and writing. A project's explicit requirements, such as its AGENTS.md, CI, and lint configuration, override these rules. Where a skill's instructions conflict with these rules, these rules win.
 
 ## Use a skill
 

@@ -1,29 +1,23 @@
 # devflow 文件格式
 
-本文说明流程目录中各个文件的格式、`save` 的校验规则和加密快照的结构。通过 `edit -- <命令>` 在写锁内读取和修改工作副本。使用其他编辑器前，先停止网页编辑器和其他写入者。
+说明流程工作副本 `<git 公共目录>/devflow/workflow/` 的结构、`save` 校验规则、加密快照与重建步骤。修改工作副本统一通过 `edit -- <命令>` 在写锁内读写；手工编辑前须先停止网页编辑器及其他写入者。
 
 ## 目录结构
 
-流程目录是 `<git 公共目录>/devflow/workflow/`，其中：
+- `flow.json`：环节顺序与可选任务类型列表。
+- `stages/<环节 id>/STAGE.md`：环节说明与完成标准（确认点和回退目标由 `flow.json` 指定）。
+- `stages/<环节 id>/plugins/<插件名>.md`：环节插件，数量不限，按文件名顺序加载；`<git 公共目录>/devflow/published/` 与 `AGENTS.md` 由 `save` 生成，勿手工编辑。
 
-- `flow.json`：环节列表。
-- `stages/<环节 id>/STAGE.md`：环节说明。
-- `stages/<环节 id>/plugins/<插件名>.md`：环节插件，数量不限，可以没有。
-
-快照不包含以 `.` 开头的文件和目录、符号链接及特殊文件。工作副本中存在这些内容时，普通 `load` 会停止。请先移出需要保留的文件；`load --force` 会丢弃整个工作副本。
+快照不包含以 `.` 开头的文件/目录、符号链接及特殊文件；工作副本存在此类内容时普通 `load` 会停止，需先移出需保留的文件，或确认后用 `load --force` 丢弃整个工作副本。
 
 ## flow.json
 
-顶层是一个对象，包含 `stages` 和可选的 `routes` 两个字段。`stages` 是环节列表，列表顺序就是环节的先后顺序。每个环节包含以下字段，缺一不可：
+顶层为对象，包含必填的 `stages`（按顺序定义环节）和可选的 `routes`（任务类型；缺省或为空时所有任务经过全部启用环节）。
 
-| 字段 | 类型 | 含义 |
+| 对象 | 必填字段 | 约束与含义 |
 | --- | --- | --- |
-| `id` | 字符串 | 环节标识，以小写字母开头，只含小写字母、数字和连字符，最长 32 个字符。同时是 `stages/` 下的目录名 |
-| `title` | 字符串 | 环节名称，显示在界面和入口文件中 |
-| `summary` | 字符串 | 一句话简介 |
-| `enabled` | 布尔值 | 是否启用。停用的环节不出现在入口文件和流程预览中 |
-| `confirm` | 布尔值 | 完成后是否等待用户确认，再进入下一个环节 |
-| `on_failure` | 字符串或 `null` | 未通过时回到的环节 id。`null` 表示在本环节内处理 |
+| `stages[]` | `id`, `title`, `summary`, `enabled`, `confirm`, `on_failure` | `id` 匹配 `[a-z][a-z0-9-]{0,31}` 且对应 `stages/` 目录名；`title` 非空；`enabled`/`confirm` 为布尔值；`on_failure` 为前置已启用环节 `id` 或 `null`（本环节内处理） |
+| `routes[]` | `id`, `title`, `summary`, `stages` | `id` 格式同环节（界面新增为 `type-N`）；`title` 非空；`summary` 说明适用请求；`stages` 为经过的环节 `id` 列表，执行顺序以顶层 `stages` 为准，停用环节跳过；若回退到跳过的环节，目标至当前环节间全部启用环节都要重走 |
 
 示例：
 
@@ -46,85 +40,48 @@
       "confirm": false,
       "on_failure": "development"
     }
+  ],
+  "routes": [
+    {
+      "id": "pr-review",
+      "title": "评审已有 PR",
+      "summary": "评审已提交的 PR 并修复问题，或处理评审意见与合并冲突。",
+      "stages": ["development", "testing"]
+    }
   ]
 }
 ```
 
-### 任务类型
+## 插件与待填写标记
 
-`routes` 是任务类型列表。不同的任务只经过一部分环节，例如评审已有 PR 时不经过需求澄清和方案设计。会话先按入口文件中的任务类型表判断任务属于哪一类，再只经过这类任务列出的环节。没有 `routes` 字段或列表为空时，所有任务经过全部启用的环节。
-
-每个任务类型包含以下字段，缺一不可：
-
-| 字段 | 类型 | 含义 |
-| --- | --- | --- |
-| `id` | 字符串 | 任务类型标识，格式与环节 id 相同。界面新增的任务类型使用 `type-1`、`type-2` 这样的 id |
-| `title` | 字符串 | 任务类型名称，例如“评审已有 PR” |
-| `summary` | 字符串 | 适用的请求，会话据此判断任务属于哪一类 |
-| `stages` | 字符串列表 | 这类任务经过的环节 id。顺序以 `stages` 列表为准，这里的书写顺序不影响结果；停用的环节自动跳过。某个环节未通过时回到这类任务不经过的环节，回到的环节与本环节之间的全部启用环节都要重新经过 |
-
-示例：
-
-```json
-"routes": [
-  {
-    "id": "pr-review",
-    "title": "评审已有 PR",
-    "summary": "评审已经提交的 PR 并修复问题，或者处理 PR 上的评审意见和合并冲突。",
-    "stages": ["review-input", "development", "testing", "review", "ci", "merge", "delivery"]
-  }
-]
-```
-
-## STAGE.md
-
-每个环节用一份 Markdown 文件说明要完成的工作和通过条件。确认点和回退目标由 `flow.json` 指定。项目专有的工具、命令和限制写入插件。
-
-## 插件
-
-- 文件名由 Unicode 字母和数字（包括汉字）、连字符和下划线组成，不能以连字符或下划线开头，扩展名为 `.md`，不含扩展名最长 48 个字符。
-- 第一行 `# 标题` 是插件名称，显示在入口文件和界面中。没有这一行时，用文件名作为名称。
-- 入口文件按文件名顺序列出插件，会话按这个顺序阅读。
-- 插件补充或修改所在环节的说明；两者冲突时，以插件为准。
-- 插件只对所在的环节生效。同一种做法用于多个环节时，在一个环节保存完整指令，在其他环节的插件中引用它。
-
-## 待填写标记
-
-`{{` 和 `}}` 之间的文字是待填写的内容，例如 `{{SSH 主机别名，例如 build-box}}`。填写时连同两侧的花括号一起替换。同一项内容出现在多处时，每一处都要替换。
+- **文件名**：仅含 Unicode 字母/数字（含汉字）、连字符与下划线，不能以 `-` 或 `_` 开头，扩展名为 `.md`，不含扩展名最长 48 个字符。
+- **标题与生效规则**：首行 `# 标题` 为显示名（缺省取文件名）；入口按文件名顺序加载，插件与 `STAGE.md` 冲突时以插件为准；跨环节复用时在一处写全，他处引用。
+- **待填写标记**：`{{…}}`（如 `{{SSH 主机别名，例如 build-box}}`）须连同花括号一起替换全部出现位置。
 
 ## 校验规则
 
-`save` 在以下情况下拒绝保存，入口文件和流程分支都保持原样：
+满足以下任一条件时 `save` 拒绝保存，流程分支与入口保持原样：
 
-- `flow.json` 不是有效的 JSON，或者缺少字段、字段类型不对。
-- 环节 id 不符合格式，或者有重复。
-- 环节名称为空。
-- 环节缺少 `STAGE.md`。
-- 没有任何启用的环节。
-- 已启用环节的 `on_failure` 指向的环节不在它之前，或者没有启用。
-- 已启用环节的说明或插件中还有待填写标记。
-- 设置了任务类型时：任务类型 id 不符合格式或有重复、名称为空、包含不存在的环节，或者没有启用的环节。
-- 设置了任务类型时：某个已启用的环节不属于任何任务类型。
+- `flow.json` 非有效 JSON、缺少字段或类型错误；环节 `id` 非法/重复或 `title` 为空；缺少 `STAGE.md`；无启用环节。
+- 已启用环节的 `on_failure` 不在它之前或未启用；已启用环节的说明或插件仍含 `{{…}}`。
+- 设置 `routes` 时：任务类型 `id` 非法/重复、`title` 为空、包含不存在环节、无启用环节，或有已启用环节不属于任何任务类型。
 
 ## 加密快照
 
-流程分支 `_local/devflow` 上的每个提交只包含一个文件 `workflow.tar.age`：流程目录打成的 tar 包，用 age 公钥加密。提交的作者和提交者固定为 `devflow <devflow@localhost>`，提交时间使用 UTC，提交信息固定为 `devflow snapshot`。所以分支意外推送时，远端能看到分支名、版本数、各版本的保存时间和密文长度，看不到流程内容、用户的姓名、邮箱和所在时区。
-
-仓库的 git 配置中保存以下设置，`git config --local --remove-section devflow` 一次删除全部：
-
-- `devflow.identity`：age 身份文件的路径。
-- `devflow.recipient`：由身份文件导出的 age 公钥。
-- `devflow.syncDefault`：默认同步成功后为 `true`。`status` 会按当前工作树重新查找默认说明文件，包含同步后新增的文件。
-- `devflow.pointer`：通过 `sync --file` 显式指定的说明文件，可以有多个。`status` 检查这些文件中的指引块。仓库内的文件记录相对于工作树根目录的路径，所以每个工作树检查的是自己的那一份。
-
-手动查看某个版本中的文件：
+- `_local/devflow` 每次提交仅含 `workflow.tar.age`（age 公钥加密的 tar 包），作者与提交者固定为 `devflow <devflow@localhost>`、UTC 时间、提交信息 `devflow snapshot`。因此即使意外推送，远端仅见分支名、版本数、保存时间和密文长度，看不到流程正文、姓名、邮箱和时区。
+- 仓库本地配置（可用 `git config --local --remove-section devflow` 一次清除）：`devflow.identity`（密钥路径）、`devflow.recipient`（导出公钥）、`devflow.syncDefault`（默认同步成功后为 `true`，`status` 据此检查默认文件及新增默认文件）、`devflow.pointer`（`sync --file` 显式路径，仓内记相对路径以支持多工作树各自检查）。
+- 默认推送保护钩子位于 `<git 公共目录>/hooks/pre-push`，拒绝推送 `_local/devflow` 及其提交、树、密文、标签和后代提交；已有钩子保留为 `pre-push.devflow-chained` 并在校验通过后链式执行。
+- 手动查看快照文件：
 
 ```bash
 git cat-file blob <版本>:workflow.tar.age | age --decrypt --identity <身份文件> | tar -tv
 ```
 
-未设置 core.hooksPath 时，推送保护钩子位于 `<git 公共目录>/hooks/pre-push`。它拒绝推送流程分支，也拒绝以其他名称推送流程分支上的对象：快照提交、快照中的树和密文、指向它们的标签，以及以快照为祖先的提交。安装时如果已有 pre-push 钩子，原钩子保留为 `pre-push.devflow-chained`，并在检查通过后照常运行。
-
 ## 重建流程
 
-先找回原密钥。确需重建时，说明旧历史将不再可用，取得用户确认后备份并核对工作副本、分支和仓库内的 devflow 配置。停止编辑器，移出 `<git 公共目录>/devflow/`，再运行 `git branch -D _local/devflow` 和 `git config --local --remove-section devflow`。运行 `init` 后恢复工作副本并执行 `save`。只有备份配置中 `devflow.syncDefault` 为 `true` 时才运行默认 `sync`。对原先每条 `devflow.pointer` 路径分别核对目标并运行 `sync --file <路径>`，最后运行 `status`。
+先尝试找回原密钥。确需重建时，先告知旧历史将不再可用并取得确认：
+
+1. 备份并核对工作副本、分支和仓库内 `devflow.*` 配置。
+2. 停止编辑器，移出 `<git 公共目录>/devflow/`，运行 `git branch -D _local/devflow` 和 `git config --local --remove-section devflow`。
+3. 运行 `init`，恢复工作副本并执行 `save`。
+4. 仅当备份中 `devflow.syncDefault` 为 `true` 时运行默认 `sync`；对原先每条 `devflow.pointer` 逐一核对目标并运行 `sync --file <路径>`，最后运行 `status`。
