@@ -28,7 +28,7 @@ Identify languages from the changed paths, manifests and shebangs. Check each la
 
 | Skill | When | Phase | Upstream |
 |---|---|---|---|
-| `testing-discipline` | Always, even when no tests changed. Check each requirement for an intent test and each bug fix for a regression test. Review changed tests and anchor missing coverage to the affected behavior. | 1 | <https://github.com/IceCodeNew/skills/tree/master/testing-discipline> |
+| `testing-discipline` | Always, even when no tests changed. Check each settled requirement for an intent test (main and critical failure paths) and each bug fix for a regression test; tests lock settled behavior rather than requiring test-first order. Review changed tests and anchor missing coverage to the affected behavior. | 1 | <https://github.com/IceCodeNew/skills/tree/master/testing-discipline> |
 | `writing-tech` | Always, for technical text in the patch and the walkthrough | 1 | <https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills/writing-tech> |
 | `writing-en` | Always, for English text and findings | 1 | <https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills/writing-en> |
 | `writing-zh` | Always, for Chinese text and explanations | 1 | <https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills/writing-zh> |
