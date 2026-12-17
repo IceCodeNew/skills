@@ -3,79 +3,42 @@
 # requires-python = ">=3.12"
 # dependencies = ["pyyaml>=6"]
 # ///
-import re
-import sys
+import re, sys
 from pathlib import Path
-
 import yaml
 
 REQUIRED_KEYS = ("name", "description", "when_to_use", "dispatch_intent")
-DESCRIPTION_MIN = 40
-DESCRIPTION_MAX = 500
 CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯！-｠]")
 
 
-def read_frontmatter(path: Path) -> dict:
+def find_problems(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---\n"):
-        raise ValueError(
-            "the file must start with a --- line that opens the frontmatter"
-        )
+        return ["the file must start with a --- line that opens the frontmatter"]
     block, closed, _ = text.removeprefix("---\n").partition("\n---\n")
     if not closed:
-        raise ValueError("the frontmatter has no closing --- line")
-    fields = yaml.safe_load(block)
-    if not isinstance(fields, dict):
-        raise ValueError("the frontmatter must be a YAML mapping")
-    return fields
-
-
-def find_problems(path: Path) -> list[str]:
+        return ["the frontmatter has no closing --- line"]
     try:
-        fields = read_frontmatter(path)
-    except (ValueError, yaml.YAMLError) as error:
+        fields = yaml.safe_load(block)
+    except yaml.YAMLError as error:
         return [str(error)]
+    if not isinstance(fields, dict):
+        return ["the frontmatter must be a YAML mapping"]
+    if missing := [k for k in REQUIRED_KEYS if not isinstance(fields.get(k), str) or not fields[k].strip()]:
+        return [f"{k}: add a non-empty string" for k in missing]
 
-    missing = [
-        key
-        for key in REQUIRED_KEYS
-        if not isinstance(fields.get(key), str) or not fields[key].strip()
+    desc = fields["description"].strip()
+    phrases = [p.strip().lower() for p in fields["when_to_use"].split(",")]
+    repeated = sorted({p for p in phrases if p and phrases.count(p) > 1})
+    return [
+        *([f"name: {fields['name']!r} must equal the directory name {path.parent.name!r}"] if fields["name"] != path.parent.name else []),
+        *([f"description: {len(desc)} characters; keep it between 40 and 500"] if not 40 <= len(desc) <= 500 else []),
+        *(["description: write it in English; put trigger phrases in other languages in when_to_use"] if CJK.search(desc) else []),
+        *(["description: add a 'Use when ...' clause"] if "use when" not in desc.lower() else []),
+        *(["description: add a 'Not for ...' clause"] if "not for" not in desc.lower() else []),
+        *(["when_to_use: remove the empty entry between two commas"] if "" in phrases else []),
+        *([f"when_to_use: remove the repeated phrases {repeated}"] if repeated else []),
     ]
-    if missing:
-        return [f"{key}: add a non-empty string" for key in missing]
-
-    problems = []
-    if fields["name"] != path.parent.name:
-        problems.append(
-            f"name: {fields['name']!r} must equal the directory name "
-            f"{path.parent.name!r}"
-        )
-
-    description = fields["description"].strip()
-    if not DESCRIPTION_MIN <= len(description) <= DESCRIPTION_MAX:
-        problems.append(
-            f"description: {len(description)} characters; keep it between "
-            f"{DESCRIPTION_MIN} and {DESCRIPTION_MAX}"
-        )
-    if CJK.search(description):
-        problems.append(
-            "description: write it in English; "
-            "put trigger phrases in other languages in when_to_use"
-        )
-    if "use when" not in description.lower():
-        problems.append("description: add a 'Use when ...' clause")
-    if "not for" not in description.lower():
-        problems.append("description: add a 'Not for ...' clause")
-
-    phrases = [phrase.strip().lower() for phrase in fields["when_to_use"].split(",")]
-    if "" in phrases:
-        problems.append("when_to_use: remove the empty entry between two commas")
-    repeated = sorted(
-        {phrase for phrase in phrases if phrase and phrases.count(phrase) > 1}
-    )
-    if repeated:
-        problems.append(f"when_to_use: remove the repeated phrases {repeated}")
-    return problems
 
 
 def main() -> int:
@@ -84,16 +47,12 @@ def main() -> int:
     if not paths:
         print(f"no */SKILL.md under {root.resolve()}")
         return 1
-
     failed = False
     for path in paths:
         problems = find_problems(path)
-        for problem in problems:
-            print(f"{path}: {problem}")
-        failed = failed or bool(problems)
-        if not problems:
-            print(f"ok: {path}")
-    return 1 if failed else 0
+        print("\n".join(f"{path}: {p}" for p in problems) if problems else f"ok: {path}")
+        failed |= bool(problems)
+    return int(failed)
 
 
 if __name__ == "__main__":
