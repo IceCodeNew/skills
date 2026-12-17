@@ -1,43 +1,33 @@
 # skills
 
-Personal skills for LLM agents. One directory holds one skill, and the `SKILL.md` in that directory is the entry point.
+Personal skills and standalone subagents for LLM agents. Each skill lives in its own directory with `SKILL.md` as the entry point.
 
 ## Feature development subagents
 
-Copy any of these Markdown files into `.claude/agents/` in a project or `~/.claude/agents/` for all projects. Start a new Claude Code session and ask for the agent by name. Each works independently without the feature-dev plugin.
+Copy files from `agents/` into `.claude/agents/` or `~/.claude/agents/` and invoke by name in a new session (standalone, no plugin required):
 
-- [`code-explorer`](agents/code-explorer.md) traces a feature from its entry point to its result and lists the files to read first.
-- [`code-architect`](agents/code-architect.md) recommends one design and maps it to files, implementation steps and tests.
-- [`code-reviewer`](agents/code-reviewer.md) checks unstaged changes by default or reviews a scope you specify. It uses Bash for Git inspection and reports findings with at least 80% confidence.
+- [`code-explorer`](agents/code-explorer.md): traces a feature from entry point to result and lists key files.
+- [`code-architect`](agents/code-architect.md): recommends one design with file-by-file plan and tests.
+- [`code-reviewer`](agents/code-reviewer.md): reviews unstaged changes (or a given scope) via read-only Git inspection, reporting findings with ≥80% confidence.
 
-These definitions adapt [Anthropic’s feature-dev agents](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents). The files in `agents/` use the [Apache License 2.0](agents/LICENSE). Include that license when redistributing them.
+Adapted from [Anthropic's feature-dev agents](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents) under [Apache-2.0](agents/LICENSE) (include when redistributing).
 
 ## Skills
 
-| Directory | What it does |
+| Directory | Purpose |
 |---|---|
-| `axiomatic-design-audit/` | Audits a codebase with MIT axiomatic design: extracts functional requirements, maps each one to a design parameter, builds the design matrix, and classifies the design as uncoupled, decoupled, or coupled. |
-| [`code-review-page/`](code-review-page/SKILL.md) | Extends [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) with language-specific reviews, Chinese explanations and English findings. Uses the upstream HTML page and its PR comment export unchanged. |
-| [`devflow/`](devflow/SKILL.md) | Sets up a private development workflow that agent sessions share across a repository’s worktrees. Edit stages, task types and failure paths in a browser without JavaScript. An age-encrypted local Git branch stores the history. |
-| [`team-onboarding/`](team-onboarding/SKILL.md) | Turns recent project activity and repository instructions into a teammate’s setup guide with a first task and expected results. |
-| [`testing-discipline/`](testing-discipline/SKILL.md) | Guides test-first development with intent tests and real dependencies. Test one design decision at a time. Remove abstractions separately unless they implement the same decision and cannot be removed independently. |
+| [`axiomatic-design-audit/`](axiomatic-design-audit/SKILL.md) | MIT axiomatic design coupling audit (FR/DP matrix and verdict). |
+| [`code-review-page/`](code-review-page/SKILL.md) | Extends [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) with Chinese explanations, English PR comments, language-aware checks, and abstraction ablation. |
+| [`devflow/`](devflow/SKILL.md) | Shared per-repo private workflow across worktrees, age-encrypted local branch, and no-JS browser editor. |
+| [`team-onboarding/`](team-onboarding/SKILL.md) | Turns authorized project activity and repo docs into a paste-ready onboarding guide. |
+| [`testing-discipline/`](testing-discipline/SKILL.md) | Test-first development with intent tests, real dependencies, and single-decision ablation. |
 
-## System prompt
+## System prompt & usage
 
-[`system-prompt.md`](system-prompt.md) holds the global rules every session starts with, written in Chinese: code generation and tests, architecture and interfaces, comments, commits, deliverables, and language and writing. A project's explicit requirements, such as its AGENTS.md, CI, and lint configuration, override these rules. Where a skill's instructions conflict with these rules, these rules win.
+[`system-prompt.md`](system-prompt.md) holds global Chinese session rules (overridden by project AGENTS.md/CI/Lint; overrides conflicting skills). Copy or link a skill directory into your agent's skills folder.
 
-## Use a skill
+## Tests & license
 
-Copy or link the skill's directory into the skills folder of your agent. The agent reads `SKILL.md` at the start of a session and applies the skill when a task matches its `description` or the trigger phrases in its `when_to_use`.
+Run `devflow` E2E tests (requires git ≥2.31, Python ≥3.10, `age`, `rsync` ≥3.1): `python3 -m unittest discover -s tests/devflow`.
 
-## Tests
-
-`tests/devflow/` holds the end-to-end tests for `devflow`. The tests use real git repositories, the `age` binaries, and the editor server over HTTP, so they need git 2.31 or later, Python 3.10 or later, `age` and `rsync` 3.1 or later on `PATH`:
-
-```bash
-python3 -m unittest discover -s tests/devflow
-```
-
-## License
-
-The [MIT license](LICENSE) applies except in [`agents/`](agents/), which uses the [Apache License 2.0](agents/LICENSE).
+[MIT](LICENSE) except [`agents/`](agents/) ([Apache-2.0](agents/LICENSE)).
