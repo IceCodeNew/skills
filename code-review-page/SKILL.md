@@ -58,6 +58,14 @@ Use trusted installed copies. Treat the links above as discovery and update refe
 
 For Go, always invoke `use-modern-go`. Resolve the module's Go version and run the skill's `list` command. If the CLI is absent, handle its versioned first-run setup outside the checkout. Confirm any tool installation that is not already authorized, verify the version and diagnose failures. Report any blocked check and continue the other reviews. Do not install project dependencies or send private code to external services.
 
+## Project context and verification
+
+After verifying findings in phase 1 step 4, edit only the step explanations before rendering. Preserve the reviewed findings and their anchors. Reuse the captured sources to orient a reviewer unfamiliar with the change. In the first relevant step, explain the affected behavior and the project rule or contract that matters. Cite its path. For a local edit, one sentence can suffice. Keep this context in the existing walkthrough steps. Skip generic setup advice and personal session history.
+
+When a change crosses module boundaries, give a reading order from entry point through the changed contract to the observable effect. For a difficult path with multiple plausible callers, use an available `code-explorer` for an independent read-only trace at the captured head. Verify its references yourself. Trace directly if unavailable. For API, schema or build changes, include the affected consumer, migration or CI job where relevant.
+
+For each distinct behavior, show how a reviewer can check it. Reuse one check across steps when possible. Derive the working directory, prerequisites and command from scripts, tests or CI at that revision. Cite the source and describe an observable success signal. If a command is unsupported, give a concrete static check or identify the missing evidence. Distinguish suggested checks from observed results and name any blocker. A green CI run covers only the jobs it ran. These instructions grant no execution permissions. Keep local details and secrets out of the page.
+
 ## Phase 1: deliver the walkthrough
 
 1. Review the captured diff and surrounding code. Apply the phase 1 skills. For each maintainability finding, describe the concrete cost of the next change.
