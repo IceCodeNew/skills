@@ -31,15 +31,16 @@ def find_problems(path: Path) -> list[str]:
     desc = fields["description"].strip()
     phrases = [p.strip().lower() for p in fields["when_to_use"].split(",")]
     repeated = sorted({p for p in phrases if p and phrases.count(p) > 1})
-    return [
-        *([f"name: {fields['name']!r} must equal the directory name {path.parent.name!r}"] if fields["name"] != path.parent.name else []),
-        *([f"description: {len(desc)} characters; keep it between 40 and 500"] if not 40 <= len(desc) <= 500 else []),
-        *(["description: write it in English; put trigger phrases in other languages in when_to_use"] if CJK.search(desc) else []),
-        *(["description: add a 'Use when ...' clause"] if "use when" not in desc.lower() else []),
-        *(["description: add a 'Not for ...' clause"] if "not for" not in desc.lower() else []),
-        *(["when_to_use: remove the empty entry between two commas"] if "" in phrases else []),
-        *([f"when_to_use: remove the repeated phrases {repeated}"] if repeated else []),
-    ]
+    checks = (
+        (fields["name"] != path.parent.name, f"name: {fields['name']!r} must equal the directory name {path.parent.name!r}"),
+        (not 40 <= len(desc) <= 500, f"description: {len(desc)} characters; keep it between 40 and 500"),
+        (bool(CJK.search(desc)), "description: write it in English; put trigger phrases in other languages in when_to_use"),
+        ("use when" not in desc.lower(), "description: add a 'Use when ...' clause"),
+        ("not for" not in desc.lower(), "description: add a 'Not for ...' clause"),
+        ("" in phrases, "when_to_use: remove the empty entry between two commas"),
+        (bool(repeated), f"when_to_use: remove the repeated phrases {repeated}"),
+    )
+    return [msg for failed, msg in checks if failed]
 
 
 def main() -> int:
