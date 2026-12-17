@@ -28,7 +28,7 @@ Classify change propagation with an FR × DP design matrix: **FR** = functional 
 ## Functional requirements
 FR1 — <outcome> → DP1 — <module>
 ## Design matrix
-<matrix in SCC topological order>
+<rows = FR, cols = DP, in SCC topological order>
 ## Verdict
 <Uncoupled | Decoupled | Coupled> [provisional] — <one-sentence reason>
 ## Couplings  (omit unless coupled)

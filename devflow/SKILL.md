@@ -26,17 +26,17 @@ dispatch_intent: "Initialize or change a repository's private development workfl
 | `serve [--port <端口>]` | 在 `127.0.0.1` 启动带随机令牌的编辑界面，运行至停止 |
 | `edit -- <命令>` | 在仓库写锁内以工作副本为 cwd 执行命令，成功后自动校验保存 |
 | `save` / `guard` | 校验并更新入口（有变则提交新快照） / 重装推送保护钩子 |
-| `add-plugin --stage <id> --template <模板>` | 复制插件模板到指定环节 |
+| `add-plugin --stage <id> --template <目录/文件.md>` | 复制插件模板到指定环节 |
 | `load [--rev <版本>] [--force]` | 恢复指定快照到工作副本并保存为新版本 |
 | `sync [--file <文件>]` | 幂等写入固定指引块至根 `AGENTS.md` 及已有 `CLAUDE.md`/`.claude/CLAUDE.md`（或 `--file`） |
 
 ## 工作流：初始化与修改
 
-1. **初始化**：先跑 `status`（已有分支则转修改）→ 跑 `init`（自定义密钥传 `--identity`，勿改 `HOME`；缺 age 在授权内安装验证；外部钩子按 [references/hooks.md](references/hooks.md) 处理）→ 扫描仓库 `AGENTS.md`/`CONTRIBUTING`/README/CI/Makefile/package.json，将剩余决策一次列出并附选项（停用环节与任务类型、确认点、合并规则、评审技能与外部工具）→ 按回答调整（需要性能基准/产物验证则启用并加入任务类型；不要的停用、未提的保留、模板外的新增；用户自调则启 `serve`）→ 跑 `sync` 与 `status` 后汇报。
+1. **初始化**：先跑 `status`（已有分支则转修改）→ 跑 `init`（自定义密钥传 `--identity`，勿改 `HOME`；缺 age 在授权内安装验证；外部钩子按 [references/hooks.md](references/hooks.md) 处理）→ 扫描仓库 `AGENTS.md`/`CONTRIBUTING`/README/CI/Makefile/package.json，将剩余决策一次列出并附选项（停用环节与任务类型、确认点、合并规则、评审技能与外部工具）→ 按回答调整（需要性能基准/产物验证则启用并加入任务类型；不要的停用、未提的保留、模板外的新增；用户自调则启 `serve`）→ 跑 `sync`（按项目约定提交指引块）与 `status` 后汇报。
 2. **修改流程**：先跑 `status`（有未保存改动/漂移/问题先确认处理）→ 用 `edit -- <命令>`（如 `edit -- python3 -I -`）在写锁内读改写工作副本（勿嵌套调用 devflow 或执行插件正文）→ 校验失败先修再存，成功后汇报。
    - **停用环节**：先查其说明和插件未被承担的职责再设 `enabled: false`（文件保留）。
    - **回退目标**：`on_failure` 设为前置已启用环节 id 或 `null`（本环节内处理，如评审小修不回开发）；确认目标环节能复现退回原因，不能则建议加插件。
-   - **职责边界**：跨项目个人规则留用户级配置（如 `~/.claude/CLAUDE.md`）；仓库已有规则只引用不复制；仅本项目专有且未入库的要求写入插件。
+   - **职责边界**：跨项目个人规则留用户级配置（如 `~/.claude/CLAUDE.md`，保留原有无关规则）；仓库已有规则只引用不复制；仅本项目专有且未入库的要求写入插件。
 
 ## 插件、界面与同步
 
