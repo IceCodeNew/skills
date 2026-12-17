@@ -1,12 +1,14 @@
 # 远程编译机
 
-在远程编译机编译和测试，本机仅编辑代码；纯文档任务不使用。
+在远程编译机上编译和运行测试，本机只用于编辑代码。只改文档的任务不使用本插件。
 
-## 版本与同步
+## 版本来源
 
-同步仅含已跟踪文件（含已初始化子模块），排除 `.git`、`.env`、`*.key`、`*.pem` 及未跟踪文件，遇符号链接即停，需支持 `dir_fd` 的 POSIX 环境。版本通过 `DEVFLOW_VERSION`（`git describe --always`，脏树加 `-dirty`）和 `DEVFLOW_COMMIT` 传给构建参数；若构建须直接用 Git，从远端建独立副本并核对提交/标签，勿复制本机 `.git`、私有分支或凭据。
+同步清单不包含 `.git`。脚本通过 `DEVFLOW_VERSION`（`git describe --always`，有未提交改动时追加 `-dirty`）和 `DEVFLOW_COMMIT` 传递版本信息，映射给项目构建参数，例如 `make VERSION="$DEVFLOW_VERSION"`。若构建必须直接运行 Git，从远端准备独立构建副本并核对提交和标签；不要复制本机 `.git`、私有分支或凭据。
 
-同步前核对 `git ls-files --cached --recurse-submodules` 与改动，勿自行暂存；确认目标目录专用于构建（每次同步删除清单外文件含旧产物），随后在同一 Bash 会话执行（含单引号路径按 Bash 规则转义）。
+## 同步代码
+
+同步前核对 `git ls-files --cached --recurse-submodules` 清单和实际改动，排除凭据和私有文件；不要自行暂存。确认目标目录专用于构建，每次同步都会删除清单外文件（包括旧产物）。确认后在同一 Bash 会话中执行，路径含单引号时按 Bash 单引号规则转义。
 
 ```bash
 sync_sources() (
@@ -98,6 +100,8 @@ ssh "$host" "umask 077 && mkdir -p -- $quoted_dir && chmod 700 -- $quoted_dir"
 sync_sources "$host:$remote_dir"
 ```
 
+同步仅包含已跟踪文件（含已初始化子模块），排除 `.env`、`*.key`、`*.pem` 和未跟踪文件，遇到符号链接即停止，需要支持 `dir_fd` 的 POSIX 环境。
+
 ## 编译和测试
 
 ```bash
@@ -109,4 +113,4 @@ ssh "$host" "cd -- $quoted_dir && env DEVFLOW_COMMIT=$commit DEVFLOW_VERSION=$qu
 REMOTE_BUILD
 ```
 
-需产物时用 `rsync` 取回。SSH 暂时中断按 2/5/10 秒最多重试 3 次，认证或主机密钥失败立即停止报告；重连后核对远端状态仅补做可安全重试步骤，勿改本机编译。
+需要产物时用 `rsync` 取回。SSH 暂时性中断时依次等待 2、5、10 秒重试（最多 3 次）；认证失败或主机密钥不符时停止并报告。重连后核对远端状态，只补做未完成且可安全重试的步骤，不要自行改为本机编译。
