@@ -18,31 +18,15 @@ Review diffs, branches, PRs or stacks read-only; keep diffs, measurements and sc
 
 ## Review skills
 
-Detect every language from changed paths, manifests and shebangs; check each language in mixed patches. Load matching `SKILL.md` and references below (including the four `Always` skills) plus other installed matching reviewers via the skill index (including `magpie-skills`).
+Detect every language from changed paths, manifests, and shebangs; check each language in mixed patches. Load matching `SKILL.md` and references below plus other installed matching reviewers via the skill index (including `magpie-skills`).
 
 Upstreams under `https://github.com/`: bare `owner/repo` expands to `<owner>/<repo>/tree/main/skills/<skill>`; `eos` = `IceCodeNew/the-elements-of-style`, `psiace` = `IceCodeNew/psiace-skills`, `tob` = `trailofbits/skills/tree/main/plugins/<skill>/skills/<skill>`.
 
-| Skill | When | Depth | Upstream |
-|---|---|---|---|
-| `testing-discipline` | Always (even without test changes): intent tests for settled requirements (main + critical failure paths), regression tests for fixes (not test-first), changed tests, anchor gaps to affected behavior | `fast` | `IceCodeNew/skills/tree/master/testing-discipline` |
-| `writing-tech` | Always: technical text in patch and review | `fast` | `eos` |
-| `writing-en` | Always: English text and findings | `fast` | `eos` |
-| `writing-zh` | Always: Chinese text and explanations | `fast` | `eos` |
-| `writing-ja` | Japanese text | `fast` | `eos` |
-| `ux-writing` | User docs, messages, help, CLI/UI text | `fast` | `scarletkc/agents` |
-| `better-readme` | README files | `fast` | `tommy0103/better-readme-skill` |
-| `friendly-python` | Python | `fast` | `psiace` |
-| `pydantic` | Pydantic models/validation | `fast` | `pydantic/skills` |
-| `modern-python` | Python tooling/project config | `fast` | `tob` |
-| `modular-go` | Go | `fast` | `psiace` |
-| `use-modern-go` | Every Go change (even without CLI) | `fast` | `JetBrains/go-modern-guidelines/tree/main/plugin/skills/use-modern-go` |
-| `fast-rust` | Rust | `fast` | `psiace` |
-| `reclaim-code-entropy` | Production code (audit mode) | `fast` | `Yevanchen/reclaim-code-entropy` |
-| `sharp-edges` | Public APIs, config schemas, auth/crypto | `deep` | `tob` |
-| `differential-review` | Untrusted input, auth, authz, secrets | `deep` | `tob` |
-| `rust-review` | Rust `unsafe`, FFI, concurrency, untrusted panics | `deep` | `tob` |
-| `supply-chain-risk-auditor` | Dependency manifests/lockfiles | `deep` | `tob` |
-| `agentic-actions-auditor` | GitHub Actions running an AI agent | `deep` | `tob` |
+- **Fast (`fast`)**:
+  - **Always**: `testing-discipline` (`IceCodeNew/skills/tree/master/testing-discipline` — even without test changes: intent tests for settled requirements covering main + critical failure paths, regression tests for fixes rather than test-first, changed tests, anchor gaps to affected behavior); `writing-tech` (technical text in patch and review), `writing-en` (English text and findings), `writing-zh` (Chinese text and explanations) — `eos`.
+  - **Docs & i18n**: `writing-ja` (Japanese; `eos`); `ux-writing` (user docs, messages, help, CLI/UI text; `scarletkc/agents`); `better-readme` (README files; `tommy0103/better-readme-skill`).
+  - **Languages & code**: `friendly-python` (Python), `modular-go` (Go), `fast-rust` (Rust) — `psiace`; `pydantic` (Pydantic models/validation; `pydantic/skills`); `modern-python` (Python tooling/project config; `tob`); `use-modern-go` (every Go change, even without CLI; `JetBrains/go-modern-guidelines/tree/main/plugin/skills/use-modern-go`); `reclaim-code-entropy` (production code, audit mode; `Yevanchen/reclaim-code-entropy`).
+- **Deep (`deep`, all `tob`)**: `sharp-edges` (public APIs, config schemas, auth/crypto); `differential-review` (untrusted input, auth, authz, secrets); `rust-review` (Rust `unsafe`, FFI, concurrency, untrusted panics); `supply-chain-risk-auditor` (dependency manifests/lockfiles); `agentic-actions-auditor` (GitHub Actions running an AI agent).
 
 Exclude `code-review`, `code-review-page`, manual-only skills and standalone `coding-protocol`, `keel` or `karpathy-guidelines` copies (rules folded below). Combine complementary rules. Keep orchestrators like `rust-review` in the main thread; delegate only independent checks the child's tools can finish within concurrency limits.
 
