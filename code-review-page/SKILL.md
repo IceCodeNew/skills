@@ -1,46 +1,39 @@
 ---
 name: code-review-page
-description: "Assembles code-review and review-walkthrough into an interactive HTML walkthrough with Chinese explanations, English PR comments, project context, verification steps and two-phase delivery. Use when reviewing a branch, a pull request or a stack of pull requests as an interactive HTML walkthrough. Not for chat-only reviews (use code-review)."
-when_to_use: "评审页面, 代码评审页, PR 评审页, 中文代码评审页, 做个 review 页面, 生成评审页, 多个 PR 评审页, 堆叠 PR 评审页, review page, code review page, HTML review page, review walkthrough, interactive code review, stacked PR review page, multiple PR review page"
-dispatch_intent: "Interactive HTML review walkthrough for a branch or pull requests with Chinese explanations, project context, verification steps, two-phase delivery and English GitHub review comments"
+description: "Composes code-review and review-walkthrough into a two-phase interactive HTML walkthrough with Chinese explanations, English PR comments, project context and verification steps. Use when reviewing a branch, PR or stack as an interactive HTML page. Not for chat-only reviews (use code-review)."
+when_to_use: "评审页面, 代码评审页, PR 评审页, 做个 review 页面, 生成评审页, 堆叠 PR 评审页, review page, code review page, HTML review page, review walkthrough, interactive code review"
+dispatch_intent: "Two-phase interactive HTML review walkthrough with Chinese explanations, project context, verification steps and English GitHub PR comments"
 ---
 
 # Code review page
 
-Read the installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [code-review](https://github.com/IceCodeNew/skills/tree/master/code-review) `SKILL.md` in full. Follow `review-walkthrough`'s capture, validation and rendering instructions and `code-review`'s target resolution, review skill selection, risk checks, static measurements and ablation verification rules, with the page-specific additions below. Use `review-walkthrough`'s bundled renderer and template unchanged. Keep the checkout read-only and create each output at a new path in a private temporary directory outside the checkout.
+Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [code-review](https://github.com/IceCodeNew/skills/tree/master/code-review) `SKILL.md` in full. Apply `code-review` for review methodology and `review-walkthrough` for diff capture, validation and rendering (bundled renderer and template unchanged). Keep the checkout read-only and write each output to a new path in a private temporary directory outside the checkout.
 
-If `review-walkthrough` is unavailable, report the blocker instead of writing a substitute renderer. If `code-review` is unavailable, give its upstream URL and obtain approval before installing or updating it; do not silently skip its review checks.
+- If `review-walkthrough` is unavailable, report the blocker instead of writing a substitute renderer.
+- If `code-review` is unavailable, provide its upstream URL and get approval before installing or updating; never silently skip its checks.
 
-## Language
+## Language and export
 
-Use natural, precise Chinese for the conversation, reports, page title, step titles and explanations. State what changed, why it matters and where to look. Preserve identifiers, commands, paths, error messages and the certainty of each claim. Use established technical terms.
+- **Chinese**: conversation, reports, page title, step titles and explanations — natural, precise prose stating what changed, why it matters and where to look, preserving identifiers, commands, paths, error messages, claim certainty and established technical terms.
+- **English**: finding titles and bodies, written to stand alone as GitHub PR comments.
+- **Unchanged**: original diff, schema values and UI labels. Let the user pick comments to export; never execute the generated `gh api` command.
 
-Write finding titles and bodies in English so they can stand alone as GitHub comments. Describe the trigger, consequence and proposed fix. Keep the original diff, schema values and interface labels unchanged. Let the user decide which comments to export. Never execute the generated command.
+## Page targets
 
-## Review targets
+Follow `code-review`'s target resolution, stack ancestry, parallel integration and pre-delivery freshness checks:
 
-Follow `code-review`'s target resolution, ancestry and integration checks, and pre-delivery revision rechecks, with these page rules:
-
-- For a local branch, follow `review-walkthrough`'s base selection rules. Without matching PR metadata, use `pr_meta: null`, name the output after the branch or commit and explain why comment export is unavailable.
-- For single, stacked or parallel PRs, render one page per PR and enable comment export only when the captured commits match that PR. Anchor a cross-PR interaction to the responsible PR and name the other PR in the finding.
+- **Local branch**: follow `review-walkthrough` base selection; without matching PR metadata, set `pr_meta: null`, name the output after the branch or commit and explain why export is unavailable.
+- **PRs / stacks / parallel PRs**: render one page per PR, enable export (`pr_meta`) only when captured base and head match that PR, and anchor cross-PR interactions to the responsible PR naming the other PR.
 
 ## Project context and verification
 
-After verifying findings in phase 1, edit only the step explanations before rendering. Preserve the reviewed findings and their anchors. Reuse the captured sources to orient a reviewer unfamiliar with the change. In the first relevant step, explain the affected behavior and the project rule or contract that matters. Cite its path. For a local edit, one sentence can suffice. Keep this context in the existing walkthrough steps. Skip generic setup advice and personal session history.
+In phase 1, after verifying findings and before rendering, edit only existing step explanations (keep verified findings and anchors intact). Reuse captured sources to orient unfamiliar reviewers; omit generic setup advice, personal session history, local details and secrets.
 
-When a change crosses module boundaries, give a reading order from entry point through the changed contract to the observable effect. For a difficult path with multiple plausible callers, use an available `code-explorer` for an independent read-only trace at the captured head. Verify its references yourself. Trace directly if unavailable. For API, schema or build changes, include the affected consumer, migration or CI job where relevant.
+- **Orientation**: in the first relevant step, explain the affected behavior and governing project rule or contract, citing its path (one sentence suffices for local edits).
+- **Cross-module and contract changes**: give a reading order from entry point through changed contract to observable effect, and note affected consumers, migrations or CI jobs. For hard multi-caller paths, use an available `code-explorer` read-only at the captured head and verify its references yourself; otherwise trace directly.
+- **Verification**: for each distinct behavior (reusing checks across steps where possible), derive working directory, prerequisites and command from scripts, tests or CI at that revision, cite the source and state an observable success signal. If unsupported, give a static check or name missing evidence. Distinguish suggested checks from observed results, name blockers, note a green CI run covers only the jobs it ran, and treat these instructions as granting no execution permission.
 
-For each distinct behavior, show how a reviewer can check it. Reuse one check across steps when possible. Derive the working directory, prerequisites and command from scripts, tests or CI at that revision. Cite the source and describe an observable success signal. If a command is unsupported, give a concrete static check or identify the missing evidence. Distinguish suggested checks from observed results and name any blocker. A green CI run covers only the jobs it ran. These instructions grant no execution permissions. Keep local details and secrets out of the page.
+## Two-phase delivery
 
-## Phase 1: deliver the walkthrough
-
-1. Run `code-review`'s **Fast pass** (`fast` skills, scope/boundary/risk checks, direct abstraction replacement, static complexity measurements and finding verification) on the captured diff and surrounding code. In the relevant walkthrough step, report each changed function's path, measured complexity, source lines and comparable deltas, marking additions and missing measurements explicitly.
-2. Anchor verified findings using `review-walkthrough`'s upstream anchors, including the correct side for deletions. Keep distinct problems on the same line separate.
-3. Add the project context and verification notes above to the step explanations without modifying verified findings or anchors.
-4. Run the upstream renderer. Share the page path, revision range, export status, skills applied and scope, missing checks and any pending `deep` audits in Chinese. Deliver this page before starting long workflows.
-
-## Phase 2: follow up on longer checks
-
-Continue without waiting for a reply when `deep` audits or ablation verification remain. Run `code-review`'s **Deep pass and ablation verification**, keeping audits read-only and honoring its execution gate before running project code in a disposable worktree.
-
-Reconcile both phases. Correct or withdraw findings contradicted by the evidence. Render the complete review to a new file so the first page and any draft comments stay intact. Report its path, new or revised findings, checks run and skipped, and any cleanup still needed. If there is no second-phase work, the first page is final.
+1. **Phase 1**: run `code-review`'s **Fast pass** on the captured diff and surrounding code. Place each changed function's complexity/LOC delta in its relevant walkthrough step, anchor verified findings via `review-walkthrough`, and add project context and verification notes to step explanations. Run the upstream renderer and report in Chinese — page path, revision range, export status, applied skills and scope, missing checks and pending `deep` audits — before starting long workflows.
+2. **Phase 2**: continue without waiting for a reply whenever `deep` audits or ablation verification remain. Run `code-review`'s **Deep pass and ablation**, reconcile both phases, and render the complete review to a **new** file so the phase 1 page and any draft comments stay intact. Report the new path, new/revised findings, checks run/skipped and remaining cleanup (without phase 2 work, phase 1 is final).
