@@ -35,13 +35,12 @@ Identify languages from the changed paths, manifests and shebangs. Check each la
 | `writing-ja` | Japanese text | 1 | <https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills/writing-ja> |
 | `ux-writing` | User documentation, messages, help, CLI or UI text | 1 | <https://github.com/scarletkc/agents/tree/main/skills/ux-writing> |
 | `better-readme` | README files | 1 | <https://github.com/tommy0103/better-readme-skill/tree/main/skills/better-readme> |
-| `friendly-python` | Python | 1 | <https://github.com/PsiACE/skills/tree/main/skills/friendly-python> |
-| `piglet` | Python | 1 | <https://github.com/PsiACE/skills/tree/main/skills/piglet> |
+| `friendly-python` | Python | 1 | <https://github.com/IceCodeNew/psiace-skills/tree/main/skills/friendly-python> |
 | `pydantic` | Pydantic models or validation | 1 | <https://github.com/pydantic/skills/tree/main/skills/pydantic> |
 | `modern-python` | Python tooling or project configuration | 1 | <https://github.com/trailofbits/skills/tree/main/plugins/modern-python/skills/modern-python> |
-| `modular-go` | Go | 1 | <https://github.com/PsiACE/skills/tree/main/skills/modular-go> |
+| `modular-go` | Go | 1 | <https://github.com/IceCodeNew/psiace-skills/tree/main/skills/modular-go> |
 | `use-modern-go` | Every Go change, even when the CLI is missing | 1 | <https://github.com/JetBrains/go-modern-guidelines/tree/main/plugin/skills/use-modern-go> |
-| `fast-rust` | Rust | 1 | <https://github.com/PsiACE/skills/tree/main/skills/fast-rust> |
+| `fast-rust` | Rust | 1 | <https://github.com/IceCodeNew/psiace-skills/tree/main/skills/fast-rust> |
 | `reclaim-code-entropy` | Production code, in audit mode | 1 | <https://github.com/Yevanchen/reclaim-code-entropy/tree/main/skills/reclaim-code-entropy> |
 | `sharp-edges` | Public APIs, configuration schemas, authentication or cryptography | 2 | <https://github.com/trailofbits/skills/tree/main/plugins/sharp-edges/skills/sharp-edges> |
 | `differential-review` | Untrusted input, authentication, authorization or secrets | 2 | <https://github.com/trailofbits/skills/tree/main/plugins/differential-review/skills/differential-review> |
