@@ -20,27 +20,29 @@ Review diffs, branches, PRs or stacks read-only; keep diffs, measurements and sc
 
 Detect every language from changed paths, manifests and shebangs; check each language in mixed patches. Load matching `SKILL.md` and references below (including the four `Always` skills) plus other installed matching reviewers via the skill index (including `magpie-skills`).
 
+Upstreams under `https://github.com/`: bare `owner/repo` expands to `<owner>/<repo>/tree/main/skills/<skill>`; `eos` = `IceCodeNew/the-elements-of-style`, `psiace` = `IceCodeNew/psiace-skills`, `tob` = `trailofbits/skills/tree/main/plugins/<skill>/skills/<skill>`.
+
 | Skill | When | Depth | Upstream |
 |---|---|---|---|
-| `testing-discipline` | Always, even when no tests changed. Check each settled requirement for an intent test (main and critical failure paths) and each bug fix for a regression test; tests lock settled behavior rather than requiring test-first order. Review changed tests and anchor missing coverage to the affected behavior. | `fast` | <https://github.com/IceCodeNew/skills/tree/master/testing-discipline> |
-| `writing-tech` | Always: technical text in patch and review | `fast` | <https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills/writing-tech> |
-| `writing-en` | Always: English text and findings | `fast` | <https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills/writing-en> |
-| `writing-zh` | Always: Chinese text and explanations | `fast` | <https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills/writing-zh> |
-| `writing-ja` | Japanese text | `fast` | <https://github.com/IceCodeNew/the-elements-of-style/tree/main/skills/writing-ja> |
-| `ux-writing` | User docs, messages, help, CLI/UI text | `fast` | <https://github.com/scarletkc/agents/tree/main/skills/ux-writing> |
-| `better-readme` | README files | `fast` | <https://github.com/tommy0103/better-readme-skill/tree/main/skills/better-readme> |
-| `friendly-python` | Python | `fast` | <https://github.com/IceCodeNew/psiace-skills/tree/main/skills/friendly-python> |
-| `pydantic` | Pydantic models/validation | `fast` | <https://github.com/pydantic/skills/tree/main/skills/pydantic> |
-| `modern-python` | Python tooling/project config | `fast` | <https://github.com/trailofbits/skills/tree/main/plugins/modern-python/skills/modern-python> |
-| `modular-go` | Go | `fast` | <https://github.com/IceCodeNew/psiace-skills/tree/main/skills/modular-go> |
-| `use-modern-go` | Every Go change (even without CLI) | `fast` | <https://github.com/JetBrains/go-modern-guidelines/tree/main/plugin/skills/use-modern-go> |
-| `fast-rust` | Rust | `fast` | <https://github.com/IceCodeNew/psiace-skills/tree/main/skills/fast-rust> |
-| `reclaim-code-entropy` | Production code (audit mode) | `fast` | <https://github.com/Yevanchen/reclaim-code-entropy/tree/main/skills/reclaim-code-entropy> |
-| `sharp-edges` | Public APIs, config schemas, auth/crypto | `deep` | <https://github.com/trailofbits/skills/tree/main/plugins/sharp-edges/skills/sharp-edges> |
-| `differential-review` | Untrusted input, auth, authz, secrets | `deep` | <https://github.com/trailofbits/skills/tree/main/plugins/differential-review/skills/differential-review> |
-| `rust-review` | Rust `unsafe`, FFI, concurrency, untrusted panics | `deep` | <https://github.com/trailofbits/skills/tree/main/plugins/rust-review/skills/rust-review> |
-| `supply-chain-risk-auditor` | Dependency manifests/lockfiles | `deep` | <https://github.com/trailofbits/skills/tree/main/plugins/supply-chain-risk-auditor/skills/supply-chain-risk-auditor> |
-| `agentic-actions-auditor` | GitHub Actions running an AI agent | `deep` | <https://github.com/trailofbits/skills/tree/main/plugins/agentic-actions-auditor/skills/agentic-actions-auditor> |
+| `testing-discipline` | Always (even without test changes): intent tests for settled requirements (main + critical failure paths), regression tests for fixes (not test-first), changed tests, anchor gaps to affected behavior | `fast` | `IceCodeNew/skills/tree/master/testing-discipline` |
+| `writing-tech` | Always: technical text in patch and review | `fast` | `eos` |
+| `writing-en` | Always: English text and findings | `fast` | `eos` |
+| `writing-zh` | Always: Chinese text and explanations | `fast` | `eos` |
+| `writing-ja` | Japanese text | `fast` | `eos` |
+| `ux-writing` | User docs, messages, help, CLI/UI text | `fast` | `scarletkc/agents` |
+| `better-readme` | README files | `fast` | `tommy0103/better-readme-skill` |
+| `friendly-python` | Python | `fast` | `psiace` |
+| `pydantic` | Pydantic models/validation | `fast` | `pydantic/skills` |
+| `modern-python` | Python tooling/project config | `fast` | `tob` |
+| `modular-go` | Go | `fast` | `psiace` |
+| `use-modern-go` | Every Go change (even without CLI) | `fast` | `JetBrains/go-modern-guidelines/tree/main/plugin/skills/use-modern-go` |
+| `fast-rust` | Rust | `fast` | `psiace` |
+| `reclaim-code-entropy` | Production code (audit mode) | `fast` | `Yevanchen/reclaim-code-entropy` |
+| `sharp-edges` | Public APIs, config schemas, auth/crypto | `deep` | `tob` |
+| `differential-review` | Untrusted input, auth, authz, secrets | `deep` | `tob` |
+| `rust-review` | Rust `unsafe`, FFI, concurrency, untrusted panics | `deep` | `tob` |
+| `supply-chain-risk-auditor` | Dependency manifests/lockfiles | `deep` | `tob` |
+| `agentic-actions-auditor` | GitHub Actions running an AI agent | `deep` | `tob` |
 
 Exclude `code-review`, `code-review-page`, manual-only skills and standalone `coding-protocol`, `keel` or `karpathy-guidelines` copies (rules folded below). Combine complementary rules. Keep orchestrators like `rust-review` in the main thread; delegate only independent checks the child's tools can finish within concurrency limits.
 
