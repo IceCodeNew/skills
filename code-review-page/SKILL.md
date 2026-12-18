@@ -7,23 +7,17 @@ dispatch_intent: "Two-phase interactive HTML walkthrough with Chinese explanatio
 
 # Code review page
 
-Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [code-review](https://github.com/IceCodeNew/skills/tree/master/code-review) `SKILL.md` in full. Combine `code-review`'s review rules with `review-walkthrough`'s capture, validation, and unchanged bundled renderer/template; write each output to a new path in a private temp dir outside the read-only checkout.
+Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [code-review](https://github.com/IceCodeNew/skills/tree/master/code-review) `SKILL.md` in full. Combine `code-review`'s review rules with `review-walkthrough`'s capture, validation, `pr_meta` export gating, and unchanged bundled renderer/template; write each output to a new path in a private temp dir outside the read-only checkout.
 
 - Missing `review-walkthrough`: report the blocker; never write a substitute renderer.
 - Missing `code-review`: report its upstream URL and get approval before installing/updating; never skip its checks.
 
-## Language and export
+## Language and page targets
 
 - **Chinese**: conversation, reports, page/step titles, and explanations (what changed, why it matters, where to look; keep identifiers, commands, paths, error messages, claim certainty, and standard technical terms).
 - **English**: finding titles and bodies as standalone GitHub PR comments.
-- **Unchanged**: original diff, schema values, and UI labels. Let the user choose comments to export; never execute the generated `gh api` command.
-
-## Page targets
-
-Follow `code-review` for target resolution, stack ancestry, parallel integration, and freshness checks:
-
-- **Local branch**: use `review-walkthrough` base selection; without matching PR metadata, set `pr_meta: null`, name output after the branch or commit, and explain why export is unavailable.
-- **PRs / stacks / parallel**: render one page per PR, enable `pr_meta` export only when captured base and head match that PR, and anchor cross-PR interactions to the responsible PR naming the other.
+- **Unchanged**: original diff, schema values, and UI labels; never execute the generated `gh api` command.
+- **Pages**: without matching PR metadata, name the output after the branch or commit (`pr_meta: null`). For PRs, stacks, or parallel PRs, render one page per PR and anchor cross-PR interactions to the responsible PR.
 
 ## Project context and verification
 
