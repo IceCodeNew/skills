@@ -1,11 +1,11 @@
 ---
-name: code-review
+name: i-see-n
 description: "Read-only code review using language/security skills, contract, boundary and recovery checks, complexity deltas, and ablation. Use when reviewing any diff, branch, PR, or stack in chat or via code-review-page. Not for HTML walkthrough pages (use code-review-page) or implementing code (use testing-discipline)."
-when_to_use: "代码评审, 评审 PR, 看看 diff, 审查分支, 堆叠 PR 评审, 消融实验, 复杂度热点, code review, review diff, review PR, stacked PR review, ablation"
+when_to_use: "i-see-n, 代码评审, 评审 PR, 看看 diff, 审查分支, 堆叠 PR 评审, 消融实验, 复杂度热点, code review, review diff, review PR, stacked PR review, ablation"
 dispatch_intent: "Read-only review with language skills, contract/risk checks, complexity deltas, and ablation"
 ---
 
-# Code review
+# i-see-n
 
 Review read-only; keep diffs, static measurements, and scratch files outside the checkout.
 
@@ -28,7 +28,7 @@ Upstreams under `https://github.com/`: bare `owner/repo` → `<owner>/<repo>/tre
   - **Code**: `friendly-python` (Python), `modular-go` (Go), `fast-rust` (Rust) — `psiace`; `pydantic` (Pydantic; `pydantic/skills`); `modern-python` (Python tooling/config; `tob`); `use-modern-go` (every Go change, even without CLI; `JetBrains/go-modern-guidelines/tree/main/plugin/skills/use-modern-go`); `reclaim-code-entropy` (production code, audit mode; `Yevanchen/reclaim-code-entropy`).
 - **Deep (`deep`, all `tob`)**: `sharp-edges` (public APIs, config schemas, auth/crypto); `differential-review` (untrusted input, auth/authz, secrets); `rust-review` (Rust `unsafe`, FFI, concurrency, untrusted panics); `supply-chain-risk-auditor` (dependency manifests/lockfiles); `agentic-actions-auditor` (GitHub Actions running an AI agent).
 
-Exclude `code-review`, `code-review-page`, manual-only skills, and standalone `coding-protocol`, `keel`, or `karpathy-guidelines` copies (folded below). Combine complementary rules. Keep orchestrators like `rust-review` in the main thread; delegate only independent checks a child's tools can finish within concurrency limits.
+Exclude `i-see-n`, `code-review-page`, manual-only skills, and standalone `coding-protocol`, `keel`, or `karpathy-guidelines` copies (folded below). Combine complementary rules. Keep orchestrators like `rust-review` in the main thread; delegate only independent checks a child's tools can finish within concurrency limits.
 
 ### Missing skills and tools
 

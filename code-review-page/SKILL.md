@@ -1,16 +1,16 @@
 ---
 name: code-review-page
-description: "Composes code-review and review-walkthrough into a two-phase interactive HTML walkthrough with Chinese explanations, English PR comments, project context, and verification steps. Use when reviewing a branch, PR, or stack as an interactive HTML page. Not for chat-only reviews (use code-review)."
+description: "Composes i-see-n and review-walkthrough into a two-phase interactive HTML walkthrough with Chinese explanations, English PR comments, project context, and verification steps. Use when reviewing a branch, PR, or stack as an interactive HTML page. Not for chat-only reviews (use i-see-n)."
 when_to_use: "评审页面, 代码评审页, PR 评审页, 做个 review 页面, 堆叠 PR 评审页, review page, code review page, HTML review page, review walkthrough"
 dispatch_intent: "Two-phase interactive HTML walkthrough with Chinese explanations, project context, verification steps, and English PR comments"
 ---
 
 # Code review page
 
-Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [code-review](https://github.com/IceCodeNew/skills/tree/master/code-review) `SKILL.md` in full. Combine `code-review`'s review rules with `review-walkthrough`'s capture, validation, `pr_meta` export gating, and unchanged bundled renderer/template; write each output to a new path in a private temp dir outside the read-only checkout.
+Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [i-see-n](https://github.com/IceCodeNew/skills/tree/master/i-see-n) `SKILL.md` in full. Combine `i-see-n`'s review rules with `review-walkthrough`'s capture, validation, `pr_meta` export gating, and unchanged bundled renderer/template; write each output to a new path in a private temp dir outside the read-only checkout.
 
 - Missing `review-walkthrough`: report the blocker; never write a substitute renderer.
-- Missing `code-review`: report its upstream URL and get approval before installing/updating; never skip its checks.
+- Missing `i-see-n`: report its upstream URL and get approval before installing/updating; never skip its checks.
 
 ## Language and page targets
 
@@ -29,5 +29,5 @@ In phase 1, after verifying findings and before rendering, edit only existing st
 
 ## Two-phase delivery
 
-1. **Phase 1**: run `code-review`'s **Fast pass**, place each changed function's complexity/LOC delta in its relevant step, anchor verified findings via `review-walkthrough`, add project context/verification to step explanations, and render. Report in Chinese before phase 2: page path, revision range, export status, applied skills/scope, missing checks, and pending `deep` audits.
-2. **Phase 2**: if `deep` audits or ablation verification remain, continue without waiting for a reply. Run `code-review`'s **Deep pass and ablation**, reconcile both phases, and render to a **new** file so the phase 1 page and draft comments stay intact. Report new path, new/revised findings, checks run/skipped, and remaining cleanup (otherwise phase 1 is final).
+1. **Phase 1**: run `i-see-n`'s **Fast pass**, place each changed function's complexity/LOC delta in its relevant step, anchor verified findings via `review-walkthrough`, add project context/verification to step explanations, and render. Report in Chinese before phase 2: page path, revision range, export status, applied skills/scope, missing checks, and pending `deep` audits.
+2. **Phase 2**: if `deep` audits or ablation verification remain, continue without waiting for a reply. Run `i-see-n`'s **Deep pass and ablation**, reconcile both phases, and render to a **new** file so the phase 1 page and draft comments stay intact. Report new path, new/revised findings, checks run/skipped, and remaining cleanup (otherwise phase 1 is final).
