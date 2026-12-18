@@ -40,7 +40,7 @@ For Go, always run `use-modern-go` (resolve Go version, run `list`). If its CLI 
 
 Scale check depth to blast radius and reversibility; skip ceremony for private, local, reversible edits.
 
-- **Risk-scaled depth**: trace callers, consumers, and failure paths beyond edited files for auth, permissions, secrets, payments, data loss, schemas/migrations, public/shared contracts, concurrency, prod config, deps, or destructive actions.
+- **Risk-scaled depth**: trace callers, consumers, and failure paths beyond edited files for auth, permissions, secrets, feature-gate leaks, local devex regressions, payments, data loss, schemas/migrations, public/shared contracts, concurrency, prod config, deps, or destructive actions.
 - **Diff scope**: flag lines not serving the task or required call-site, invariant, migration, recovery, or test updates (unrequested features, speculative config/deps, unrelated churn, newly orphaned code); leave pre-existing dead code alone.
 - **Contracts**: exports, fields, flags, options, persisted schemas, and observables (error text, order, timing) are compatibility contracts. Flag unintended public growth, breaking changes lacking versioning/migration/cutover (consumer/data scope, retirement, recovery), and silent input widening or invented semantics (masks caller bugs and freezes accidental behavior).
 - **Boundaries**: flag internal cross-module imports bypassing declared surfaces/seams, domain semantics pushed into shared layers for incidental reuse, parallel authority roots, admission bypasses, uncoordinated writers for one fact, and direct edits to generated/derived files.
@@ -52,7 +52,7 @@ Scale check depth to blast radius and reversibility; skip ceremony for private, 
 1. Apply matching `fast` skills and checks above to the diff and surrounding code; state the next-change cost for maintainability findings.
 2. For each new/extended abstraction, sketch a direct replacement by tracing actual callers, values, implementations, and contracts at the captured head (behavior, ownership, errors, extension points); recommend removal only if simpler code preserves required behavior, showing evidence or open verification items.
 3. Measure changed functions at merge base and head with non-executing static tools (raw output outside checkout); report function, path, complexity, source lines, and deltas, marking additions and missing data (a large number alone is not a finding).
-4. Verify findings against code; grade `high`/`medium`/`low` by impact independently of confidence; merge only duplicate causes with the same fix and keep distinct same-line issues separate. Anchor each (`file`, `line`, `side` — old side for deletions) with trigger, consequence, and fix.
+4. Verify findings against code; grade `high`/`medium`/`low` by impact independently of confidence; merge only duplicate causes with the same fix and keep distinct same-line issues separate. Anchor each (`file`, `line`, `side` — old side for deletions) with trigger, consequence, and fix. For PRs, check PR discussion and bot comments only after independent review (to avoid anchoring), verify any missed issues, and attribute their source.
 
 ## Deep pass and ablation
 
