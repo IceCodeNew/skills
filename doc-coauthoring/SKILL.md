@@ -53,3 +53,5 @@ Verify that a reader without drafting history can use the document without guess
 2. Run an in-place pass with active `writing-tech` + language skill and `write` (section by section in line-level mode, leaving user-authored phrasing intact unless fixing typos or clear AI tells) to remove AI phrasing and redundant restatements while keeping agreed structure and technical precision.
 3. If `write` is installed, run its Punctuation Gate on the final document (file or stdin) and fix every reported issue before returning.
 4. Return the final document path (or text), a concise list of verified checks, and any remaining open decisions for the author's final read-through. Keep this handoff summary even when `write` is active.
+
+Reference: adapted from [anthropics/skills/skills/doc-coauthoring](https://github.com/anthropics/skills/blob/00756142ab04c82a447693cf373c4e0c554d1005/skills/doc-coauthoring/SKILL.md) (`00756142ab04c82a447693cf373c4e0c554d1005`, unchanged at `main` `c82f95bc9d46711013adb11f692bcd915f559ce0`).
