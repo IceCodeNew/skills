@@ -1093,7 +1093,7 @@ else: sys.exit("Unsupported fixture operation: " + repr(args))
         for option in ["--repo o/r", "-R o/r", "--repo=o/r"]:
             with self.subTest(option=option):
                 command = f"gh pr {option} merge 12"
-                self.assertIn("授权", self.portable(command)["reason"])
+                self.assertIn("请用户自行合并", self.portable(command)["reason"])
                 result = self.invoke("merge", command)
                 self.assertTrue(self.denied(result))
                 self.assertIn("允许合并 PR #12", json.dumps(result, ensure_ascii=False))

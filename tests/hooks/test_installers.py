@@ -157,7 +157,8 @@ class Installation(unittest.TestCase):
         self.assertEqual(send("PreToolUse", "bash", {"command": "make test"}), {})
         self.assertIn("trash", send("PreToolUse", "bash", {"command": "nice rm x"}, 2))
         self.assertIn(
-            "授权", send("PreToolUse", "mcp__github__merge_pull_request", {}, 2)
+            "请用户自行合并",
+            send("PreToolUse", "mcp__github__merge_pull_request", {}, 2),
         )
         for tool, args in [
             ("write", {"file_path": "example.py"}),

@@ -53,7 +53,7 @@ def evaluate(event):
             return {"decision": "allow"}
     return {
         "decision": "deny",
-        "reason": "通用入口不接受 Claude 合并授权。请用户自行合并 PR。",
+        "reason": "此处不能合并 PR，请用户自行合并。",
     }
 
 
