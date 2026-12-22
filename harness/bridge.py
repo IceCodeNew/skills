@@ -2,6 +2,7 @@
 
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,9 +20,13 @@ def command(python, host):
 def replace(path, content):
     if path.exists() and path.read_text() == content:
         return
+    # Dotfile managers link these files, so write through the link.
+    path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temp:
         temp.write(content)
+    if path.exists():
+        shutil.copymode(path, temp.name)
     Path(temp.name).replace(path)
 
 

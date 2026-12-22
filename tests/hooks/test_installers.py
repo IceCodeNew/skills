@@ -178,6 +178,34 @@ class Installation(unittest.TestCase):
         self.assertEqual(magpie.read_text(), "{}")
         self.assertFalse(path.exists())
 
+    def test_dsh_keeps_profiles_loadable(self):
+        profile = self.root / "profiles/desktop/cordis.patch.yml"
+        profile.parent.mkdir(parents=True)
+        linked = self.root / "dotfiles.yml"
+        profile.symlink_to(linked)
+        for original in [
+            "# Your patch layer\n[]\n",
+            "[]\n",
+            "- id: a\n  disabled: true\n",
+        ]:
+            with self.subTest(original=original):
+                linked.write_text(original)
+                linked.chmod(0o644)
+                remove = self.install("dsh", profile)
+                plugin = yaml.safe_load(profile.read_text())[-1]["insert"][0]
+                self.assertEqual(plugin["id"], "safety-hooks")
+                self.uninstall(remove)
+                self.assertEqual(profile.read_text(), original)
+                self.assertTrue(profile.is_symlink())
+                self.assertEqual(linked.stat().st_mode & 0o777, 0o644)
+        for original in ["[{id: a}]\n", "[] # none yet\n", "  - id: a\n"]:
+            with self.subTest(original=original):
+                linked.write_text(original)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.install("dsh", profile)
+                self.assertEqual(profile.read_text(), original)
+                self.assertFalse((self.root / "safety-hooks.json").exists())
+
     def test_pi(self):
         extension = self.root / "extensions/pi-safety.ts"
         extension.parent.mkdir()

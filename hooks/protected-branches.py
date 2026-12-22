@@ -350,7 +350,7 @@ def is_push(words):
         index += 2 if words[index] == "-C" else 1
         if index >= len(words) or "push" not in words[index:]:
             return True
-    return words[index] == "push" or words[index].startswith("-")
+    return words[index] in {"push", "subtree"} or words[index].startswith("-")
 
 
 def check_push(words, cwd, text):

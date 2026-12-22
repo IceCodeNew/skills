@@ -29,13 +29,25 @@ def configure(directory, python, uninstall):
         remaining = original.replace(block, "")
         if re.search(r"(?m)^\s*- id: safety-hooks\s*$", remaining):
             raise SystemExit(f"A different safety-hooks entry already exists in {path}")
-        if not uninstall:
-            remaining = re.sub(r"(?m)^\[\][ \t]*$", "", remaining)
+        entries = [
+            line.rstrip()
+            for line in remaining.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if uninstall:
+            # dsh refuses to load a patch file that is not a YAML list.
+            if remaining != original and not entries:
+                remaining += "[]\n"
+        else:
+            if entries == ["[]"]:
+                remaining = re.sub(r"(?m)^\[\][ \t]*\n?", "", remaining)
+            elif entries and not entries[0].startswith("- "):
+                raise SystemExit(f"Rewrite {path} as an unindented block list first")
             if remaining and not remaining.endswith("\n"):
                 remaining += "\n"
             remaining += block
         if remaining != original:
-            changes[path] = remaining or "[]\n"
+            changes[path] = remaining
     if not uninstall:
         replace(config, content)
     for path, updated in changes.items():

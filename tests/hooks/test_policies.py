@@ -1042,10 +1042,28 @@ else: sys.exit("Unsupported fixture operation: " + repr(args))
             "gh pr view",
             "gh pr --repo owner/repo view 12",
             "gh pr view 12 -R owner/repo",
+            "command -v rm",
+            'for tool in a b; do command -v "$tool" || echo none; done',
+            "git commit -m \"$(cat <<'EOF'\nfix: don't rm x\n\nBody (1)\nEOF\n)\"",
+            'gh pr create --title t --body "$(cat <<\'EOF\'\n- it\'s "done"\nEOF\n)"',
         ]:
             with self.subTest(command=command):
                 self.assertEqual(self.invoke("pre", command), {})
                 self.assertEqual(self.portable(command), {"decision": "allow"})
+
+    def test_user_guarded_commands_beside_harmless_text_are_denied(self):
+        """Given a message or lookup / When a guarded command runs beside it / Then it is denied."""
+        for command in [
+            "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\" && rm x",
+            "echo \"$(cat <<'EOF'\nmsg\nEOF\nrm x\n)\"",
+            "echo \"$(cat <<'EOF'\na\nEOF\nrm x\ncat <<'EOF'\nb\nEOF\n)\"",
+            "git commit -m \"$(cat <<'EOF'\na\nEOF)\" && rm x && echo \"$(cat <<'EOF'\nb\nEOF\n)\"",
+            "command -v rm && rm x",
+            "git subtree push --prefix=dist origin main",
+        ]:
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(self.invoke("pre", command)))
+                self.assertEqual(self.portable(command)["decision"], "deny")
 
     def test_user_wrappers_do_not_hide_guarded_commands(self):
         """Given a prefix that runs its arguments / When it wraps a guarded command / Then it is denied."""

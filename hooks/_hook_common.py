@@ -41,6 +41,10 @@ WRAPPER_VALUE_FLAGS = {
 
 SHELL_LANGUAGES = {"shell", "sh", "bash", "zsh", "dash", "ksh", "fish"}
 SAFE_SCRIPT_LANGUAGES = {"python", "javascript", "typescript"}
+# The closing parenthesis must follow the first delimiter, or commands could hide.
+HEREDOC_MESSAGE = re.compile(
+    r"\$\(\s*cat\s+<<-?\s*(['\"])(\w+)\1[ \t]*\n(?:(?!\t*\2(?:\n|[ \t]*\))).*\n)*\t*\2\n\s*\)"
+)
 
 
 class PolicyError(Exception):
@@ -109,6 +113,8 @@ def parse_shell(text):
 
 
 def _parse_shell(text):
+    # bashlex cannot parse a quoted heredoc inside a command substitution.
+    text = HEREDOC_MESSAGE.sub("$(cat < /dev/null)", text)
     edits = []
     has_command = False
     start = 0
@@ -129,7 +135,9 @@ def _parse_shell(text):
                 has_command = True
             if redirect:
                 heredocs.append((*redirect, offset + token.endlexpos, token.value))
-            redirect = (begin, kind) if kind in {"LESS_LESS", "LESS_LESS_MINUS"} else None
+            redirect = (
+                (begin, kind) if kind in {"LESS_LESS", "LESS_LESS_MINUS"} else None
+            )
             if kind == "NEWLINE" and heredocs:
                 # Quotes in a heredoc body are data, so resume scanning after it.
                 start = begin + 1
@@ -209,6 +217,9 @@ def commands(text, depth=0):
                     raise PolicyError(
                         "Use a literal command instead of env --split-string"
                     )
+                if wrapper == "command" and re.fullmatch(r"-p?[vV]", flag):
+                    # These options look the name up without running it.
+                    words.clear()
                 if flag in WRAPPER_VALUE_FLAGS.get(wrapper, ()) and words:
                     words.pop(0)
             if wrapper == "timeout" and words:

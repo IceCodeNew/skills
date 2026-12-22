@@ -11,9 +11,7 @@ def check(payload):
         entries = commands(text)
         if any(Path(words[0]).name == "rm" for words in entries):
             trash = "trash-put --" if shutil.which("trash-put") else "trash"
-            return deny(
-                f"禁止执行 rm；请改用 {trash} <path>，不要通过包装命令绕过。"
-            )
+            return deny(f"禁止执行 rm；请改用 {trash} <path>，不要通过包装命令绕过。")
     return {}
 
 
