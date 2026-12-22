@@ -273,22 +273,45 @@ def _find_scripts(words):
             yield shlex.join(nested[:end])
 
 
-def commands(text, depth=0, *, allow_xargs=True):
+def _changes_path(text, nodes):
+    """Return whether any command can change PATH, wherever it runs in the text.
+
+    Functions, loops and background jobs can run commands out of source order, so a
+    change taints the whole text instead of only the commands written after it.
+    """
+    for node, _, _ in _shell_commands(nodes):
+        words = _command_words(node, text)
+        assignments = [part.word for part in node.parts if part.kind == "assignment"]
+        # Assignments are ordinary words after export, declare or env.
+        if any(value.startswith(("PATH=", "PATH+=")) for value in assignments + words):
+            return True
+        if {"export", "PATH"} <= set(words):
+            return True
+    return False
+
+
+def _applet_words(words):
+    """Return the command that a multi-call binary runs, or the words themselves."""
+    while len(words) > 1 and Path(words[0]).name in MULTI_CALL_BINARIES:
+        applet = _unwrap_command_words(words[1:])
+        if not applet:
+            break
+        words = applet
+    return words
+
+
+def commands(text, depth=0, *, allow_xargs=True, path_changed=False):
     if depth > 8:
         raise PolicyError("Shell nesting exceeds the supported limit")
     text, nodes = parse_shell(text)
-    if re.search(r"(?:^|[;&|]\s*)PATH\+?=\S*.*\b(?:busybox|toybox)\s+(?:sh|bash|zsh|dash|ash)\b", text):
-        raise PolicyError("PATH changes cannot be combined with nested multi-call shells")
+    path_changed = path_changed or _changes_path(text, nodes)
+    allow_xargs = allow_xargs and not path_changed
     result = []
 
     for node, _, _ in _shell_commands(nodes):
         words = _command_words(node, text)
-        assignments = [part.word for part in node.parts if part.kind == "assignment"]
-        # A separate assignment or export can change lookup in later commands.
-        if any(value.startswith(("PATH=", "PATH+=")) for value in assignments + words):
-            allow_xargs = False
         if words:
-            result.append((words, bool(assignments)))
+            result.append((words, any(part.kind == "assignment" for part in node.parts)))
     expanded = []
     for original, assigned in result:
         words = _unwrap_command_words(original)
@@ -302,24 +325,51 @@ def commands(text, depth=0, *, allow_xargs=True):
             raise PolicyError(
                 "Dynamic shell execution cannot be checked; use a literal command"
             )
-        bare = allow_xargs and not assigned and words == original
-        executable = Path(words[0]).name
-        if executable == "xargs" and (not bare or _xargs_runs_high_risk(words)):
+        applet = _applet_words(words)
+        executable = Path(applet[0]).name
+        if path_changed and (
+            executable in SHELL_LANGUAGES
+            or any(Path(word).name in MULTI_CALL_BINARIES for word in words)
+        ):
+            raise PolicyError(
+                "PATH changes cannot be combined with nested shells or multi-call binaries"
+            )
+        # Only multi-call binaries may precede a bare command; wrappers can change its environment.
+        prefix = original[: len(original) - len(applet)]
+        bare = allow_xargs and not assigned and all(
+            Path(word).name in MULTI_CALL_BINARIES for word in prefix
+        )
+        if executable == "xargs" and (not bare or _xargs_runs_high_risk(applet)):
             raise PolicyError("Use bare xargs with a literal echo or printf target")
         if executable in {"eval", "source", "."}:
             raise PolicyError(
                 "Dynamic shell execution cannot be checked; use a literal command"
             )
         if executable in SHELL_LANGUAGES:
-            expanded.extend(commands(_shell_script(words), depth + 1, allow_xargs=bare))
+            expanded.extend(commands(_shell_script(applet), depth + 1, allow_xargs=bare))
         if executable == "find":
-            for script in _find_scripts(words):
-                expanded.extend(commands(script, depth + 1, allow_xargs=False))
+            for script in _find_scripts(applet):
+                expanded.extend(
+                    commands(script, depth + 1, allow_xargs=False, path_changed=path_changed)
+                )
         expanded.append(words)
     return expanded
 
 
 HIGH_RISK_EXECUTABLES = {"git", "gh", "curl", "wget"}
+
+
+def _names_executable(word):
+    """Return whether a word names a program that the policy recognizes."""
+    executable = Path(word).name
+    return (
+        word in TRASH_PROGRAMS
+        or SCRIPT_INTERPRETER.fullmatch(executable) is not None
+        or executable in (
+            HIGH_RISK_EXECUTABLES | PLAIN_PROGRAMS | EXECUTING_TOOLS | MULTI_CALL_BINARIES
+            | COMMAND_WRAPPERS | SHELL_LANGUAGES | {"rm"}
+        )
+    )
 
 
 def _git_subcommand(words):
@@ -526,23 +576,27 @@ def _shell_commands(nodes, *, stdin=False, substituted=False):
             )
 
 
-def _nested_risk(value):
+def _nested_risk(value, *, path_changed=False):
     """Return whether nested shell text is opaque or carries a high-risk write."""
     if any(char in value for char in "$`<>*?[]~"):
         return True
     if ("{" in value or "}" in value) and shell_expansion(value):
         return True
     text, nodes = parse_shell(value)
+    if _changes_path(text, nodes):
+        return True
 
     for node, stdin, _ in _shell_commands(nodes):
         words = _command_words(node, text)
         assignments = [part.word for part in node.parts if part.kind == "assignment"]
-        if any(arg.startswith(("PATH=", "PATH+=")) for arg in assignments + words):
-            return True
         # Only a GraphQL client may treat quoted braces as query data.
         if any("{" in arg or "}" in arg for arg in assignments + words):
             effective = _unwrap_command_words(words)
-            if effective[1:3] != ["api", "graphql"] or Path(effective[0]).name != "gh":
+            if (
+                path_changed
+                or effective[1:3] != ["api", "graphql"]
+                or Path(effective[0]).name != "gh"
+            ):
                 return True
             if stdin or gh_graphql_high_risk(effective[1:]):
                 return True
@@ -552,7 +606,7 @@ def _nested_risk(value):
             ):
                 return True
             continue
-        if _wrapped_high_risk(words, nested=True, stdin=stdin):
+        if _wrapped_high_risk(words, nested=True, stdin=stdin, path_changed=path_changed):
             return True
     return False
 
@@ -601,7 +655,7 @@ def _client_high_risk(words):
     return False
 
 
-def _arguments_high_risk(words, *, file_data=False):
+def _arguments_high_risk(words, *, file_data=False, path_changed=False):
     """Scan operands for nested commands, exempting only literal file paths."""
     multi_call = Path(words[0]).name in MULTI_CALL_BINARIES
     for index, word in enumerate(words[1:], 1):
@@ -624,12 +678,9 @@ def _arguments_high_risk(words, *, file_data=False):
         executable = Path(word).name
         if executable == "xargs" or (executable in SHELL_LANGUAGES and not multi_call):
             return True
-        if word in TRASH_PROGRAMS or SCRIPT_INTERPRETER.fullmatch(executable) or executable in (
-            HIGH_RISK_EXECUTABLES | PLAIN_PROGRAMS | EXECUTING_TOOLS | MULTI_CALL_BINARIES
-            | COMMAND_WRAPPERS | SHELL_LANGUAGES | {"rm"}
-        ):
-            return _wrapped_high_risk(words[index:], nested=True)
-        if any(char.isspace() for char in word) and _nested_risk(word):
+        if _names_executable(word):
+            return _wrapped_high_risk(words[index:], nested=True, path_changed=path_changed)
+        if any(char.isspace() for char in word) and _nested_risk(word, path_changed=path_changed):
             return True
     return False
 
@@ -708,13 +759,20 @@ def _executing_tool_high_risk(words):
     return args[0] != "run" or _docker_run_high_risk(args[1:])
 
 
-def _wrapped_high_risk(words, *, nested=False, stdin=False, file_node=None):
+def _wrapped_high_risk(words, *, nested=False, stdin=False, file_node=None, path_changed=False):
     """Classify the effective executable, regardless of how it was reached."""
     effective = _unwrap_command_words(words)
     if not effective:
         return False
     executable = Path(effective[0]).name
     wrapped = effective != words
+    # A changed PATH can replace any program that a nested command names.
+    if path_changed and (
+        executable == "xargs"
+        or executable in SHELL_LANGUAGES
+        or (nested and _names_executable(effective[0]))
+    ):
+        return True
     if executable in PLAIN_PROGRAMS or effective[0] in TRASH_PROGRAMS:
         return False
     if executable == "xargs":
@@ -738,7 +796,7 @@ def _wrapped_high_risk(words, *, nested=False, stdin=False, file_node=None):
             operand = part.output if part.kind == "redirect" else part
             if getattr(operand, "parts", ()):
                 return True
-    return _arguments_high_risk(effective, file_data=file_data)
+    return _arguments_high_risk(effective, file_data=file_data, path_changed=path_changed)
 
 
 XARGS_VALUE_OPTIONS = {
@@ -796,9 +854,7 @@ def _xargs_runs_high_risk(words):
 def reject_nested_high_risk(text):
     """Reject opaque nested shells that may carry Git or GitHub writes."""
     text, nodes = parse_shell(text)
-    allow_xargs = not re.search(
-        r"(?m)(?:^|[;&|]\s*|\(\s*)(?:export\s+)?PATH\+?=", text
-    )
+    path_changed = _changes_path(text, nodes)
 
     for node, stdin, substituted in _shell_commands(nodes):
         words = _command_words(node, text)
@@ -818,17 +874,22 @@ def reject_nested_high_risk(text):
             re.search(r"/pulls/\d+/merge(?:[/?#]|$)", arg) for arg in words[2:]
         ):
             gh_api_method(words[1:])
-        if _wrapped_high_risk(words, stdin=stdin, file_node=None if substituted else node):
+        if _wrapped_high_risk(
+            words,
+            stdin=stdin,
+            file_node=None if substituted else node,
+            path_changed=path_changed,
+        ):
             raise PolicyError(
                 "Use one explicit command without opaque input or high-risk wrappers"
             )
-        if executable == "xargs":
-            assigned = any(part.kind == "assignment" for part in node.parts)
-            if assigned or not allow_xargs:
-                raise PolicyError(
-                    "xargs is only allowed as a bare command with a literal echo or printf target"
-                )
-        if executable == "find" and any(_nested_risk(script) for script in _find_scripts(words)):
+        if executable == "xargs" and any(part.kind == "assignment" for part in node.parts):
+            raise PolicyError(
+                "xargs is only allowed as a bare command with a literal echo or printf target"
+            )
+        if executable == "find" and any(
+            _nested_risk(script, path_changed=path_changed) for script in _find_scripts(words)
+        ):
             raise PolicyError("Use an explicit command instead of a high-risk find action")
 
 

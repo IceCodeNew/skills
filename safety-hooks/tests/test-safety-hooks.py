@@ -188,6 +188,62 @@ class ShellSafety(HookBoundary):
         ):
             self.assert_shell_decision(command, "deny")
 
+    def test_shell_path_changes_deny_nested_executables(self):
+        """Given a command changes PATH / When a shell, multi-call binary or wrapper names a program / Then both hooks deny it."""
+        for change in (
+            "export PATH=/tmp:/usr/bin", "PATH=/tmp:/usr/bin", "PATH+=:/tmp",
+            "export PATH+=:/tmp", "export PATH", "declare -x PATH=/tmp",
+            "command export 'PATH=/tmp'",
+        ):
+            for nested in (
+                "xargs echo", "sh -c 'xargs echo'", "bash -lc 'npm test'",
+                "busybox sh -c 'xargs echo'", "busybox sh -c 'npm test'",
+                "busybox env sh -c 'xargs printf'", "toybox sh -c 'xargs printf'",
+                "toybox sh -c 'git status'", "custom-wrapper sh -c 'xargs echo'",
+                "custom-wrapper xargs echo", "custom-wrapper npm test",
+                "custom-wrapper 'npm test'", "custom-wrapper busybox sh -c 'xargs echo'",
+            ):
+                self.assert_shell_decision(f"{change}; {nested}", "deny")
+        for command in (
+            "export PATH=/tmp:/usr/bin && busybox sh -c 'xargs echo'",
+            "export PATH=/tmp:/usr/bin\nbusybox sh -c 'xargs echo'",
+            "env PATH=/tmp busybox sh -c 'xargs echo'",
+            "busybox env PATH=/tmp sh -c 'xargs echo'",
+            "(export PATH=/tmp; toybox sh -c 'xargs echo')",
+            "echo $(export PATH=/tmp; busybox sh -c 'xargs echo')",
+            "f() { busybox sh -c 'xargs echo'; }; export PATH=/tmp; f",
+            "sh -c 'export PATH=/tmp; busybox sh -c \"xargs echo\"'",
+            "export PATH=/tmp; find . -exec git status \\;",
+            "export PATH=/tmp; custom-wrapper \"gh api graphql -f 'query=query {viewer {login}}'\"",
+        ):
+            self.assert_shell_decision(command, "deny")
+        # Roles can be disabled separately, so the shared parser must deny on its own.
+        for command in (
+            "export PATH=/tmp:/usr/bin; busybox sh -c 'xargs echo'",
+            "PATH=/tmp; custom-wrapper busybox sh -c 'echo ok'",
+        ):
+            with self.subTest(command=command, entry="block-rm"):
+                self.assertTrue(self.denied(self.invoke("rm", command)))
+
+    def test_shell_multi_call_shells_share_the_xargs_environment_policy(self):
+        """Given a multi-call binary runs a shell / When its environment changes / Then xargs follows the same policy as sh."""
+        for shell in ("sh", "busybox sh", "toybox sh", "busybox busybox sh"):
+            for target in ("echo", "printf"):
+                self.assert_shell_decision(f"{shell} -c 'xargs {target}'", "allow")
+            for prefix in ("LANG=C", "LD_PRELOAD=/tmp/x", "env FOO=1", "nice"):
+                self.assert_shell_decision(f"{prefix} {shell} -c 'xargs echo'", "deny")
+
+    def test_shell_unrelated_names_and_direct_commands_ignore_path_changes(self):
+        """Given PATH is only mentioned or no command is nested / When evaluated / Then normal work continues."""
+        for command in (
+            "grep PATH Dockerfile | xargs echo", "git grep PATH | xargs printf",
+            "export GOPATH=/tmp; busybox sh -c 'xargs echo'",
+            "MYPATH=/tmp; sh -c 'xargs printf'",
+            "export PATH=/tmp:/usr/bin; git status", "PATH+=:/tmp; npm test",
+            "export PATH=/tmp:/usr/bin; mkdir 'my dir'",
+        ):
+            self.assert_shell_decision(command, "allow")
+
     def test_shell_docker_run_requires_registered_options_before_the_image(self):
         for options in (
             "-v /tmp:/w -w /w --env-file config.env",
