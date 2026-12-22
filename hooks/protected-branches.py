@@ -11,16 +11,11 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
-import bashlex
 from _hook_common import (
     PolicyError,
     commands,
     deny,
-    gh_api_method,
-    gh_graphql_high_risk,
-    gh_pr_subcommand,
     parse_shell,
-    reject_nested_high_risk,
     run,
     shell_texts,
 )
@@ -48,18 +43,23 @@ def repository(cwd):
     return urlparse(data["url"]).hostname, data["nameWithOwner"]
 
 
-def option(words, names, default=None):
+def option_values(words, names):
+    values = []
     for i, word in enumerate(words):
         for name in names:
             if word == name:
                 if i + 1 >= len(words):
                     raise PolicyError(f"Missing {name} value")
-                default = words[i + 1]
+                values.append(words[i + 1])
             elif word.startswith(name + "="):
-                default = word.split("=", 1)[1]
+                values.append(word.split("=", 1)[1])
             elif len(name) == 2 and word.startswith(name) and len(word) > 2:
-                default = word[2:]
-    return default
+                values.append(word[2:])
+    return values
+
+
+def option(words, names, default=None):
+    return (option_values(words, names) or [default])[-1]
 
 
 def merge_target(words, cwd):
@@ -74,15 +74,24 @@ def merge_target(words, cwd):
     if executable != "gh":
         return None
     args = words[1:]
-    subcommand = gh_pr_subcommand(words)
-    if subcommand is not None and subcommand[0] == "merge":
+    if args and args[0].startswith("-") and "merge" in args:
+        raise PolicyError(
+            "Put gh options after pr merge and specify the repository explicitly"
+        )
+    if args[:1] == ["pr"]:
+        # gh also accepts the repository between pr and its subcommand.
+        index = 1
+        while index < len(args) and args[index].startswith("-"):
+            index += 2 if args[index] in {"-R", "--repo"} else 1
+        args = ["pr", *args[index : index + 1], *args[1:index], *args[index + 1 :]]
+    if args[:2] == ["pr", "merge"]:
         if "--disable-auto" in args and "--auto" not in args:
             return None
         selected_repo = option(args, {"-R", "--repo"}, os.environ.get("GH_REPO"))
         host = os.environ.get("GH_HOST", "github.com")
         selector = None
         skip = False
-        for value in args[subcommand[1] :]:
+        for value in args[2:]:
             if skip:
                 skip = False
                 continue
@@ -141,6 +150,10 @@ def merge_target(words, cwd):
             ),
             "",
         )
+        opaque = any(
+            value == "--input" or "@" in value or value.startswith("--input=")
+            for value in args
+        )
         if endpoint.startswith("https://"):
             parsed = urlparse(endpoint)
             if parsed.hostname != "api.github.com":
@@ -149,14 +162,28 @@ def merge_target(words, cwd):
                 )
             endpoint = parsed.path
         if endpoint == "graphql":
-            if gh_graphql_high_risk(args):
+            query = " ".join(args)
+            if opaque or re.search(
+                r"\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b",
+                query,
+            ):
                 raise PolicyError(
                     "Use an explicit gh pr merge <number> -R owner/repo; opaque GraphQL merges are blocked"
                 )
             return None
         match = re.fullmatch(r"/?repos/([^/]+/[^/]+)/pulls/(\d+)/merge", endpoint)
         if match:
-            if gh_api_method(args) in {"GET", "HEAD"}:
+            methods = option_values(args, {"-X", "--method"}) or [
+                "POST"
+                if any(
+                    v.startswith(("-f", "-F", "--field", "--raw-field")) for v in args
+                )
+                or opaque
+                else "GET"
+            ]
+            if len({method.upper() for method in methods}) > 1:
+                raise PolicyError("Conflicting gh api methods; specify one method")
+            if methods[0].upper() in {"GET", "HEAD"}:
                 return None
             return (
                 option(args, {"--hostname"}, os.environ.get("GH_HOST", "github.com")),
@@ -314,135 +341,56 @@ def protected_branch(host, repo, branch, default, cwd):
     return any(item["name"] == branch for page in pages for item in page)
 
 
-def shell_expansion(value):
-    return any(char in value for char in "$`*?[]{}~")
-
-
-def git_subcommand(words):
-    """Return the literal Git subcommand and its index, if one is visible."""
+def is_push(words):
+    if Path(words[0]).name != "git" or "push" not in words[1:]:
+        return False
+    # A later push may just be an argument to stash, log or commit.
     index = 1
-    value_options = {"-c", "--config-env", "--exec-path", "--git-dir", "--work-tree"}
-    while index < len(words):
-        word = words[index]
-        if word == "--":
-            index += 1
-            break
-        if word == "-C":
-            index += 2
-            continue
-        if word.startswith("-C") and len(word) > 2:
-            index += 1
-            continue
-        if word in value_options:
-            index += 2
-            continue
-        if any(word.startswith(option + "=") for option in value_options):
-            index += 1
-            continue
-        if word.startswith("-"):
-            index += 1
-            continue
-        return word, index
-    if index < len(words):
-        return words[index], index
-    return None, None
-
-
-def changed_git_context(text):
-    """Reject wrappers that can make Git inspect a repository other than payload cwd."""
-    _, nodes = parse_shell(text)
-    for node in nodes:
-        stack = [node]
-        while stack:
-            current = stack.pop()
-            if current.kind == "command":
-                parts = [
-                    part.word
-                    for part in current.parts
-                    if part.kind in {"word", "assignment"}
-                ]
-                for index, word in enumerate(parts):
-                    if Path(word).name != "git":
-                        continue
-                    subcommand, _ = git_subcommand(parts[index:])
-                    if subcommand != "push":
-                        continue
-                    prefix = parts[:index]
-                    if any(Path(value).name == "env" for value in prefix):
-                        return True
-                    if any(
-                        re.match(r"^GIT_[A-Za-z0-9_]*=", value)
-                        for value in prefix
-                    ):
-                        return True
-            for value in vars(current).values():
-                if isinstance(value, bashlex.ast.node):
-                    stack.append(value)
-                elif isinstance(value, list):
-                    stack.extend(
-                        child
-                        for child in value
-                        if isinstance(child, bashlex.ast.node)
-                    )
-    return False
+    while words[index].startswith("-C"):
+        index += 2 if words[index] == "-C" else 1
+        if index >= len(words) or "push" not in words[index:]:
+            return True
+    return words[index] == "push" or words[index].startswith("-")
 
 
 def check_push(words, cwd, text):
-    if Path(words[0]).name != "git":
-        return
-    subcommand, index = git_subcommand(words)
-    if subcommand is None:
-        return
-    if shell_expansion(subcommand):
-        raise PolicyError("Use a literal Git subcommand without shell expansions")
-    if subcommand != "push":
-        if any(
-            words[position : position + 2] == ["-C", "push"]
-            for position in range(len(words) - 1)
-        ):
-            raise PolicyError("Missing git -C directory before the Git subcommand")
-        return
-    if changed_git_context(text):
-        raise PolicyError(
-            "Do not change Git repository context with GIT_* assignments or env wrappers"
-        )
-    if any(shell_expansion(value) for value in (text, *words[1:])):
-        raise PolicyError("Use a literal git command without shell expansions")
-    if index is None:
-        raise PolicyError("Use a literal git subcommand")
-    if index != 1:
-        # commands() unwraps shell wrappers. Direct -C is supported, but all other
-        # Git global options would make the effective repository context ambiguous.
-        _, nodes = parse_shell(text)
+    index = 1
+    if words[index] != "push":
+        # A wrapper or assignment can change which repository Git will use.
+        nodes = parse_shell(text)[1]
         if (
             len(nodes) != 1
             or nodes[0].kind != "command"
             or any(part.kind != "word" or part.parts for part in nodes[0].parts)
             or Path(nodes[0].parts[0].word).name != "git"
+            or any(any(char in word for char in "$`~*?[]{}") for word in words)
         ):
             raise PolicyError(
                 "Use a separate literal git -C command without shell context changes"
             )
-        cursor = 1
-        while cursor < len(words) and words[cursor].startswith("-C"):
-            directory = words[cursor][2:]
-            if words[cursor] == "-C":
-                cursor += 1
-                if cursor == len(words):
+        while index < len(words) and words[index].startswith("-C"):
+            directory = words[index][2:]
+            if words[index] == "-C":
+                index += 1
+                if index == len(words):
                     raise PolicyError("Missing git -C directory")
-                directory = words[cursor]
+                directory = words[index]
             if directory:
                 # Resolve each chdir separately: relative paths follow the previous
                 # -C, symlink/.. uses the physical directory, and -C '' is a no-op.
                 cwd = (Path(cwd) / directory).resolve(strict=True)
                 if not cwd.is_dir():
                     raise PolicyError("git -C requires a directory")
-            cursor += 1
-        if cursor == len(words) or words[cursor] != "push":
+            index += 1
+        if index == len(words) or words[index] != "push":
             raise PolicyError(
                 "Only literal git -C directory options are supported before push"
             )
     args = words[index + 1 :]
+    if any("$" in arg or "`" in arg for arg in args):
+        raise PolicyError(
+            "Use literal push remotes and refspecs instead of shell expansions"
+        )
     if any(arg in {"--all", "--branches", "--mirror"} for arg in args):
         raise PolicyError("明确指定 push 目标分支，避免批量写入受保护分支。")
     positional = []
@@ -512,67 +460,25 @@ def check_push(words, cwd, text):
             )
 
 
-def reject_composite_push(text, entries):
-    """Require a push to be the only literal top-level shell command."""
-    if not any(
-        Path(words[0]).name == "git" and git_subcommand(words)[0] == "push"
-        for words in entries
-        if words
-    ):
-        return
-    _, nodes = parse_shell(text)
-    if len(nodes) != 1 or nodes[0].kind != "command":
-        raise PolicyError(
-            "Run git push as one independent literal command without shell composition"
-        )
-    parts = nodes[0].parts
-    if any(part.kind != "word" or part.parts for part in parts):
-        raise PolicyError(
-            "Run git push as one independent literal command without shell composition"
-        )
-    words = [part.word for part in parts]
-    if not words or Path(words[0]).name != "git":
-        raise PolicyError(
-            "Run git push as one independent literal command without shell composition"
-        )
-    if git_subcommand(words)[0] != "push":
-        raise PolicyError(
-            "Run git push as one independent literal command without shell composition"
-        )
-
-
-def check_push_payload(payload):
-    """Apply only the reusable push and protected-branch policy."""
-    parsed = []
-    for text in shell_texts(payload):
-        reject_nested_high_risk(text)
-        entries = commands(text)
-        reject_composite_push(text, entries)
-        parsed.append((text, entries))
+def check_pushes(payload):
+    parsed = [(text, commands(text)) for text in shell_texts(payload)]
     for text, entries in parsed:
-        if any(
-            Path(words[0]).name == "git" and "push" in words[1:] for words in entries
-        ) and any(
+        pushes = [words for words in entries if is_push(words)]
+        if pushes and any(
             Path(words[0]).name in {"cd", "pushd", "export"} for words in entries
         ):
             raise PolicyError(
                 "Run push as a separate command from its target repository"
             )
-        for words in entries:
+        for words in pushes:
             check_push(words, payload["cwd"], text)
     return parsed
-
-
-def check_generic(payload):
-    """Apply only push and protected-branch checks to non-Claude events."""
-    return check_push_payload(payload)
 
 
 def check(payload):
     if payload.get("hook_event_name") == "UserPromptSubmit":
         return record(payload)
-    parsed = check_push_payload(payload)
-    return check_merge(payload, parsed)
+    return check_merge(payload, check_pushes(payload))
 
 
 if __name__ == "__main__":

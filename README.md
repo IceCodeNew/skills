@@ -32,6 +32,26 @@ These definitions adapt [Anthropic’s feature-dev agents](https://github.com/an
 
 Copy or link the skill's directory into the skills folder of your agent. The agent reads `SKILL.md` at the start of a session and applies the skill when a task matches its `description` or the trigger phrases in its `when_to_use`.
 
+## Hooks
+
+These [hooks](hooks/) guard against accidents. **This is not a sandbox.** Scripts whose contents the hooks cannot see can still run.
+
+- `block-rm` blocks shell `rm` and suggests `trash-put -- <path>` when available, otherwise `trash <path>`.
+- `protected-branches` blocks protected pushes. In Claude Code’s bypass mode, protected merges need a separate user message such as `允许合并 PR #12`. The other adapters block recognized merges and leave them to the user.
+- `require-tmux` keeps common development servers in tmux.
+- `post-edit-check` reports diagnostics from locally installed linters after edits.
+
+Run the command for your harness from this checkout with Python 3 and `uv` on PATH. Keep the checkout in place and restart the harness. The installer creates a Python 3.13 environment with `bashlex` under the target configuration directory. Branch checks need Git and an authenticated `gh`.
+
+| Harness | Install |
+|---|---|
+| Claude Code | `python3 harness/install.py claude` |
+| Pi | `python3 harness/install.py pi` |
+| Alma | `python3 harness/install.py alma` |
+| dsh | `python3 harness/install.py dsh` |
+
+Append `--uninstall` to remove the hooks. Use `--config-dir DIR` for a different profile root on both commands. Alma logs the deny reason and shows the agent a generic cancellation. The dsh desktop and headless profiles need `@deepseek-ai/dsh-hooks-claude-code` installed.
+
 ## Tests
 
 `tests/devflow/` holds the end-to-end tests for `devflow`. The tests use real git repositories, the `age` binaries, and the editor server over HTTP, so they need git 2.31 or later, Python 3.10 or later, `age` and `rsync` 3.1 or later on `PATH`:

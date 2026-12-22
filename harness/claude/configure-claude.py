@@ -22,15 +22,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--enable", nargs="+", choices=ROLES)
     parser.add_argument("--disable", nargs="+", choices=ROLES)
+    parser.add_argument("--uninstall", action="store_true")
     args = parser.parse_args()
     directory = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
-    directory.mkdir(parents=True, exist_ok=True)
     path = directory / "settings.json"
+    if args.uninstall and not path.exists():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
     data = json.loads(path.read_text()) if path.exists() else {}
     original = json.dumps(data, sort_keys=True)
     hooks = data.setdefault("hooks", {})
     env = data.setdefault("env", {})
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[2] / "hooks"
     scripts = {
         str(root / (name + extension)) for name in ROLES for extension in (".py", ".sh")
     }
@@ -52,6 +55,9 @@ def main():
         entries[:] = [entry for entry in entries if entry.get("hooks")]
     for role, (event, matcher) in ROLES.items():
         key = "CLAUDE_DEV_HOOK_" + role.upper().replace("-", "_")
+        if args.uninstall:
+            env.pop(key, None)
+            continue
         if role in (args.disable or []):
             env[key] = "0"
         if role in (args.enable or []):
@@ -77,6 +83,11 @@ def main():
             if matcher is None:
                 group.pop("matcher")
             hooks.setdefault(event, []).append(group)
+    if args.uninstall:
+        data["hooks"] = {event: entries for event, entries in hooks.items() if entries}
+        for section in ("hooks", "env"):
+            if not data[section]:
+                del data[section]
     if json.dumps(data, sort_keys=True) == original:
         return
     with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as temp:
