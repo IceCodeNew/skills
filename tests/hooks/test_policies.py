@@ -969,7 +969,7 @@ else: sys.exit("Unsupported fixture operation: " + repr(args))
             **fields,
         }
         process = subprocess.run(
-            [PYTHON, "-E", "-s", HOOKS / "policy-cli.py"],
+            [PYTHON, "-E", "-s", HOOKS.parent / "harness/policy-cli.py"],
             input=json.dumps(event),
             text=True,
             capture_output=True,

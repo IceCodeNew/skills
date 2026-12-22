@@ -9,7 +9,7 @@ import tempfile
 from http.client import HTTPException
 from pathlib import Path
 
-POLICY = Path(__file__).resolve().parents[1] / "hooks/policy-cli.py"
+POLICY = Path(__file__).resolve().with_name("policy-cli.py")
 MCP = r".+__(?:merge_pull_request|ctx_(?:execute(?:_file)?|batch(?:_execute)?))"
 
 
