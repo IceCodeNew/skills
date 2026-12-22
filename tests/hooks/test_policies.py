@@ -571,6 +571,28 @@ else: sys.exit("Unsupported fixture operation: " + repr(args))
             self.denied(self.invoke("pre", "git push origin HEAD:refs/heads/develop"))
         )
 
+    def test_user_entire_remotes_follow_github_branch_protection(self):
+        """Given an Entire mirror remote / When pushing / Then the GitHub repository's rules apply."""
+        for forge, branch, reason in [
+            ("gh", "topic", None),
+            ("gh", "trunk", "受保护分支 trunk"),
+            ("gh", "custom-protected", "受保护分支 custom-protected"),
+            ("other", "topic", "Cannot resolve the push destination"),
+        ]:
+            with self.subTest(forge=forge, branch=branch):
+                url = f"entire://region.entire.io/{forge}/owner/repo"
+                subprocess.run(
+                    ["git", "remote", "set-url", "origin", url],
+                    cwd=self.root,
+                    check=True,
+                )
+                result = self.invoke("pre", f"git push origin {branch}")
+                if reason is None:
+                    self.assertEqual(result, {})
+                else:
+                    self.assertTrue(self.denied(result), result)
+                    self.assertIn(reason, json.dumps(result, ensure_ascii=False))
+
     def test_user_every_remote_push_destination_is_protected(self):
         """Given two push URLs / When one protects the target / Then no push is allowed."""
         subprocess.run(

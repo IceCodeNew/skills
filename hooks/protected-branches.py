@@ -417,6 +417,9 @@ def check_push(words, cwd, text):
         else:
             parsed = urlparse(url)
             host, repo = parsed.hostname, parsed.path.lstrip("/")
+            # Entire serves GitHub repositories under /gh/, and only GitHub knows their branches.
+            if parsed.scheme == "entire" and repo.startswith("gh/"):
+                host, repo = "github.com", repo.removeprefix("gh/")
         repo = repo.removesuffix(".git")
         if not host or len(repo.split("/")) != 2:
             raise PolicyError("Cannot resolve the push destination repository")
