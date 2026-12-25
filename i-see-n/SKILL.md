@@ -46,6 +46,7 @@ Scale check depth to blast radius and reversibility; skip ceremony for private, 
 - **Contracts**: exports, fields, flags, options, persisted schemas, and observables (error text, order, timing) are compatibility contracts. Flag unintended public growth, breaking changes lacking versioning/migration/cutover (consumer/data scope, retirement, recovery), and silent input widening or invented semantics (masks caller bugs and freezes accidental behavior).
 - **Boundaries**: flag internal cross-module imports bypassing declared surfaces/seams, domain semantics pushed into shared layers for incidental reuse, parallel authority roots, admission bypasses, uncoordinated writers for one fact, and direct edits to generated/derived files.
 - **Recovery**: for persistence, async/concurrency, external I/O, or irreversible/compensable effects, check partial/stale state, cancellation, timeout, idempotency, conflict, uncertain commit, retry, restart, and replay; flag recovery not converging to rollback, forward repair, or reconciliation.
+- **Safe C / Safe C++**: review statically (no `safecc`/`safec++` or tests); flag `__unsafe` misuse, annotation/bounds/span mismatches, and flag relaxation.
 - **Suppressions**: exception baselines are shrink-only because silencing checks hides regressions. Flag new lint/type/test suppressions, weakened assertions, skipped checks, broadened baselines, or guard escapes unless the source is immutable here and records why, owner, removal condition, and residual risk.
 
 ## Fast pass
