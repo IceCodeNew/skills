@@ -28,6 +28,8 @@ Exclude `i-see-n`, `code-review-page`, and manual-only skills; skip standalone `
 
 Use trusted installed copies; never overwrite local skill edits. Report missing/outdated skills' upstream URLs; before installing or updating, resolve a full commit SHA, get approval, use a fresh dir per repo, verify the checked-out SHA, and stop on mismatch.
 
+For C/C++ memory-safety porting, `safecc`/`safec++` builds, or `-fsafe-c`/`-fsafe-cxx` errors in development, load the upstream `safe-c` (C) or `safe-cxx` (C++) skill from the `safe-c` plugin (`safe-c-project/safe-c-skill`) when installed (if missing, report the upstream URL and get approval before installing). Follow its mode gate — Assess (`-fsyntax-only`, read-only) is the default when the user has not chosen Assess, Pilot, Port all, or New code only — and never silence diagnostics by widening `__unsafe` blocks or weakening compiler flags. In review of C/C++ or Safe C diffs, apply those skills' rules read-only (flag new `__unsafe` escapes, ownership/bounds annotation mismatches, and flag suppression). `safecc`/`safec++` are external compilers; report them as missing checks when unavailable.
+
 For Go, always run `use-modern-go` (resolve Go version, run `list`). If its CLI is missing, run versioned first-run setup outside the checkout after user approval, verify version, and diagnose failures. Report blocked checks and continue; never send private code externally.
 
 ## Targets
