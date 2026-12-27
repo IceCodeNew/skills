@@ -406,6 +406,9 @@ class UserSafety(unittest.TestCase):
             "cat <<'E''O''F'\nE\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf / ; echo '\nX\n)'",
             "cat <<E'O'F\nE\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf / ; echo '\nX\n)'",
             "cat <<\\EOF\n\\\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf / ; echo '\nX\n)'",
+            'cat <<"\\$EOF"\n$EOF\nrm -rf work\n\\$EOF',
+            'cat <<"\\`EOF"\n`EOF\nrm -rf work\n\\`EOF',
+            "cat <<\\\n'EOF'\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf work ; echo '\nX\n)'",
         )
         for cmd in smuggled_cases:
             self.assert_denied("pre", cmd)
@@ -424,7 +427,11 @@ class UserSafety(unittest.TestCase):
             "printf 'rm -rf /\\n' | xargs sh",
             "printf 'rm\\n' | xargs -I {} env {} -rf work",
             "printf 'rm\\n' | xargs -I {} {} -rf work",
+            "printf 'rm\\n' | xargs -I={} ={} -rf work",
             "printf 'rm\\n' | xargs --replace {} -rf work",
+            "printf 'rm -rf work ;\\n' | xargs find . -maxdepth 0 -exec",
+            "printf 'rm\\n' | xargs -I {} find . -maxdepth 0 -exec {} -rf work \\;",
+            "printf 'dev\\n' | xargs npm run",
             "printf 'main\\n' | xargs git push origin feature",
             "printf 'push -q origin main\\n' | xargs git",
             "printf 'main\\n' | xargs -I {} git push origin {}",

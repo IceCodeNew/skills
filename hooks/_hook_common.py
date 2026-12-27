@@ -39,6 +39,10 @@ WRAPPERS = {*WRAPPER_VALUE_FLAGS, "command", "builtin", "nohup", "setsid", "busy
 SHELL_LANGUAGES = {"shell", "sh", "bash", "zsh", "dash", "ksh", "fish"}
 SAFE_SCRIPT_LANGUAGES = {"python", "javascript", "typescript"}
 POSIX_SHELLS = {"bash", "sh", "dash", "zsh", "ksh"}
+XARGS_BLOCKED_TARGETS = {
+    "git", "gh", "curl", "wget", "find", *POSIX_SHELLS, "fish",
+    "npm", "pnpm", "bun", "yarn", "npx", "bunx", "vite", "uvicorn", "next", "nuxt", "astro", "fastapi",
+}
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 FISH_VALUE_OPTIONS = {"-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"}
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -92,6 +96,19 @@ def shell_texts(payload):
 
 def deny(reason):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
+def _parse_heredoc_delimiter(raw_word):
+    """Parse a heredoc delimiter and fail closed on backslashes where shlex diverges from POSIX bash."""
+    if "\\" in raw_word:
+        raise PolicyError(f"Unsupported heredoc delimiter: {raw_word}")
+    try:
+        tokens = shlex.split(raw_word)
+    except ValueError as error:
+        raise PolicyError(f"Unsupported heredoc delimiter: {raw_word}") from error
+    if len(tokens) != 1:
+        raise PolicyError(f"Unsupported heredoc delimiter: {raw_word}")
+    return tokens[0]
 
 
 def _skip_outer_heredocs(text, index, pending_heredocs):
@@ -161,15 +178,12 @@ def _replace_command_sub_heredocs(text):
                 index = match.end()
                 at_word_start = False
                 continue
-        if not in_double and text[index : index + 2] == "<<" and text[index : index + 3] != "<<<" and (hd_match := HEREDOC_START.match(text, index)):
-            raw_delim = hd_match[2]
-            try:
-                tokens = shlex.split(raw_delim)
-            except ValueError as error:
-                raise PolicyError(f"Unsupported heredoc delimiter: {raw_delim}") from error
-            if len(tokens) != 1:
-                raise PolicyError(f"Unsupported heredoc delimiter: {raw_delim}")
-            pending_heredocs.append((tokens[0], hd_match[1] == "-"))
+        if not in_double and text[index : index + 2] == "<<" and text[index : index + 3] != "<<<":
+            hd_match = HEREDOC_START.match(text, index)
+            if hd_match is None:
+                raise PolicyError("Unsupported heredoc syntax")
+            delim = _parse_heredoc_delimiter(hd_match[2])
+            pending_heredocs.append((delim, hd_match[1] == "-"))
             out.append(hd_match[0])
             index = hd_match.end()
             at_word_start = False
@@ -210,7 +224,7 @@ def parse_shell(text):
                     start = begin + 1
                     break
             for begin, kind, end, word in heredocs if start is not None else ():
-                delimiter = shlex.split(word)[0]
+                delimiter = _parse_heredoc_delimiter(word)
                 tabs = r"\t*" if kind == "LESS_LESS_MINUS" else ""
                 close = re.compile(rf"^{tabs}{re.escape(delimiter)}(?:\n|\Z)", re.MULTILINE).search(text, start)
                 if close is None:
@@ -274,7 +288,7 @@ def _consume_wrapper_options(wrapper, words):
             if wrapper == "xargs" and flag == "-I":
                 xargs_replace = val
             continue
-        if flag in opt_value_flags or any(flag.startswith(opt + "=") for opt in (*value_flags, *opt_value_flags)):
+        if flag in opt_value_flags or any(opt.startswith("--") and flag.startswith(opt + "=") for opt in (*value_flags, *opt_value_flags)):
             if wrapper == "xargs":
                 if flag == "--replace":
                     xargs_replace = "{}"
@@ -322,8 +336,8 @@ def _unwrap_wrappers(words):
             raise PolicyError("xargs target command cannot be dynamic")
         if xargs_replace is not None and (not xargs_replace or xargs_replace in words[0]):
             raise PolicyError("xargs placeholder cannot be used in the target command name")
-        if Path(words[0]).name in {"git", "gh", "curl", "wget", *POSIX_SHELLS, "fish"}:
-            raise PolicyError("xargs cannot supply dynamic arguments to git, gh, HTTP clients, or shells")
+        if Path(words[0]).name in XARGS_BLOCKED_TARGETS:
+            raise PolicyError("xargs cannot supply dynamic arguments to git, gh, find, HTTP clients, dev servers, or shells")
     return words, changed_dir
 
 
