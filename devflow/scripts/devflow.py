@@ -13,11 +13,19 @@ from tempfile import mkdtemp
 MIN_PYTHON = (3, 10)
 if sys.version_info >= MIN_PYTHON:
     from devflowlib import entry, guard, pointer, server, storage, workflow
-    from devflowlib.storage import BRANCH, BRANCH_NAME, CLI, FORMAT_REFERENCE, DevflowError, Repo, find_repo
+    from devflowlib.storage import (
+        BRANCH,
+        BRANCH_NAME,
+        DevflowError,
+        Repo,
+        find_repo,
+    )
 
 POINTER_STATES = {
-    "current": "已写入", "ambiguous": "指引标记异常，先手动修正",
-    "outdated": "指引块已过时，运行 {command} 更新", "missing": "缺少指引块，运行 {command} 重新写入",
+    "current": "已写入",
+    "ambiguous": "指引标记异常，先手动修正",
+    "outdated": "指引块已过时，运行 {command} 更新",
+    "missing": "缺少指引块，运行 {command} 重新写入",
 }
 
 
@@ -38,13 +46,19 @@ def _staging(repo: Repo) -> Iterator[Path]:
 
 
 def _publish(
-    repo: Repo, packed: bytes, keys: tuple[Path, str], parent: str | None, previous: bytes | None, *, update_working: bool = False
+    repo: Repo,
+    packed: bytes,
+    keys: tuple[Path, str],
+    parent: str | None,
+    previous: bytes | None,
+    *,
+    update_working: bool = False,
 ) -> tuple[str, list[str]]:
     changed = previous != packed
     with _staging(repo) as tmp:
         candidate = tmp / "workflow"
         storage.unpack(packed, candidate)
-        if found := [e.replace(str(candidate), str(repo.workflow_dir)) for e in workflow.problems(candidate)]:
+        if found := [err.replace(str(candidate), str(repo.workflow_dir)) for err in workflow.problems(candidate)]:
             return "invalid", found
         try:
             with ExitStack() as rollback:
@@ -66,7 +80,7 @@ def _publish(
                     rollback.callback(published.rename, candidate)
                 staged_entry = tmp / "entry"
                 staged_entry.write_text(
-                    entry.render_entry(published, repo.workflow_dir, repo.entry_file, workflow.load_flow(published), CLI, FORMAT_REFERENCE),
+                    entry.render_entry(published, repo.workflow_dir, repo.entry_file, workflow.load_flow(published)),
                     encoding="utf-8",
                 )
                 if changed:
@@ -87,7 +101,8 @@ def save_workflow(repo: Repo) -> tuple[str, list[str]]:
     if problem := storage.identity_problem(keys[0]):
         raise DevflowError(problem)
     parent = storage.tip(repo)
-    return _publish(repo, storage.pack(repo.workflow_dir), keys, parent, storage.read_snapshot(repo, parent, keys) if parent else None)
+    previous = storage.read_snapshot(repo, parent, keys) if parent else None
+    return _publish(repo, storage.pack(repo.workflow_dir), keys, parent, previous)
 
 
 def cmd_init(repo: Repo, args: argparse.Namespace) -> int:
@@ -110,7 +125,9 @@ def cmd_init(repo: Repo, args: argparse.Namespace) -> int:
             raise DevflowError("模板未通过校验：" + "；".join(problems))
         rollback.pop_all()
     print(
-        f"已用完整模板初始化流程，并加密保存到本地分支 {BRANCH_NAME}。\n工作副本：{repo.workflow_dir}\n入口文件：{repo.entry_file}\n"
+        f"已用完整模板初始化流程，并加密保存到本地分支 {BRANCH_NAME}。\n"
+        f"工作副本：{repo.workflow_dir}\n"
+        f"入口文件：{repo.entry_file}\n"
         f"身份文件：{identity}（{'新建' if created else '沿用已有的文件'}）。备份这个文件，不要放进任何仓库；丢失后，流程分支上的历史版本无法解密。\n"
         f"推送保护：已安装（{reason or hook}）"
     )
@@ -120,22 +137,28 @@ def cmd_init(repo: Repo, args: argparse.Namespace) -> int:
 def cmd_save(repo: Repo, args: argparse.Namespace) -> int:
     status, problems = save_workflow(repo)
     if status == "invalid":
-        print("未保存。先修正以下问题：\n" + "\n".join(f"- {p}" for p in problems))
+        print("未保存。先修正以下问题：\n" + "\n".join(f"- {problem}" for problem in problems))
         return 1
-    print(f"内容没有变化，已重新生成入口文件 {repo.entry_file}。" if status == "unchanged" else f"已加密保存新版本到 {BRANCH_NAME}，并更新入口文件 {repo.entry_file}。")
+    if status == "unchanged":
+        print(f"内容没有变化，已重新生成入口文件 {repo.entry_file}。")
+    else:
+        print(f"已加密保存新版本到 {BRANCH_NAME}，并更新入口文件 {repo.entry_file}。")
     return 0
 
 
 def cmd_load(repo: Repo, args: argparse.Namespace) -> int:
-    keys, parent, commit = storage.read_keys(repo), storage.tip(repo), storage.resolve(repo, args.rev)
-    packed, protect_edits = storage.read_snapshot(repo, commit, keys), not args.force and repo.workflow_dir.is_dir()
+    keys = storage.read_keys(repo)
+    parent = storage.tip(repo)
+    commit = storage.resolve(repo, args.rev)
+    packed = storage.read_snapshot(repo, commit, keys)
+    protect_edits = not args.force and repo.workflow_dir.is_dir()
     previous: bytes | None = packed
     if commit != parent:
         try:
             previous = storage.read_snapshot(repo, parent, keys)
-        except DevflowError:
+        except DevflowError as error:
             if protect_edits:
-                raise DevflowError("无法核对当前快照。请先备份工作副本，确认后再用 load --force 恢复指定版本。")
+                raise DevflowError("无法核对当前快照。请先备份工作副本，确认后再用 load --force 恢复指定版本。") from error
             previous = None
     if protect_edits:
         for path in repo.workflow_dir.rglob("*"):
@@ -145,10 +168,24 @@ def cmd_load(repo: Repo, args: argparse.Namespace) -> int:
             raise DevflowError("工作副本中有未保存的修改。先运行 save 保存，或者加 --force 丢弃这些修改。")
     status, problems = _publish(repo, packed, keys, parent, previous, update_working=True)
     if status == "invalid":
-        print(f"版本 {args.rev} 未通过校验，工作副本和入口文件没有更新：\n" + "\n".join(f"- {p}" for p in problems))
+        print(f"版本 {args.rev} 未通过校验，工作副本和入口文件没有更新：\n" + "\n".join(f"- {problem}" for problem in problems))
         return 1
-    print(f"已把版本 {args.rev} 恢复到工作副本 {repo.workflow_dir}。" + (f"\n恢复的内容已作为新版本保存到 {BRANCH_NAME}。" if status == "saved" else ""))
+    suffix = f"\n恢复的内容已作为新版本保存到 {BRANCH_NAME}。" if status == "saved" else ""
+    print(f"已把版本 {args.rev} 恢复到工作副本 {repo.workflow_dir}。{suffix}")
     return 0
+
+
+def _entry_matches_saved(repo: Repo, saved: bytes | None) -> bool:
+    if saved is None or not repo.entry_file.is_file():
+        return False
+    published = repo.data_dir / "published" / storage.fingerprint(saved)
+    if not published.is_dir() or storage.pack(published) != saved:
+        return False
+    try:
+        expected = entry.render_entry(published, repo.workflow_dir, repo.entry_file, workflow.load_flow(published))
+    except DevflowError:
+        return False
+    return repo.entry_file.read_text(encoding="utf-8") == expected
 
 
 def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
@@ -163,23 +200,22 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
         return 0
     keys = storage.read_keys(repo)
     found = workflow.problems(repo.workflow_dir) if repo.workflow_dir.is_dir() else []
-    id_problem, saved = storage.identity_problem(keys[0]), None
+    id_problem = storage.identity_problem(keys[0])
+    saved: bytes | None = None
     if id_problem is None:
         try:
             saved = storage.read_snapshot(repo, BRANCH, keys)
         except DevflowError as error:
             id_problem = f"无法解密或读取快照：{error}"
-    wc = (
-        " 不存在。运行 load 恢复。" if not repo.workflow_dir.is_dir()
-        else "，无法与流程分支比较" if id_problem is not None
-        else "，有未保存的修改。运行 save 保存。" if storage.pack(repo.workflow_dir) != saved
-        else "，与流程分支一致"
-    )
-    pub = repo.data_dir / "published" / storage.fingerprint(saved) if saved is not None else None
-    ok = (
-        pub is not None and pub.is_dir() and storage.pack(pub) == saved and repo.entry_file.is_file()
-        and repo.entry_file.read_text(encoding="utf-8") == entry.render_entry(pub, repo.workflow_dir, repo.entry_file, workflow.load_flow(pub), CLI, FORMAT_REFERENCE)
-    )
+    if not repo.workflow_dir.is_dir():
+        working_note = " 不存在。运行 load 恢复。"
+    elif id_problem is not None:
+        working_note = "，无法与流程分支比较"
+    elif storage.pack(repo.workflow_dir) != saved:
+        working_note = "，有未保存的修改。运行 save 保存。"
+    else:
+        working_note = "，与流程分支一致"
+    entry_ok = _entry_matches_saved(repo, saved)
     files, warnings = pointer.recorded(repo)
     found.extend(warnings)
     installed, hook, reason = guard.state(repo)
@@ -187,49 +223,72 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
         found.append(f"推送保护未安装：{reason}")
     if id_problem is not None:
         found.append(id_problem)
+    entry_suffix = "" if saved is None or entry_ok else "，与流程目录不一致，可能被手动修改过，或者技能目录移动过。运行 save 重新生成。"
+    guard_line = f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}"
     lines += [
         f"流程分支：{BRANCH_NAME}，共 {hist[0]} 个版本，最近保存于 {hist[1]}",
-        f"工作副本：{repo.workflow_dir}{wc}",
-        f"入口文件：{repo.entry_file}" + ("" if saved is None or ok else "，与流程目录不一致，可能被手动修改过，或者技能目录移动过。运行 save 重新生成。"),
+        f"工作副本：{repo.workflow_dir}{working_note}",
+        f"入口文件：{repo.entry_file}{entry_suffix}",
         *(["指引块：还没有写入任何说明文件。运行 sync 写入。"] if not files and not warnings else []),
-        *(f"指引块：{p}（{POINTER_STATES[pointer.block_state(p)].format(command=r)}）" for p, r in files.items()),
-        f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}",
+        *(f"指引块：{path}（{POINTER_STATES[pointer.block_state(path)].format(command=command)}）" for path, command in files.items()),
+        guard_line,
         f"加密：age，身份文件 {keys[0]}",
         "问题：无" if not found else "问题：",
-        *(f"- {p}" for p in found),
+        *(f"- {problem}" for problem in found),
     ]
     print("\n".join(lines))
     return 0
 
 
-def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
-    handlers = {"init": cmd_init, "status": cmd_status, "save": cmd_save, "load": cmd_load}
-    if args.command in handlers:
-        return handlers[args.command](repo, args)
-    if args.command == "serve":
-        server.serve(repo, args.port, save_workflow)
-        return 0
-    if args.command == "guard":
-        installed, hook, reason = guard.install(repo)
-        print(f"推送保护：已安装（{hook}）" if installed else f"推送保护：未安装。{reason}")
-        return 0 if installed else 1
-    if args.command == "sync":
-        for path, changed in pointer.sync(repo, args.file):
-            print(f"已在 {path} 中写入读取流程的指引。" if changed else f"{path} 中已有读取流程的指引，没有修改。")
-        return 0
-    if args.command == "add-plugin":
-        path = workflow.add_plugin_from_template(repo.workflow_dir, args.stage, args.template)
-        count = workflow.placeholders(path)
-        print(f"已从模板 {args.template} 添加插件：{path}\n" + (f"插件中有 {count} 处待填写的内容（{{{{…}}}}）。填完后运行 save。" if count else "运行 save 使插件生效。"))
-        return 0
+def cmd_serve(repo: Repo, args: argparse.Namespace) -> int:
+    server.serve(repo, args.port, save_workflow)
+    return 0
+
+
+def cmd_guard(repo: Repo, args: argparse.Namespace) -> int:
+    installed, hook, reason = guard.install(repo)
+    print(f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}")
+    return 0 if installed else 1
+
+
+def cmd_sync(repo: Repo, args: argparse.Namespace) -> int:
+    for path, changed in pointer.sync(repo, args.file):
+        print(f"已在 {path} 中写入读取流程的指引。" if changed else f"{path} 中已有读取流程的指引，没有修改。")
+    return 0
+
+
+def cmd_add_plugin(repo: Repo, args: argparse.Namespace) -> int:
+    path = workflow.add_plugin_from_template(repo.workflow_dir, args.stage, args.template)
+    count = workflow.placeholders(path)
+    next_step = f"插件中有 {count} 处待填写的内容（{{{{…}}}}）。填完后运行 save。" if count else "运行 save 使插件生效。"
+    print(f"已从模板 {args.template} 添加插件：{path}\n{next_step}")
+    return 0
+
+
+def cmd_edit(repo: Repo, args: argparse.Namespace) -> int:
     command = args.editor[1:] if args.editor[:1] == ["--"] else args.editor
     if not command:
         raise DevflowError("请用 edit -- <命令> 指定编辑命令。")
     if not repo.workflow_dir.is_dir():
         raise DevflowError("没有流程工作副本。先运行 init 或 load。")
-    if code := subprocess.run(command, cwd=repo.workflow_dir).returncode:
+    if code := subprocess.run(command, cwd=repo.workflow_dir, check=False).returncode:
         raise DevflowError(f"编辑命令退出码为 {code}，未发布。请检查工作副本。")
     return cmd_save(repo, args)
+
+
+def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
+    handlers = {
+        "init": cmd_init,
+        "status": cmd_status,
+        "save": cmd_save,
+        "load": cmd_load,
+        "serve": cmd_serve,
+        "guard": cmd_guard,
+        "sync": cmd_sync,
+        "add-plugin": cmd_add_plugin,
+        "edit": cmd_edit,
+    }
+    return handlers[args.command](repo, args)
 
 
 def main(argv: list[str]) -> int:

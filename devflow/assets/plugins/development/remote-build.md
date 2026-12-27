@@ -12,11 +12,12 @@
 
 ```bash
 sync_sources() (
-    set -eu
+    set -euo pipefail
     root=$(git rev-parse --show-toplevel)
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    if git -C "$root" submodule status --recursive | grep -q '^[-U]'; then
+    git -C "$root" submodule status --recursive >"$tmp/submodules"
+    if grep -q '^[-U]' "$tmp/submodules"; then
         echo '子模块尚未初始化或存在冲突。请准备好完整源码后重试。' >&2
         exit 1
     fi
@@ -86,7 +87,7 @@ remote_dir='{{远程目录，例如 src/app}}'
 q() { python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$1"; }
 commit='' version=''
 if commit=$(git rev-parse --verify --quiet HEAD); then
-    if git -C "$(git rev-parse --show-toplevel)" ls-files -v --full-name --recurse-submodules | LC_ALL=C grep -q '^[a-zS] '; then
+    if git -C "$(git rev-parse --show-toplevel)" ls-files -v --full-name --recurse-submodules | LC_ALL=C grep '^[a-zS] ' >/dev/null; then
         echo '存在设置了 assume-unchanged 或 skip-worktree 的文件，无法核对构建版本。请先确认文件状态。' >&2
         exit 1
     fi
