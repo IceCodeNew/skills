@@ -14,7 +14,6 @@ import tarfile
 import time
 from collections import Counter
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
 from html import escape as esc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -29,17 +28,13 @@ ASSETS, CLI, FORMAT_REF = SKILL_DIR / "assets", Path(__file__).resolve(), SKILL_
 FLOW_FILE, STAGE_FILE, CONFIG_KEY, DEF_TARGETS = "flow.json", "STAGE.md", "devflow.pointer", "devflow.syncDefault"
 STAGE_ID, PLACEHOLDER = re.compile(r"[a-z][a-z0-9-]{0,31}"), re.compile(r"\{\{.*?\}\}", re.DOTALL)
 SCHEMAS = {
-    "环节": {"id": str, "title": str, "summary": str, "enabled": bool, "confirm": bool, "on_failure": (str, type(None))},
-    "任务类型": {"id": str, "title": str, "summary": str, "stages": list},
+    "stages": ("环节", {"id": str, "title": str, "summary": str, "enabled": bool, "confirm": bool, "on_failure": (str, type(None))}),
+    "routes": ("任务类型", {"id": str, "title": str, "summary": str, "stages": list}),
 }
 MARKER, CHAINED, BEGIN, END = b"#!/bin/sh\n# devflow pre-push guard:", "pre-push.devflow-chained", "<!-- devflow:begin -->", "<!-- devflow:end -->"
 # Strip Git hook env overrides; fixed author/UTC keep identity out of _local/devflow.
-REPO_OVERRIDES = {
-    "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_IMPLICIT_WORK_TREE",
-    "GIT_REPLACE_REF_BASE", "GIT_NAMESPACE", "GIT_CONFIG",
-}
-COMMIT_ENV = {"GIT_AUTHOR_NAME": "devflow", "GIT_AUTHOR_EMAIL": "devflow@localhost", "GIT_COMMITTER_NAME": "devflow", "GIT_COMMITTER_EMAIL": "devflow@localhost"}
+REPO_OVERRIDES = {"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_IMPLICIT_WORK_TREE", "GIT_REPLACE_REF_BASE", "GIT_NAMESPACE", "GIT_CONFIG"}
+COMMIT_ENV = {f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "devflow"), ("EMAIL", "devflow@localhost"))}
 PTR_STATES = {"current": "已写入", "ambiguous": "指引标记异常，先手动修正", "outdated": "指引块已过时，运行 {command} 更新", "missing": "缺少指引块，运行 {command} 重新写入"}
 BLOCK = f"{BEGIN}\n## 项目开发流程\n\n在 git 仓库中开始任务前运行 `git rev-parse --path-format=absolute --git-common-dir`；若输出目录下存在 `{DATA_DIR}/{ENTRY_FILE}`，完整阅读并遵循（仅存本机，勿入库）。\n{END}\n"
 MAX_BODY, STEP_S, FADE, NO_FAIL, DEF_STAGE = 1 << 20, 1.3, 0.12, "_none", "ci"
@@ -56,7 +51,7 @@ _wt = lambda p, s, **kw: p.write_text(s, encoding="utf-8", **kw)
 _fp = lambda b: hashlib.sha256(b).hexdigest()
 _sdir = lambda d, sid: d / "stages" / sid
 _gscript = lambda: _rt(ASSETS / "pre-push").replace("@GUARDED_REF@", BRANCH).encode()
-_norm = lambda s: " ".join(s.split())
+_title = lambda p: ln[2:].strip() if (ln := _rt(p).partition("\n")[0]).startswith("# ") else p.stem
 
 
 class DevflowError(Exception):
@@ -75,13 +70,10 @@ def run(cmd, cwd, *, input=None, env=None, check=True):
     return res.stdout if check else res
 
 
-@dataclass(frozen=True)
 class Repo:
-    top: Path
-    common_dir: Path
-    data_dir: Path
-    workflow_dir: Path
-    entry_file: Path
+    def __init__(self, top, common):
+        self.top, self.common_dir, self.data_dir = top, common, common / DATA_DIR
+        self.workflow_dir, self.entry_file = self.data_dir / "workflow", self.data_dir / ENTRY_FILE
 
     @contextmanager
     def edit(self):
@@ -98,21 +90,18 @@ class Repo:
                 raise DevflowError("流程正在由其他会话修改，请刷新重试。") from err
             yield
 
-    def git(self, *args, input=None, env=None):
+    def git(self, *args, input=None, env=None, opt=False):
+        if opt:
+            res = run(["git", *args], self.top, input=input, env=env, check=False)
+            return res.stdout if res.returncode == 0 else None
         return os.fsdecode(run(["git", *args], self.top, input=input, env=env).removesuffix(b"\n"))
 
-    def git_opt(self, *args):
-        res = run(["git", *args], self.top, check=False)
-        return res.stdout if res.returncode == 0 else None
-
     def cfg(self, key, *, all_values=False):
-        out = self.git_opt("config", "--local", *(["--null", "--get-all"] if all_values else ["--get"]), key)
-        if all_values:
-            return [os.fsdecode(v) for v in out.split(b"\0") if v] if out else []
-        return os.fsdecode(out.removesuffix(b"\n")) if out is not None else None
+        out = self.git("config", "--local", *(["--null", "--get-all"] if all_values else ["--get"]), key, opt=True)
+        return ([os.fsdecode(v) for v in out.split(b"\0") if v] if out else []) if all_values else (os.fsdecode(out.removesuffix(b"\n")) if out is not None else None)
 
     def tip(self, ref=BRANCH):
-        out = self.git_opt("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+        out = self.git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", opt=True)
         return os.fsdecode(out.removesuffix(b"\n")) if out is not None else None
 
     def keys(self):
@@ -142,11 +131,9 @@ def find_repo(cwd):
     if not (m := re.search(r"(\d+)\.(\d+)", run(["git", "version"], cwd).decode())) or (int(m[1]), int(m[2])) < MIN_GIT:
         raise DevflowError(f"需要 git {MIN_GIT[0]}.{MIN_GIT[1]}+。")
     try:
-        top, common = (Path(os.fsdecode(run(["git", "rev-parse", *a], cwd).removesuffix(b"\n"))) for a in (("--show-toplevel",), ("--path-format=absolute", "--git-common-dir")))
+        return Repo(*(Path(os.fsdecode(run(["git", "rev-parse", *a], cwd).removesuffix(b"\n"))) for a in (("--show-toplevel",), ("--path-format=absolute", "--git-common-dir"))))
     except DevflowError as err:
         raise DevflowError(f"不在 git 工作树中：{cwd}") from err
-    data = common / DATA_DIR
-    return Repo(top, common, data, data / "workflow", data / ENTRY_FILE)
 
 
 def pack(directory):
@@ -180,8 +167,8 @@ def load_flow(directory):
     if not isinstance(raw, dict) or not isinstance(raw.get("stages"), list) or not isinstance(raw.get("routes", []), list):
         raise DevflowError(f"{FLOW_FILE} 结构无效。")
     out = []
-    for key, label in (("stages", "环节"), ("routes", "任务类型")):
-        schema, items = SCHEMAS[label], []
+    for key, (label, schema) in SCHEMAS.items():
+        items = []
         for i, item in enumerate(raw.get(key, []), 1):
             if not isinstance(item, dict) or any(k not in item or not isinstance(item[k], t) for k, t in schema.items()) or not STAGE_ID.fullmatch(item["id"]) or ("stages" in schema and not all(isinstance(s, str) for s in item["stages"])):
                 bad = next((k for k, t in schema.items() if not isinstance(item, dict) or k not in item or not isinstance(item[k], t)), "id/stages")
@@ -200,12 +187,6 @@ def fail_ret(active, seq, s):
         return None
     path = seq if tgt in seq and s in seq else active
     return tgt, path[path.index(tgt) + 1 : path.index(s)]
-
-
-def _title(p):
-    with p.open(encoding="utf-8") as f:
-        ln = f.readline()
-    return ln[2:].strip() if ln.startswith("# ") else p.stem
 
 
 def plugins(directory, sid):
@@ -271,17 +252,16 @@ def add_plugin(directory, sid, key):
 def apply_edit(directory, action, form, stage_ids=None):
     stages, routes = load_flow(directory)
     if action == "stage":
-        _find(stages, form.get("stage", ""), "环节").update(title=form.get("title", "").strip(), summary=_norm(form.get("summary", "")), enabled="enabled" in form, confirm="confirm" in form, on_failure=form.get("on_failure") or None)
+        _find(stages, form.get("stage", ""), "环节").update(title=form.get("title", "").strip(), summary=" ".join(form.get("summary", "").split()), enabled="enabled" in form, confirm="confirm" in form, on_failure=form.get("on_failure") or None)
     elif action == "route":
         op = form.get("op", "")
         if op == "delete":
             routes.remove(_find(routes, form.get("route", ""), "任务类型"))
         elif op in ("create", "update"):
-            wanted = set(stage_ids or [])
-            ordered = [s["id"] for s in stages if s["id"] in wanted]
+            wanted, ordered = set(stage_ids or []), [s["id"] for s in stages if s["id"] in set(stage_ids or [])]
             if unk := wanted.difference(ordered):
                 raise DevflowError("找不到环节：" + "、".join(sorted(unk)))
-            fields = {"title": form.get("title", "").strip(), "summary": _norm(form.get("summary", "")), "stages": ordered}
+            fields = {"title": form.get("title", "").strip(), "summary": " ".join(form.get("summary", "").split()), "stages": ordered}
             if op == "update":
                 _find(routes, form.get("route", ""), "任务类型").update(fields)
             else:
@@ -302,15 +282,13 @@ def apply_edit(directory, action, form, stage_ids=None):
         if not (0 < len(stem) <= 48 and not stem.startswith(("-", "_")) and all(c.isalnum() or c in "-_" for c in stem)):
             raise DevflowError("插件文件名无效。")
         p = _sdir(directory, sid) / "plugins" / f"{stem}.md"
-        if op == "create":
-            if p.exists():
-                raise DevflowError(f"插件 {p.name} 已存在。")
-            return _write_md(p, form.get("body", ""))
-        if op in ("update", "delete"):
-            if not p.is_file():
-                raise DevflowError(f"找不到插件 {p.name}。")
-            return p.unlink() if op == "delete" else _write_md(p, form.get("body", ""))
-        raise DevflowError(f"未知操作：{op}")
+        if op == "create" and p.exists():
+            raise DevflowError(f"插件 {p.name} 已存在。")
+        if op in ("update", "delete") and not p.is_file():
+            raise DevflowError(f"找不到插件 {p.name}。")
+        if op not in ("create", "update", "delete"):
+            raise DevflowError(f"未知操作：{op}")
+        return p.unlink() if op == "delete" else _write_md(p, form.get("body", ""))
     _wt(directory / FLOW_FILE, json.dumps({"stages": stages, **({"routes": routes} if routes else {})}, ensure_ascii=False, indent=2) + "\n")
 
 
@@ -346,8 +324,7 @@ def render_entry(directory, editable, entry_file, flow):
         *(f"| {n} | {cell(s['title'])} | {'是' if s['confirm'] else '否'} | {cell(t['title']) if (t := fail_tgt(active, s)) else '—'} |" for n, s in enumerate(active, 1)),
     ]
     if types:
-        lines += ["", "## 任务类型", "", "| 任务类型 | 适用的请求 | 经过的环节 |", "| --- | --- | --- |",
-                  *(f"| {cell(r['title'])} | {cell(r['summary'])} | {cell(' → '.join(s['title'] for s in seq))} |" for r, seq in types)]
+        lines += ["", "## 任务类型", "", "| 任务类型 | 适用的请求 | 经过的环节 |", "| --- | --- | --- |", *(f"| {cell(r['title'])} | {cell(r['summary'])} | {cell(' → '.join(s['title'] for s in seq))} |" for r, seq in types)]
     for i, s in enumerate(active, 1):
         lines += ["", f"## {i}. {s['title']}", "", *([s["summary"], ""] if s["summary"] else []), f"- 说明文件：`{_sdir(directory, s['id']) / STAGE_FILE}`"]
         lines += ["- 插件文件：", *(f"  - `{p}`：{t}" for _, p, t in found)] if (found := plugins(directory, s["id"])) else ["- 插件文件：无"]
@@ -366,8 +343,12 @@ def render_entry(directory, editable, entry_file, flow):
     return "\n".join(lines) + "\n"
 
 
+def _hook_path(cwd):
+    return Path(os.fsdecode(run(["git", "rev-parse", "--path-format=absolute", "--git-path", "hooks"], cwd).removesuffix(b"\n"))) / "pre-push"
+
+
 def guard_state(repo):
-    listing, sep = repo.git_opt("worktree", "list", "--porcelain", "-z"), b"\0"
+    listing, sep = repo.git("worktree", "list", "--porcelain", "-z", opt=True), b"\0"
     if listing is None:
         listing, sep = run(["git", "worktree", "list", "--porcelain"], repo.top), b"\n"
         if any(f and not f.startswith((b"worktree ", b"HEAD ", b"branch ", b"detached", b"bare", b"locked", b"prunable")) for f in listing.split(sep)):
@@ -381,7 +362,7 @@ def guard_state(repo):
             if top != repo.top and top.is_dir():
                 roots.append(top)
     exp, helper, wrap, ext, common = _gscript(), repo.data_dir / "pre-push-guard", (ASSETS / "pre-push-wrapper").read_bytes(), [], repo.common_dir.resolve()
-    hooks = dict.fromkeys(Path(os.fsdecode(run(["git", "rev-parse", "--path-format=absolute", "--git-path", "hooks"], t).removesuffix(b"\n"))) / "pre-push" for t in roots)
+    hooks = dict.fromkeys(_hook_path(t) for t in roots)
     ok_x = lambda p: not p.is_symlink() and p.is_file() and os.access(p, os.X_OK)
     for hook in hooks:
         if not hook.parent.resolve().is_relative_to(common):
@@ -414,7 +395,7 @@ def guard_install(repo):
                 ch.unlink()
                 raise
 
-    hook, script = Path(repo.git("rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "pre-push", _gscript()
+    hook, script = _hook_path(repo.top), _gscript()
     try:
         repo.data_dir.mkdir(parents=True, exist_ok=True)
         write_one(repo.data_dir / "pre-push-guard", script, chain=False)
@@ -462,8 +443,7 @@ def pointer_sync(repo, target_file):
             plans.append((p, None))
             continue
         nl = "\r\n" if text.partition("\n")[0].endswith("\r") else "\n"
-        blk = BLOCK.replace("\n", nl)
-        after = text[text.index(END) + len(END) :] if st == "outdated" else ""
+        blk, after = BLOCK.replace("\n", nl), text[text.index(END) + len(END) :] if st == "outdated" else ""
         upd = text + ("" if not text else (nl if text.endswith("\n") else nl * 2)) + blk if st == "missing" else text[: text.index(BEGIN)] + blk + (after.removeprefix("\r\n") if after.startswith("\r\n") else after.removeprefix("\n"))
         plans.append((p, upd))
     top, res = repo.top.resolve(), []
@@ -646,9 +626,7 @@ class EditorServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     server_version, timeout = "devflow", 10
-
-    def log_message(self, format, *args):
-        pass
+    log_message = lambda self, *_: None
 
     def _send(self, status, body, headers=None):
         data = body.encode("utf-8")
@@ -667,10 +645,8 @@ class Handler(BaseHTTPRequestHandler):
         return parts.path[len(self.server.prefix) :], {k: v[0] for k, v in parse_qs(parts.query).items()}
 
     def do_GET(self):
-        if (routed := self._route()) is None:
+        if (routed := self._route()) is None or (routed[0] and (self._send(404, "not found") or True)):
             return
-        if routed[0]:
-            return self._send(404, "not found")
         try:
             with self.server.repo.edit(), TemporaryDirectory(dir=self.server.repo.data_dir) as tmp:
                 packed = pack(self.server.repo.workflow_dir)
@@ -756,7 +732,7 @@ def _dispatch(repo, args):
         keys, parent = repo.keys(), repo.tip()
         if parent is None:
             raise DevflowError("流程分支不存在。")
-        if (commit := repo.tip(args.rev)) is None or repo.git_opt("merge-base", "--is-ancestor", commit, parent) is None:
+        if (commit := repo.tip(args.rev)) is None or repo.git("merge-base", "--is-ancestor", commit, parent, opt=True) is None:
             raise DevflowError(f"无效版本 {args.rev}。")
         packed, protect = repo.read_snap(commit, keys), not args.force and repo.workflow_dir.is_dir()
         prev = packed
