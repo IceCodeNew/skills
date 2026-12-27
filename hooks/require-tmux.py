@@ -6,6 +6,9 @@ from pathlib import Path
 from _hook_common import (
     NPX_BOOL_FLAGS,
     NPX_VALUE_FLAGS,
+    PKG_BOOL_FLAGS,
+    PKG_EXEC_SUBCOMMANDS,
+    PKG_RUN_SUBCOMMANDS,
     PKG_VALUE_FLAGS,
     commands,
     deny,
@@ -56,20 +59,62 @@ def _is_npx_dev_server(args):
     return _is_dev_server([target, *target_args])
 
 
+def _is_pkg_run_dev_server(args):
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        flag = args[index]
+        if flag == "--":
+            index += 1
+            break
+        if flag in PKG_VALUE_FLAGS:
+            index += 2
+            continue
+        if flag in PKG_BOOL_FLAGS or "=" in flag:
+            index += 1
+            continue
+        # Unknown option inside `npm run` (e.g. `--cache /tmp/c dev`): inspect subsequent non-flag args.
+        tail = [tok for tok in args[index + 1 :] if not tok.startswith("-")]
+        return any(tok in DEV_ACTIONS for tok in tail)
+    return bool(index < len(args) and args[index] in DEV_ACTIONS)
+
+
+def _is_pkg_dev_server(args):
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        flag = args[index]
+        if flag == "--":
+            index += 1
+            break
+        if flag in PKG_VALUE_FLAGS:
+            index += 2
+            continue
+        if flag in PKG_BOOL_FLAGS or "=" in flag:
+            index += 1
+            continue
+        # Unknown leading flag (e.g. `--cache /tmp/c`, `--env-file /dev/null`, `--reporter silent`).
+        tail = args[index + 1 :]
+        for pos, tok in enumerate(tail):
+            if tok in PKG_EXEC_SUBCOMMANDS:
+                return _is_npx_dev_server(tail[pos + 1 :])
+            if tok in PKG_RUN_SUBCOMMANDS:
+                return _is_pkg_run_dev_server(tail[pos + 1 :])
+        return any(tok in DEV_ACTIONS for tok in tail[:2])
+    rest = args[index:]
+    if not rest:
+        return False
+    if rest[0] in DEV_ACTIONS:
+        return True
+    if rest[0] in PKG_RUN_SUBCOMMANDS:
+        return _is_pkg_run_dev_server(rest[1:])
+    if rest[0] in PKG_EXEC_SUBCOMMANDS:
+        return _is_npx_dev_server(rest[1:])
+    return False
+
+
 def _is_dev_server(words):
     exe, args = Path(words[0]).name, words[1:]
     if exe in {"npm", "pnpm", "bun", "yarn"}:
-        rest = _skip_flags(args, PKG_VALUE_FLAGS)
-        if not rest:
-            return False
-        if rest[0] in DEV_ACTIONS:
-            return True
-        if rest[0] in {"run", "run-script"}:
-            script = _skip_flags(rest[1:], PKG_VALUE_FLAGS)
-            return bool(script and script[0] in DEV_ACTIONS)
-        if exe == "npm" and rest[0] in {"exec", "x"}:
-            return _is_npx_dev_server(rest[1:])
-        return False
+        return _is_pkg_dev_server(args)
     if exe == "vite":
         if any(arg in HELP_FLAGS for arg in args):
             return False
@@ -79,7 +124,12 @@ def _is_dev_server(words):
         return not any(arg in HELP_FLAGS for arg in args)
     if exe in {"npx", "bunx"}:
         return _is_npx_dev_server(args)
-    if exe in {"next", "nuxt", "astro"}:
+    if exe == "next":
+        if any(arg in HELP_FLAGS for arg in args):
+            return False
+        sub = _skip_flags(args, set())
+        return not sub or sub[0] in {"dev", "start"}
+    if exe in {"nuxt", "astro"}:
         return _skip_flags(args, set())[:1] in (["dev"], ["start"], ["preview"])
     if exe == "fastapi":
         return _skip_flags(args, set())[:1] in (["dev"], ["run"])
