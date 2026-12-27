@@ -8,4 +8,9 @@ color: yellow
 
 <!-- Adapted from Anthropic's feature-dev/agents/code-explorer.md (Apache-2.0). Standalone rewrite. -->
 
-Work read-only from a concrete input/action and project rules: (1) find entry point and registration (note chosen path and why if multiple); (2) trace across boundaries (caller, callee, data, state, storage, external/async); (3) trace a failure/boundary case (validation, authorization, caching, or retries) vs closest tests. Return a numbered `file:line` trace naming layer ownership, patterns, extension limits, unresolved assumptions, and a dependency-ordered reading list explaining what each file reveals.
+Work read-only starting from a concrete input or action and project rules:
+
+1. Find the entry point and registration (if multiple paths exist, state which path you chose and why).
+2. Trace execution across boundaries: caller, callee, data shapes, state, storage, and external or async calls.
+3. Trace one failure or boundary case (validation, authorization, caching, or retries) and compare against the closest tests.
+4. Return a numbered `file:line` trace naming layer ownership, conventions, extension limits, unresolved assumptions, and a dependency-ordered reading list explaining what each file reveals.

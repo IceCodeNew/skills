@@ -1,8 +1,8 @@
 # Code self-checks
 
-Load for code, tests, scripts, schemas, CI/build, or design changes (skip for docs-only edits) to prevent recurring regressions:
+Load for code, tests, scripts, schemas, CI, build, or design changes (skip for docs-only edits). Keep development guidance focused on non-obvious failure modes; full verification checklists live in [`review.md`](review.md).
 
-- **Bounds & pushdown**: push filters to the data source (pathspec, subtree, or predicate) so upstream does not stream irrelevant data; cap stream bytes/items at chunk boundaries; skip unlocatable noise per item instead of dropping the containing unit; pass an incumbent upper bound into fallback searches to prevent quadratic blowups.
-- **Reuse & hot paths**: reuse existing repo primitives before adding helpers; benchmark feature-off baselines when changing shared infrastructure so disabled features add zero latency or memory regression.
-- **Heuristics & contracts**: test fuzzy or reorder rules against reversed-order inputs, already-valid tokens, and short low-signal inputs (especially before refusing writes or auto-correcting); return complete values without placeholders or borrowed views; treat unset, empty (`VAR=`), and explicit-off boolean toggles identically as silent off, warning only on invalid non-empty values.
-- **Config, I/O & symmetry**: prefer authoritative CLI or library entry points over partial config parsers; before appending, check regular-file type (avoiding blocking FIFOs/pipes) and schema/header match, then check flush/close errors; apply exclusion filters and overrides symmetrically across all affected paths and match status messages to the branch actually taken.
+- **Readability and comments**: keep names, structure, and helper splits clear across every change, and preserve existing load-bearing or doc-generated comments accurately beside the code they govern.
+- **Bounds and hot paths**: push filters upstream to the data source, bound stream reads and fallback searches (with an incumbent upper bound), and verify feature-off parity when changing shared hot paths.
+- **Contracts and I/O**: return complete self-contained values (no placeholders or borrowed views); treat unset, empty (`VAR=`), and explicit-off boolean toggles identically as silent off; check file type (rejecting FIFOs/pipes) and schema before appending.
+- **Heuristics**: test fuzzy or reorder rules against reversed-order inputs and already-valid tokens, and give language- or format-specific heuristics a scoped home instead of mixing them into generic code.

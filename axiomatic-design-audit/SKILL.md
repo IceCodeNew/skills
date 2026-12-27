@@ -7,25 +7,29 @@ dispatch_intent: "Coupling and modularity audit via MIT axiomatic design matrix"
 
 # Axiomatic design audit
 
-Classify change propagation by mapping FRs to DPs and reading the SCC condensation of the FR × DP matrix.
+Classify change propagation by mapping functional requirements (FRs) to design parameters (DPs) and reading the SCC condensation of the FR × DP matrix.
 
-- **FR**: required outcome (never mechanism). **DP**: concrete module/file set owning `FRi` (diagonal pair).
-- **Matrix**: mark `(FRi, DPj)` when editing `DPj` forces rechecking `FRi` (edge `j → i`), or `?` if inconclusive.
-- **Verdicts** (in SCC topological order, keeping each SCC contiguous): **Uncoupled** = diagonal only (independent replacement); **Decoupled** = lower triangular with ≥1 off-diagonal mark (one-way change order); **Coupled** = ≥1 mark above diagonal in every order (multi-pair SCC cycle).
+- **FR**: required outcome (never a mechanism).
+- **DP**: concrete module or file set owning `FRi` (diagonal pair).
+- **Matrix**: mark `(FRi, DPj)` when editing `DPj` forces rechecking `FRi` (directed edge `j → i`), or `?` when evidence is inconclusive.
+- **Verdicts** (in SCC topological order, keeping each SCC contiguous): **Uncoupled** has marks only on the diagonal (independent replacement); **Decoupled** is lower triangular with at least one off-diagonal mark (one-way change order); **Coupled** has at least one mark above the diagonal in every ordering (multi-pair SCC cycle).
 
 ## Procedure
 
 1. Fix one decomposition level because mixing levels invalidates the verdict.
-2. Extract 5–15 FRs from docs/entry points/layout, assign one DP each, confirm lists with the user before trusting the verdict, and flag shared/split DPs.
-3. Fill confirmed edges from code evidence (imports, shared state/schemas, callbacks); keep `?` separate.
-4. Condense confirmed edges into SCCs, sort topologically with each SCC's pairs adjacent, and classify (`provisional` if `?` could change the verdict).
-5. Report multi-pair SCCs listing all internal off-diagonal marks (including those below the diagonal); leave inter-SCC edges in the matrix only. On request, propose the smallest decoupling fix per cycle (invert dependency, split dual-FR DP, or merge mutually dependent DPs), weighing complexity/perf cost and noting when a coupling is worth keeping.
+2. Extract 5–15 FRs from docs, entry points, and module layout, assign one DP each, confirm both lists with the user before trusting the verdict, and flag shared or split DPs.
+3. Fill confirmed edges from code evidence (imports, shared state, shared schemas, callbacks), keeping `?` separate.
+4. Condense confirmed edges into SCCs, sort topologically with each SCC's pairs adjacent, and classify as `provisional` if `?` cells could change the verdict.
+5. Report multi-pair SCCs listing all internal off-diagonal marks (including those below the diagonal), leaving inter-SCC edges in the matrix only. On request, propose the smallest decoupling fix per cycle (invert a dependency, split a dual-FR DP, or merge mutually dependent DPs), weighing complexity and performance cost and noting when a coupling is worth keeping.
 
-**Example (3 FRs — `FR1` sign-in/`DP1` session, `FR2` export/`DP2` report, `FR3` ban/`DP3` admin)**: if `DP3` writes the session store → mark `(FR1, DP3)` and reorder `3, 1, 2` (**Decoupled**); if `DP1` also affects `FR3` → `{1, 3}` forms a cycle (**Coupled**); if `DP2` also affects `FR1` → inter-SCC edge `(FR1, DP2)` stays non-cyclic when pair `2` is ordered first.
+**Worked example (3 FRs — `FR1` sign-in/`DP1` session, `FR2` export/`DP2` report, `FR3` ban/`DP3` admin)**:
+- If `DP3` writes the session store, mark `(FR1, DP3)` and reorder `3, 1, 2` (**Decoupled**).
+- If `DP1` also affects `FR3`, pairs `{1, 3}` form a cycle (**Coupled**).
+- If `DP2` also affects `FR1`, the inter-SCC edge `(FR1, DP2)` stays non-cyclic when pair `2` is ordered first.
 
 ## Report template
 
-Omit `Couplings` if uncoupled/decoupled and `Unsettled cells` if no `?`:
+Omit `Couplings` if uncoupled or decoupled, and omit `Unsettled cells` if no `?` cells exist:
 
 ```markdown
 ## Functional requirements
@@ -41,4 +45,10 @@ Omit `Couplings` if uncoupled/decoupled and `Unsettled cells` if no `?`:
 - FRi × DPj — <evidence that would settle this cell>
 ```
 
-Place integration FRs last and exclude them from coupling counts; judge deliberate safety fan-in by whether each guard is configurable, replaceable, and independently testable; treat the matrix as evidence, not a score (type erasure, plugin registries, and dynamic dispatch can over-mark cells even when a stable contract contains propagation). Ref: @goldengrape, <https://x.com/goldengrape/status/2125757143051809049>.
+## Interpret carefully
+
+- **Integration FRs**: place them last and exclude their marks from coupling counts.
+- **Safety fan-in**: judge deliberate multi-guard fan-in by whether each guard is configurable, replaceable, and independently testable.
+- **Matrix as evidence, not a score**: type erasure, plugin registries, and dynamic dispatch can over-mark cells even when a stable contract contains propagation.
+
+Ref: @goldengrape, <https://x.com/goldengrape/status/2125757143051809049>.
