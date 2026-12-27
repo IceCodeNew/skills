@@ -8,7 +8,7 @@
 - `stages/<环节 id>/STAGE.md`：环节说明与完成标准。
 - `stages/<环节 id>/plugins/<插件名>.md`：环节插件，按文件名顺序加载，与 `STAGE.md` 冲突时以插件为准。
 - `<git 公共目录>/devflow/published/` 与 `AGENTS.md` 由 `save` 生成，不要手工修改。
-- 快照忽略点文件、符号链接与特殊文件；工作副本中存在此类文件时，普通 `load` 会停止，需先移出保留文件或确认后运行 `load --force`。
+- 快照忽略点文件、符号链接与特殊文件；工作副本中存在此类文件时，普通 `load` 会停止，需先移出保留文件，或确认后运行 `load --force` 丢弃整个工作副本。
 
 ## flow.json
 

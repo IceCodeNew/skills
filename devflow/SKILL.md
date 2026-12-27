@@ -21,9 +21,9 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 - `guard`：安装或重装本机推送保护钩子。
 - `save`：校验工作副本并原子发布入口文件；内容变化时生成新的加密快照提交。
 - `edit -- <命令>`：持有写锁在工作副本目录执行命令，随后自动运行 `save` 校验并发布。
-- `serve [--port <端口>]`：在 `127.0.0.1` 启动带随机路径令牌的网页编辑器。
+- `serve [--port <端口>]`：在后台于 `127.0.0.1` 启动带随机路径令牌的网页编辑器。
 - `add-plugin --stage <id> --template <目录/文件.md>`：从 `assets/plugins/` 复制插件模板到指定环节。
-- `load [--rev <版本>] [--force]`：恢复历史版本（恢复前可用 `git log _local/devflow` 查看版本）。
+- `load [--rev <版本>] [--force]`：恢复历史版本到工作副本并保存为新版本（恢复前可用 `git log _local/devflow` 查看版本；`--force` 会丢弃工作副本中未保存的修改和被快照忽略的文件）。
 - `sync [--file <路径>]`：幂等写入固定指引块至仓库根 `AGENTS.md` 以及已存在的 `CLAUDE.md`、`.claude/CLAUDE.md`（同步 `CLAUDE.md` 确保各代理读取同一入口）。仅在用户明确指定目标文件时使用 `--file`（例如本机 `CLAUDE.local.md` 或用户级说明文件，修改用户级文件会影响本机多个仓库）。
 
 ## 初始化流程
@@ -44,9 +44,9 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 
 ## 界面、同步与安全
 
-- **网页编辑器**：`serve` 返回的随机令牌等同写权限，仅交付用户。手工修改或切换任务前停止服务；其他会话保存后，旧页面提交会被拒绝，须刷新后重试。跨机访问只能走同端口 SSH 转发（`serve --port 8765` 配合 `ssh -L 127.0.0.1:8765:127.0.0.1:8765 <主机>`），异端口会因 `Host` 校验不匹配而被拒绝；不要暴露到 `127.0.0.1` 以外。
+- **网页编辑器**：`serve` 需在后台启动，返回的随机令牌等同写权限，仅交付用户。用户调整完成、手工修改或切换任务前立即停止服务使令牌失效；其他会话保存后，旧页面提交会被拒绝，须刷新后重试。跨机访问只能走同端口 SSH 转发（`serve --port 8765` 配合 `ssh -L 127.0.0.1:8765:127.0.0.1:8765 <主机>`），异端口会因 `Host` 校验不匹配而被拒绝；不要暴露到 `127.0.0.1` 以外。
 - **指引块同步**：`sync` 写入的固定指引块不含流程正文，因此修改流程后无需重跑 `sync`。若默认目标文件软链出仓库，停止并提示用户。指引块按项目约定提交后其他工作树才会生效；在未初始化 `devflow` 的机器上，因本机入口文件不存在，指引块会静默跳过。
-- **安全边界**：绝不推送 `_local/devflow`，不使用 `--no-verify` 或 `git send-pack` 绕过推送保护；不将工作副本、生成入口或密钥文件加入 Git 跟踪；不手工编辑 `published/` 与生成的 `AGENTS.md`。
+- **安全边界**：绝不推送 `_local/devflow`，不使用 `--no-verify` 或 `git send-pack` 绕过本地推送保护（两者会跳过 `pre-push` 校验，`age` 加密仅作第二道防线）；不将工作副本、生成入口或密钥文件及其内容写入 Git 跟踪文件；不手工编辑 `published/` 与生成的 `AGENTS.md`。
 
 ## 汇报与故障排查
 

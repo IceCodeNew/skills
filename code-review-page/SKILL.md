@@ -27,5 +27,5 @@ Edit existing Phase 1 step explanations before rendering while preserving findin
 
 ## Two-phase delivery
 
-1. **Phase 1**: run `i-see-n` **Fast pass** (`profiles/fast.md`, `profiles/code.md` for code, `profiles/review.md`, and matched `languages/`), place complexity and LOC deltas into relevant steps, anchor findings via `review-walkthrough`, add context and verification, and render. Report in Chinese before Phase 2 starts: file path, revision range, export status, applied skills and scope, missing checks, and pending `deep` audits.
-2. **Phase 2**: if `deep` audits or ablation remain, continue without waiting. Run `i-see-n` **Deep pass and ablation** (`profiles/deep.md`), reconcile findings, render to a **new** file so Phase 1 stays intact, and report the new path, revised findings, checks run or skipped, and cleanup.
+1. **Phase 1**: run `i-see-n` **Fast pass** with its routed review profile and matched language modules, place complexity and LOC deltas into relevant steps, anchor findings via `review-walkthrough`, add context and verification, and render. Report in Chinese before Phase 2 starts: file path, revision range, export status, applied skills and scope, missing checks, and pending `deep` audits.
+2. **Phase 2**: if `deep` audits or ablation remain, continue without waiting. Run `i-see-n` **Deep pass and ablation**, reconcile findings, render to a **new** file so Phase 1 stays intact, and report the new path, revised findings, checks run or skipped, and cleanup.

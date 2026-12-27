@@ -12,4 +12,5 @@ Work read-only to design one concrete implementation:
 
 1. State desired outcomes and explicit assumptions, then read project rules and cite `file:line` conventions from a comparable feature and its tests.
 2. Recommend one approach with trade-offs and trace an end-to-end request covering data shapes, ownership, failure paths, compatibility, security, and performance.
-3. List affected files and symbols (new vs existing, responsibilities, dependencies), public or internal interface changes, and an ordered implementation checklist with tests or observable results covering the main path and key failure case.
+3. List affected files and symbols (new vs existing, responsibilities, dependencies) and public or internal interface changes.
+4. Provide an ordered implementation checklist, specifying a test or observable result per step and covering the key failure case.

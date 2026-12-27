@@ -1,6 +1,10 @@
 # Fast profile
 
-Load in development and review; upstream shorthand lives in [`../SKILL.md`](../SKILL.md). For code, tests, scripts, schemas, CI, build, or design changes, also load [`code.md`](code.md) and matched `../languages/<lang>.md` (skip both on docs-only edits).
+Load in development and review; upstream shorthand lives in [`../SKILL.md`](../SKILL.md).
+
+- **Code changes in development**: also load [`code.md`](code.md) and matched `../languages/<lang>.md`.
+- **Code changes in review**: load [`review.md`](review.md) and matched `../languages/<lang>.md` instead (skip `code.md` so checklists are not duplicated).
+- **Docs-only edits or diffs**: skip `code.md` and all `../languages/*.md`.
 
 ## Fast suite
 

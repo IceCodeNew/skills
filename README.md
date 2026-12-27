@@ -14,13 +14,29 @@ Personal skills, subagents, global system prompt, and safety hooks for LLM codin
 | [`team-onboarding/`](team-onboarding/SKILL.md) | Paste-ready teammate setup and first-task guide from repo docs and authorized activity. |
 | [`testing-discipline/`](testing-discipline/SKILL.md) | Intent, oracle, and mutant-verified testing with real dependencies, eval hygiene, and ablation. |
 
-## Safety hooks, subagents, and system prompt
+## Safety hooks
 
-- **Safety hooks** ([`hooks/`](hooks/), not a sandbox): `block-rm` (`trash-put` or `trash`), `protected-branches` (blocks protected pushes and unauthorized merges; Claude Code accepts `允许合并 PR #12`), `require-tmux`, and `post-edit-check` (`ruff`, `oxlint`, `rustfmt`, `gofmt`). Install from a checkout with `python3 harness/install.py <claude|pi|alma|dsh>` (supports `--uninstall` and `--config-dir DIR`; requires Python 3 and `uv`, plus `git`/`gh` for branch checks and `@deepseek-ai/dsh-hooks-claude-code` for `dsh`).
-- **Subagents** ([`agents/`](agents/), [Apache-2.0](agents/LICENSE), adapted from Anthropic's [`feature-dev/agents`](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents)): copy [`code-explorer`](agents/code-explorer.md), [`code-architect`](agents/code-architect.md), and [`code-reviewer`](agents/code-reviewer.md) into `.claude/agents/` or `~/.claude/agents/`.
+Install from a local checkout (keep the checkout in place because hooks point directly to it, then restart your harness):
+
+```bash
+python3 harness/install.py <claude|pi|alma|dsh> [--config-dir DIR] [--uninstall]
+```
+
+These hooks are guardrails, not a sandbox. Prerequisites: Python 3 and `uv`, plus `git` and `gh` for branch checks and `@deepseek-ai/dsh-hooks-claude-code` for `dsh`.
+
+| Hook ([`hooks/`](hooks/)) | Behavior |
+| --- | --- |
+| `block-rm` | Rejects shell `rm` across permission modes; directs callers to `trash-put` or `trash`. |
+| `protected-branches` | Blocks direct pushes to default/protected branches and unauthorized PR merges (Claude Code bypass mode accepts a separate user message `允许合并 PR #12`; other harnesses block recognized merges). |
+| `require-tmux` | Keeps long-running dev servers inside a `tmux` session. |
+| `post-edit-check` | Runs bounded file-local diagnostics (`ruff`, `oxlint`, `rustfmt`, `gofmt`) after edits. |
+
+## Subagents and system prompt
+
+- **Subagents** ([`agents/`](agents/), [Apache-2.0](agents/LICENSE), adapted from Anthropic's [`feature-dev/agents`](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents)): copy [`code-explorer`](agents/code-explorer.md), [`code-architect`](agents/code-architect.md), and [`code-reviewer`](agents/code-reviewer.md) into `.claude/agents/` or `~/.claude/agents/`, then restart Claude Code.
 - **System prompt**: [`system-prompt.md`](system-prompt.md) (project rules override it; it overrides individual skills).
 
-## Tests and license
+## Tests
 
 ```bash
 uv run --script scripts/check_skill_frontmatter.py
@@ -30,4 +46,6 @@ uv run --no-project --python 3.13 --with bashlex==0.18 --with pyyaml --with ruff
 
 `tests/devflow` requires Git ≥ 2.31, Python ≥ 3.10, `age`, and GNU `rsync` ≥ 3.1.
 
-License: [MIT](LICENSE), except [`agents/`](agents/) ([Apache-2.0](agents/LICENSE)).
+## License
+
+[MIT](LICENSE), except [`agents/`](agents/) ([Apache-2.0](agents/LICENSE)).

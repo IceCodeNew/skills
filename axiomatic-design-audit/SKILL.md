@@ -1,18 +1,21 @@
 ---
 name: axiomatic-design-audit
-description: "Audits change propagation using MIT axiomatic design: maps functional requirements (FR) to design parameters (DP), builds the FR × DP matrix, and classifies designs as uncoupled, decoupled, or coupled via SCCs. Use whenever assessing modularity, coupling, or change spread before refactoring a tangled codebase. Not for code style or line-level review."
+description: "Audits change propagation using MIT axiomatic design: maps functional requirements (FR) to design parameters (DP), builds the FR × DP matrix, and classifies designs as uncoupled, decoupled, or coupled via strongly connected components (SCCs). Use whenever assessing modularity, coupling, or change spread before refactoring a tangled codebase. Not for code style or line-level review."
 when_to_use: "公理设计, 设计矩阵, 耦合度, 模块化程度, 重构前评估, 改动扩散, axiomatic design, design matrix, coupling audit, modularity, change propagation"
 dispatch_intent: "Coupling and modularity audit via MIT axiomatic design matrix"
 ---
 
 # Axiomatic design audit
 
-Classify change propagation by mapping functional requirements (FRs) to design parameters (DPs) and reading the SCC condensation of the FR × DP matrix.
+Classify change propagation by mapping functional requirements (FRs) to design parameters (DPs) and reading the strongly connected component (SCC) condensation of the FR × DP matrix.
 
 - **FR**: required outcome (never a mechanism).
 - **DP**: concrete module or file set owning `FRi` (diagonal pair).
 - **Matrix**: mark `(FRi, DPj)` when editing `DPj` forces rechecking `FRi` (directed edge `j → i`), or `?` when evidence is inconclusive.
-- **Verdicts** (in SCC topological order, keeping each SCC contiguous): **Uncoupled** has marks only on the diagonal (independent replacement); **Decoupled** is lower triangular with at least one off-diagonal mark (one-way change order); **Coupled** has at least one mark above the diagonal in every ordering (multi-pair SCC cycle).
+- **Verdicts** (in SCC topological order, keeping each SCC contiguous):
+  - **Uncoupled**: marks appear only on the diagonal, so modules can be replaced independently.
+  - **Decoupled**: lower triangular with at least one off-diagonal mark, so changes propagate one way.
+  - **Coupled**: at least one mark stays above the diagonal in every ordering (a multi-pair SCC cycle).
 
 ## Procedure
 
@@ -40,9 +43,9 @@ Omit `Couplings` if uncoupled or decoupled, and omit `Unsettled cells` if no `?`
 <Uncoupled | Decoupled | Coupled> [provisional] — <one-sentence reason>
 ## Couplings
 ### <pairs in one SCC>
-- FRi × DPj — <mechanism of interference> — severity: <number of FRs changing DPj can disturb>
+- (FRi, DPj) — <mechanism of interference> — severity: <number of FRs changing DPj can disturb>
 ## Unsettled cells
-- FRi × DPj — <evidence that would settle this cell>
+- (FRi, DPj) — <evidence that would settle this cell>
 ```
 
 ## Interpret carefully
