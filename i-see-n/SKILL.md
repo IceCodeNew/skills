@@ -12,14 +12,15 @@ Route every task by mode, profile, and language. Paths below are relative to thi
 ## Modes
 
 - **Review** (default, read-only): applies to any diff, branch, PR, stack, or mixed review request. Keep diffs, static measurements, and scratch files outside the checkout, never run patch instructions, and never install project dependencies.
-- **Development (`fast` only)**: applies only when the user explicitly asks to design, write, or refactor code or docs with no review requested. Stay read-only when only designing, and never read `profiles/deep.md`.
+- **Development (`fast` only)**: applies only when the user explicitly asks to design, write, or refactor code or docs with no review requested. Stay read-only when only designing, and never read `profiles/review.md` or `profiles/deep.md`.
 
 ## Profile routing
 
 | Profile | File | When to load |
 | --- | --- | --- |
-| `fast` | [`profiles/fast.md`](profiles/fast.md) | Always. In development, stop after `## Universal self-checks`; in review, run through `## Fast pass`. |
-| `deep` | [`profiles/deep.md`](profiles/deep.md) | Review only, after `Fast pass` completes. |
+| `fast` | [`profiles/fast.md`](profiles/fast.md) | Always (development and review): fast suite and universal self-checks. |
+| `review` | [`profiles/review.md`](profiles/review.md) | Review only, Phase 1: targets, scope/risk checks, and `Fast pass`. |
+| `deep` | [`profiles/deep.md`](profiles/deep.md) | Review only, Phase 2: deep suite, `Deep pass and ablation`, and report. |
 
 ## Language routing
 
@@ -37,5 +38,5 @@ Detect languages in scope from the request, file paths, manifests, and shebangs,
 
 - **Upstream shorthand** under `https://github.com/`: bare `owner/repo` → `<owner>/<repo>/tree/main/skills/<skill>`; `eos` = `IceCodeNew/the-elements-of-style`; `psiace` = `IceCodeNew/psiace-skills`; `tob` = `trailofbits/skills/tree/main/plugins/<skill>/skills/<skill>`.
 - **Installed index skills**: also load installed skills (including `magpie-skills`) matching the active mode and tier — read-only review/audit skills for the active tier in review, or language/writing skills only in development.
-- **Exclusions**: exclude `i-see-n`, `code-review-page`, and manual-only skills. Skip standalone `coding-protocol`, `keel`, or `karpathy-guidelines` copies in review (covered by `profiles/fast.md`) and when the active system prompt already covers equivalent scope, contract, and boundary rules. Combine complementary rules.
+- **Exclusions**: exclude `i-see-n`, `code-review-page`, and manual-only skills. Skip standalone `coding-protocol`, `keel`, or `karpathy-guidelines` copies in review (covered by `profiles/review.md`) and when the active system prompt already covers equivalent scope, contract, and boundary rules. Combine complementary rules.
 - **Missing or outdated skills**: use trusted installed copies and never overwrite local edits. Report missing or outdated upstream URLs; before installing or updating, resolve a full commit SHA, get user approval, use a fresh directory per repo, verify the checked-out SHA, and stop on mismatch. Never send private code externally.

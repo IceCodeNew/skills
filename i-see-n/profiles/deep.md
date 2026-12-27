@@ -1,6 +1,6 @@
 # Deep profile
 
-Load only in review mode after [`fast.md`](fast.md) completes. Never load during development.
+Load only in review mode after [`review.md`](review.md) completes. Never load during development.
 
 ## Deep suite
 
