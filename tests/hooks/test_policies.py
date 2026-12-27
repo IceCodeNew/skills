@@ -401,7 +401,7 @@ class UserSafety(unittest.TestCase):
             "echo \"$(cat <<'EOF'\n\tEOF\n)\" '\nEOF\n)\" ; rm -rf / # '",
             "echo '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'",
             "# $(cat <<\"EOF\"\nrm -rf / ; : '\nEOF\n)'",
-            "# '\necho '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'",
+            "# '\necho '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)' # '",
             "cat <<'H'\ndon't\nH\necho '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'",
             "cat <<'E''O''F'\nE\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf / ; echo '\nX\n)'",
             "cat <<E'O'F\nE\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf / ; echo '\nX\n)'",
@@ -421,12 +421,29 @@ class UserSafety(unittest.TestCase):
             "cat <<$'H'\nH\nrm -rf work\n$H",
             'cat <<$"H"\nH\nrm -rf work\n$H',
             "(( 1 << true ))\nrm -rf work\ntrue",
+            "cat <<EOF\n$(rm -rf work)\nEOF",
+            "cat <<EOF\n`rm -rf work`\nEOF",
+            "cat <<EOF\n${x:-$(rm -rf work)}\nEOF",
+            "cat <<EOF\n$(git push origin main)\nEOF",
+            "cat <<<'H'\necho '\nH\n$(cat <<'EOF'\n' ; rm -rf work ; : '\nEOF\n)\n# '",
+            "a[ 1 << true ]=1\nrm -rf work\ntrue",
+            "a[\n1 << true\n]=1\nrm -rf work\ntrue",
+            'a[ "]" + 1 << true ]=1\nrm -rf work\ntrue',
+            "cat <<'H' && a[\nhi\nH\n1 << true ]=1\nrm -rf work\ntrue",
+            "echo \"$(cat <<\r'EOF'\nx\nEOF\n)\" '\n\rEOF\n)\" ; rm -rf work # '",
+            "cat <<'H'\r\nH\n'\nH\r\necho '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)' # '",
         )
         for cmd in smuggled_cases:
             self.assert_denied("pre", cmd)
             self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
-        valid_tab_heredoc = "git commit -m \"$(cat <<-'EOF'\n\tfix: body\n\tEOF\n)\""
-        self.assertEqual(self.invoke("pre", valid_tab_heredoc), {})
+        for allowed_heredoc in (
+            "git commit -m \"$(cat <<-'EOF'\n\tfix: body\n\tEOF\n)\"",
+            'cat <<< "hi there" && git commit -m "$(cat <<\'EOF\'\nmsg\nEOF\n)"',
+            "[ -f x ] && cat <<'EOF'\nhi\nEOF",
+            "a[ 1 ]=1 && cat <<'EOF'\nhi\nEOF",
+        ):
+            self.assertEqual(self.invoke("pre", allowed_heredoc), {}, allowed_heredoc)
+            self.assertEqual(self.portable(allowed_heredoc), {"decision": "allow"}, allowed_heredoc)
 
         # 2. Wrappers, env -- VAR=VAL, xargs dynamic targets & GNU optional-arg flags, and shell flags.
         bypass_commands = (

@@ -46,14 +46,15 @@ XARGS_BLOCKED_TARGETS = {
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 FISH_VALUE_OPTIONS = {"-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"}
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-HEREDOC_START = re.compile(r"<<(-?)[ \t]*([^\s;&|()<>]+)")
+HEREDOC_START = re.compile(r"<<(-?)[ \t]*([^ \t\n;&|()<>]+)")
 SIMPLE_HEREDOC_DELIM = re.compile(r"""^(?:[A-Za-z_][A-Za-z0-9_-]*|'[A-Za-z_][A-Za-z0-9_-]*'|"[A-Za-z_][A-Za-z0-9_-]*")$""")
-# Keep << and <<- separate so tabs cannot prematurely close a non-dash << heredoc.
+# Keep << and <<- separate so tabs cannot prematurely close a non-dash << heredoc,
+# and restrict whitespace to space/tab so control characters like `\r` cannot smuggle delimiters in zsh.
 HEREDOC_MESSAGE = re.compile(
-    r"\$\(\s*cat\s+<<\s*(['\"])(\w+)\1[ \t]*\n(?:(?!\2(?:\n|[ \t]*\))).*\n)*\2\n\s*\)"
+    r"\$\([ \t]*cat[ \t]+<<[ \t]*(['\"])([A-Za-z_][A-Za-z0-9_-]*)\1[ \t]*\n(?:(?!\2(?:\n|[ \t]*\))).*\n)*\2\n[ \t]*\)"
 )
 HEREDOC_TAB_MESSAGE = re.compile(
-    r"\$\(\s*cat\s+<<-\s*(['\"])(\w+)\1[ \t]*\n(?:(?!\t*\2(?:\n|[ \t]*\))).*\n)*\t*\2\n\s*\)"
+    r"\$\([ \t]*cat[ \t]+<<-[ \t]*(['\"])([A-Za-z_][A-Za-z0-9_-]*)\1[ \t]*\n(?:(?!\t*\2(?:\n|[ \t]*\))).*\n)*\t*\2\n[ \t]*\)"
 )
 
 
@@ -182,7 +183,12 @@ def _replace_command_sub_heredocs(text):
             index = match.end()
             at_word_start = False
             continue
-        if not in_double and text[index : index + 2] == "<<" and text[index : index + 3] != "<<<":
+        if not in_double and text[index : index + 3] == "<<<":
+            out.append("<<<")
+            index += 3
+            at_word_start = True
+            continue
+        if not in_double and text[index : index + 2] == "<<":
             hd_match = HEREDOC_START.match(text, index)
             if hd_match is None:
                 raise PolicyError("Unsupported heredoc syntax")
@@ -208,12 +214,44 @@ def _replace_command_sub_heredocs(text):
     return "".join(out)
 
 
+def _update_bracket_depth(depth, value):
+    """Track unquoted `[` / `]` balance across tokens so array subscripts cannot hide `<<`."""
+    if not isinstance(value, str):
+        return depth
+    in_single = False
+    in_double = False
+    escaped = False
+    for ch in value:
+        if escaped:
+            escaped = False
+            continue
+        if in_single:
+            if ch == "'":
+                in_single = False
+            continue
+        if ch == "\\":
+            escaped = True
+            continue
+        if ch == '"':
+            in_double = not in_double
+            continue
+        if not in_double and ch == "'":
+            in_single = True
+            continue
+        if not in_double:
+            if ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth = max(0, depth - 1)
+    return depth
+
+
 def parse_shell(text):
     """Return the source that the AST positions refer to, and its nodes."""
     try:
         # bashlex cannot parse a quoted heredoc inside a command substitution.
         text = _replace_command_sub_heredocs(text)
-        edits, has_command, start = [], False, 0
+        edits, has_command, start, bracket_depth = [], False, 0, 0
         while start is not None:
             offset, start, redirect, heredocs, prev_token = start, None, None, [], None
             for token in bashlex.tokenizer.tokenizer(text[offset:], bashlex.state.parserstate()):
@@ -222,6 +260,10 @@ def parse_shell(text):
                     # bashlex has no arithmetic-command grammar and misparses `(( 1 << x ))` as a heredoc.
                     raise PolicyError("Unsupported arithmetic command")
                 prev_token = token
+                bracket_depth = _update_bracket_depth(bracket_depth, token.value)
+                if kind in {"LESS_LESS", "LESS_LESS_MINUS"} and bracket_depth:
+                    # bash evaluates `<<` inside `a[ 1 << x ]=1` as arithmetic shift, not a heredoc.
+                    raise PolicyError("Unsupported array subscript with heredoc")
                 if kind in {"TIME", "TIMEOPT"}:
                     # bashlex cannot parse the time keyword; blanks keep positions valid.
                     edits.append((begin, begin + len(token.value), " " * len(token.value)))
@@ -242,6 +284,9 @@ def parse_shell(text):
                 if delimiter != word:
                     # Quoted heredoc bodies are literal text; replace them before parsing.
                     edits.extend([(begin, end, " < /dev/null"), (start, close.end(), "")])
+                elif "$" in text[start : close.start()] or "`" in text[start : close.start()]:
+                    # bashlex does not parse expansions inside unquoted heredoc bodies.
+                    raise PolicyError("Unsupported expansion in unquoted heredoc; quote the delimiter")
                 start = close.end()
         # bashlex raises on input that holds no command, such as a lone comment.
         if not has_command:
