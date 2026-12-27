@@ -7,7 +7,7 @@ dispatch_intent: "Two-phase interactive HTML walkthrough with Chinese explanatio
 
 # Code review page
 
-Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [i-see-n](https://github.com/IceCodeNew/skills/tree/master/i-see-n) `SKILL.md` in full. Combine `i-see-n`'s review rules with `review-walkthrough`'s capture, validation, `pr_meta` export gating, and unchanged bundled renderer/template; write each output to a new path in a private temp dir outside the read-only checkout.
+Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [i-see-n](https://github.com/IceCodeNew/skills/tree/master/i-see-n) `SKILL.md` along with the profile and language modules it routes to. Combine `i-see-n`'s review rules with `review-walkthrough`'s capture, validation, `pr_meta` export gating, and unchanged bundled renderer/template; write each output to a new path in a private temp dir outside the read-only checkout.
 
 - Missing `review-walkthrough`: report the blocker; never write a substitute renderer.
 - Missing `i-see-n`: report its upstream URL and get approval before installing/updating; never skip its checks.
@@ -29,5 +29,5 @@ In phase 1, after verifying findings and before rendering, edit only existing st
 
 ## Two-phase delivery
 
-1. **Phase 1**: run `i-see-n`'s **Fast pass**, place each changed function's complexity/LOC delta in its relevant step, anchor verified findings via `review-walkthrough`, add project context/verification to step explanations, and render. Report in Chinese before phase 2: page path, revision range, export status, applied skills/scope, missing checks, and pending `deep` audits.
-2. **Phase 2**: if `deep` audits or ablation verification remain, continue without waiting for a reply. Run `i-see-n`'s **Deep pass and ablation**, reconcile both phases, and render to a **new** file so the phase 1 page and draft comments stay intact. Report new path, new/revised findings, checks run/skipped, and remaining cleanup (otherwise phase 1 is final).
+1. **Phase 1**: run `i-see-n`'s **Fast pass** (`profiles/fast.md` and matched `languages/` modules), place each changed function's complexity/LOC delta in its relevant step, anchor verified findings via `review-walkthrough`, add project context/verification to step explanations, and render. Report in Chinese before phase 2: page path, revision range, export status, applied skills/scope, missing checks, and pending `deep` audits.
+2. **Phase 2**: if `deep` audits or ablation verification remain, continue without waiting for a reply. Run `i-see-n`'s **Deep pass and ablation** (`profiles/deep.md`), reconcile both phases, and render to a **new** file so the phase 1 page and draft comments stay intact. Report new path, new/revised findings, checks run/skipped, and remaining cleanup (otherwise phase 1 is final).
