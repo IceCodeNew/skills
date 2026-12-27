@@ -16,7 +16,7 @@ Copy or link a skill directory into your agent's skills folder. The agent reads 
 | [`doc-coauthoring/`](doc-coauthoring/SKILL.md) | Guides collaborative technical document authoring from local context through blind-reader testing and in-place polish. Adapted from [`anthropics/skills`](https://github.com/anthropics/skills/blob/00756142ab04c82a447693cf373c4e0c554d1005/skills/doc-coauthoring/SKILL.md). |
 | [`i-see-n/`](i-see-n/SKILL.md) | Routes read-only code reviews and `fast`-profile development across isolated [`profiles/`](i-see-n/profiles/) (`fast`, `deep`) and [`languages/`](i-see-n/languages/) modules. |
 | [`team-onboarding/`](team-onboarding/SKILL.md) | Turns recent repository activity and instructions into a teammate setup guide with a first task. |
-| [`testing-discipline/`](testing-discipline/SKILL.md) | Guides intent testing with real dependencies and single-variable ablation experiments. |
+| [`testing-discipline/`](testing-discipline/SKILL.md) | Guides intent, oracle, and mutant-verified testing with real dependencies, evaluation hygiene, and single-variable ablation experiments. |
 
 ## Safety hooks
 

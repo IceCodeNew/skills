@@ -18,7 +18,7 @@ Route every task by mode, profile, and language. Paths below are relative to thi
 
 | Profile | File | When to load |
 | --- | --- | --- |
-| `fast` | [`profiles/fast.md`](profiles/fast.md) | Always. In development, stop after `## Fast suite`; in review, run through `## Fast pass`. |
+| `fast` | [`profiles/fast.md`](profiles/fast.md) | Always. In development, stop after `## Universal self-checks`; in review, run through `## Fast pass`. |
 | `deep` | [`profiles/deep.md`](profiles/deep.md) | Review only, after `Fast pass` completes. |
 
 ## Language routing
@@ -31,6 +31,7 @@ Detect languages in scope from the request, file paths, manifests, and shebangs,
 | Go (`*.go`, `go.mod`) | [`languages/go.md`](languages/go.md) |
 | Python (`*.py`, `pyproject.toml`, `uv`) | [`languages/python.md`](languages/python.md) |
 | Rust (`*.rs`, `Cargo.toml`) | [`languages/rust.md`](languages/rust.md) |
+| Shell scripts (`*.sh`, `bash`, `zsh`), Makefiles, Ninja/CMake/CI build scripts | [`languages/shell.md`](languages/shell.md) |
 
 ## Shared skill loading
 
