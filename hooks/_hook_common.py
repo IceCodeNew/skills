@@ -46,7 +46,16 @@ XARGS_BLOCKED_TARGETS = {
 }
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 FISH_VALUE_OPTIONS = {"-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"}
-GIT_GLOBAL_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+GIT_GLOBAL_VALUE_OPTS = {
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
+    "--config-env", "--attr-source", "--shallow-file",
+}
+GIT_GLOBAL_BOOL_OPTS = {
+    "-v", "--version", "-h", "--help", "-p", "--paginate", "-P", "--no-pager",
+    "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "--no-advice",
+    "--bare", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
+    "--icase-pathspecs", "--html-path", "--man-path", "--info-path",
+}
 GIT_SUBTREE_VALUE_OPTS = {"-P", "--prefix", "-m", "--message", "-b", "--branch", "--onto", "--annotate"}
 GH_VALUE_OPTS = {"-R", "--repo", "--hostname"}
 FIND_VALUE_PREDICATES = {
@@ -58,6 +67,7 @@ PKG_RUNNERS = {"npm", "pnpm", "bun", "yarn"}
 PKG_VALUE_FLAGS = {"--prefix", "-C", "--cwd", "--workspace", "-w", "--dir", "--filter"}
 NPX_RUNNERS = {"npx", "bunx"}
 NPX_VALUE_FLAGS = {"-p", "--package", "-c", "--call"}
+NPX_BOOL_FLAGS = {"-y", "--yes", "-q", "--quiet", "--no", "--no-install", "--bun", "--offline", "--prefer-offline", "--prefer-online"}
 DIRECT_DEV_SERVERS = {"vite", "next", "nuxt", "astro", "fastapi"}
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC_START = re.compile(r"<<(-?)[ \t]*([^ \t\n;&|()<>]+)")
@@ -473,60 +483,32 @@ def _decode_token(raw):
 
 
 ENV_WILDCARD = "*"
+ENV_EXEC_WILDCARD = "**"
+SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 GIT_DANGEROUS_ENV_EXACT = {"GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_SEQUENCE_EDITOR", "GIT_EDITOR", "GIT_ASKPASS"}
 GIT_DANGEROUS_CONFIG_KEYS = {
     "core.fsmonitor", "core.sshcommand", "core.hookspath", "core.editor", "core.pager",
-    "core.askpass", "diff.external", "credential.helper", "sequence.editor",
-    "gpg.program", "gpg.ssh.program", "gpg.x509.program", "uploadpack.packobjects",
+    "core.askpass", "core.gitproxy", "core.alternaterefscommand", "diff.external",
+    "interactive.difffilter", "sendemail.sendmailcmd", "sequence.editor",
+    "uploadpack.packobjects", "http.proxy",
 }
 SIMPLE_BRACED_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 
 
-def _has_unquoted_glob_or_brace(raw):
-    """Return True if raw contains unquoted `*`, `?`, `{`, or a `[...]` glob class."""
-    if raw == "{}":
-        return False
+def _scan_word_expansions(raw):
+    """Return (has_unquoted_glob_or_brace, is_unsplit) in one quote-aware pass.
+
+    Only treats `{...}` as a brace expansion when an unquoted `,` or `..` appears
+    inside braces, so literal placeholders like `repos/{owner}/{repo}` and `{}.bak`
+    stay allowed.
+    """
     in_single = False
     in_double = False
     saw_bracket = False
-    i = 0
-    n = len(raw)
-    while i < n:
-        ch = raw[i]
-        if in_single:
-            if ch == "'":
-                in_single = False
-            i += 1
-            continue
-        if ch == "\\" and i + 1 < n:
-            i += 2
-            continue
-        if ch == '"':
-            in_double = not in_double
-            i += 1
-            continue
-        if not in_double and ch == "'":
-            in_single = True
-            i += 1
-            continue
-        if not in_double:
-            if ch in {"*", "?", "{"}:
-                return True
-            if ch == "[":
-                saw_bracket = True
-            elif ch == "]" and saw_bracket:
-                return True
-        i += 1
-    return False
-
-
-def _is_unsplit_dynamic_word(raw):
-    """Return True if raw cannot word-split, glob-expand, or brace-expand into multiple words."""
-    if raw == "{}":
-        return True
-    in_single = False
-    in_double = False
-    saw_bracket = False
+    brace_depth = 0
+    brace_has_sep = False
+    has_glob_or_brace = False
+    has_split_expansion = False
     i = 0
     n = len(raw)
     while i < n:
@@ -549,22 +531,44 @@ def _is_unsplit_dynamic_word(raw):
             continue
         if in_double:
             if raw[i : i + 2] in {"$@", "$(", "$'", '$"'} or ch == "`":
-                return False
-            if raw[i : i + 2] == "${":
+                has_split_expansion = True
+            elif raw[i : i + 2] == "${":
                 braced = SIMPLE_BRACED_VAR.match(raw, i)
                 if braced is None:
-                    return False
-                i = braced.end()
-                continue
+                    has_split_expansion = True
+                else:
+                    i = braced.end()
+                    continue
         else:
-            if ch in {"$", "`", "*", "?", "{"}:
-                return False
-            if ch == "[":
+            if ch in {"$", "`"}:
+                has_split_expansion = True
+            elif ch in {"*", "?"}:
+                has_glob_or_brace = True
+            elif ch == "[":
                 saw_bracket = True
             elif ch == "]" and saw_bracket:
-                return False
+                has_glob_or_brace = True
+            elif ch == "{":
+                brace_depth += 1
+            elif ch == "}" and brace_depth:
+                brace_depth -= 1
+                if brace_has_sep:
+                    has_glob_or_brace = True
+                if brace_depth == 0:
+                    brace_has_sep = False
+            elif brace_depth and (ch == "," or raw[i : i + 2] == ".."):
+                brace_has_sep = True
         i += 1
-    return not in_single and not in_double
+    is_unsplit = not in_single and not in_double and not has_split_expansion and not has_glob_or_brace
+    return has_glob_or_brace, is_unsplit
+
+
+def _has_unquoted_glob_or_brace(raw):
+    return _scan_word_expansions(raw)[0]
+
+
+def _is_unsplit_dynamic_word(raw):
+    return _scan_word_expansions(raw)[1]
 
 
 def _is_control_expansion(token):
@@ -799,30 +803,35 @@ def _extract_posix_shell_scripts(tokens):
     return [tokens[index][0]]
 
 
+def _is_npm_call_flag(tok):
+    return tok in {"-c", "--call"} or tok.startswith("--call=") or (tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:])
+
+
 def _extract_npm_exec_scripts(tokens):
-    """Extract shell strings passed to `npx -c`/`--call`, `bunx -c`/`--call`, or `npm exec -c`/`--call`."""
+    """Extract shell strings passed to `npx -c`/`--call`, `bunx -c`/`--call`, or `npm exec`/`npm x`."""
     exe = Path(tokens[0][0]).name
-    if exe in NPX_RUNNERS:
-        start = 1
-    elif exe == "npm":
-        sub_idx = _skip_cli_options(tokens, 1, PKG_VALUE_FLAGS, "npm")
-        if sub_idx >= len(tokens) or tokens[sub_idx][0] != "exec":
-            return []
-        start = sub_idx + 1
-    else:
+    if exe not in NPX_RUNNERS and exe != "npm":
         return []
+    sep = next((j for j in range(1, len(tokens)) if tokens[j][0] == "--"), len(tokens))
+    head = tokens[1:sep]
+    if exe == "npm" and not any(t[0] in {"exec", "x"} or _is_npm_call_flag(t[0]) for t in head):
+        return []
+    value_flags = {"-p", "--package", *PKG_VALUE_FLAGS}
     scripts = []
-    i = start
-    while i < len(tokens) and tokens[i][0].startswith("-"):
-        tok = tokens[i][0]
-        if tok == "--":
+    i = 0
+    while i < len(head):
+        tok = head[i][0]
+        if exe == "npm" and tok in {"exec", "x"}:
+            i += 1
+            continue
+        if not tok.startswith("-"):
             break
         if tok in {"-c", "--call"}:
-            if i + 1 >= len(tokens):
+            if i + 1 >= len(head):
                 raise PolicyError(f"Missing {exe} {tok} command string")
-            if _is_control_expansion(tokens[i + 1]):
+            if _is_control_expansion(head[i + 1]):
                 raise PolicyError(f"Use a literal {exe} {tok} command string")
-            scripts.append(tokens[i + 1][0])
+            scripts.append(head[i + 1][0])
             i += 2
             continue
         if tok.startswith("--call="):
@@ -834,16 +843,27 @@ def _extract_npm_exec_scripts(tokens):
             remainder = tok[pos + 1 :]
             if remainder:
                 scripts.append(remainder)
-            elif i + 1 < len(tokens):
-                if _is_control_expansion(tokens[i + 1]):
+            elif i + 1 < len(head):
+                if _is_control_expansion(head[i + 1]):
                     raise PolicyError(f"Use a literal {exe} -c command string")
-                scripts.append(tokens[i + 1][0])
+                scripts.append(head[i + 1][0])
                 i += 1
             else:
                 raise PolicyError(f"Missing {exe} -c command string")
             i += 1
             continue
-        i += 2 if tok in {"-p", "--package", *PKG_VALUE_FLAGS} else 1
+        if tok in value_flags:
+            if i + 1 < len(head):
+                _require_unsplit_value(head[i + 1], f"{exe} {tok}")
+            i += 2
+            continue
+        if tok in NPX_BOOL_FLAGS or "=" in tok:
+            i += 1
+            continue
+        # Unknown flag without `=` could consume the next token as its value and hide `-c` or dynamic args.
+        if any(_is_npm_call_flag(t[0]) or _is_control_expansion(t) for t in head[i + 1 :]):
+            raise PolicyError(f"Use --flag=value before {exe} -c or dynamic options")
+        break
     return scripts
 
 
@@ -857,11 +877,14 @@ def _extract_shell_c_scripts(tokens):
 
 
 def _check_git_config_entry(value):
-    """Reject inline `git -c` / `--config-env` keys that define aliases, run shell commands, or rewrite remotes."""
+    """Reject inline `git -c` / `--config-env` keys that define aliases, includes, proxies, or shell commands."""
     key = value.split("=", 1)[0].strip().lower()
     if (
-        key.startswith(("alias.", "url."))
+        key.startswith(("alias.", "url.", "include.", "includeif.", "pager."))
         or key in GIT_DANGEROUS_CONFIG_KEYS
+        or (key.startswith("credential.") and key.endswith(".helper"))
+        or (key.startswith("gpg.") and key.endswith(".program"))
+        or (key.startswith(("difftool.", "mergetool.", "browser.", "man.", "guitool.")) and key.endswith(".cmd"))
         or (key.startswith("filter.") and key.endswith((".clean", ".smudge", ".process")))
         or (key.startswith("merge.") and key.endswith(".driver"))
         or (key.startswith("diff.") and key.endswith((".textconv", ".command")))
@@ -902,6 +925,8 @@ def _skip_cli_options(tokens, start, value_opts, context, on_option=None):
 
 def _validate_git_tokens(tokens):
     def on_git_opt(opt, val_tok):
+        if opt == "--exec-path" or opt.startswith("--exec-path="):
+            raise PolicyError("Inline git --exec-path override is not allowed")
         if opt in {"-c", "--config-env"} and val_tok is not None:
             key_raw = val_tok[2].split("=", 1)[0] if "=" in val_tok[2] else val_tok[2]
             if _has_dynamic_syntax(key_raw):
@@ -911,6 +936,13 @@ def _validate_git_tokens(tokens):
             _check_git_config_entry(opt[2:])
         elif opt.startswith("--config-env="):
             _check_git_config_entry(opt.split("=", 1)[1])
+        elif (
+            opt not in GIT_GLOBAL_VALUE_OPTS
+            and opt not in GIT_GLOBAL_BOOL_OPTS
+            and "=" not in opt
+            and not opt.startswith("-C")
+        ):
+            raise PolicyError(f"Unsupported git global option: {opt}")
 
     sub_idx = _skip_cli_options(tokens, 1, GIT_GLOBAL_VALUE_OPTS, "git", on_git_opt)
     if sub_idx < len(tokens) and tokens[sub_idx][0] == "subtree":
@@ -940,10 +972,10 @@ def _validate_runner_tokens(exe, tokens):
             script_idx = _skip_cli_options(tokens, sub_idx + 1, PKG_VALUE_FLAGS, f"{exe} run")
             if script_idx < len(tokens) and _is_control_expansion(tokens[script_idx]):
                 raise PolicyError(f"Use a literal {exe} run script name")
-        elif exe == "npm" and sub_idx < len(tokens) and tokens[sub_idx][0] == "exec":
-            _skip_cli_options(tokens, sub_idx + 1, {*PKG_VALUE_FLAGS, *NPX_VALUE_FLAGS}, "npm exec")
+        elif exe == "npm" and sub_idx < len(tokens) and tokens[sub_idx][0] in {"exec", "x"}:
+            _skip_cli_options(tokens, sub_idx + 1, {*PKG_VALUE_FLAGS, *NPX_VALUE_FLAGS}, f"npm {tokens[sub_idx][0]}")
     elif exe in NPX_RUNNERS:
-        _skip_cli_options(tokens, 1, NPX_VALUE_FLAGS, exe)
+        _skip_cli_options(tokens, 1, {*NPX_VALUE_FLAGS, *PKG_VALUE_FLAGS}, exe)
     elif exe in DIRECT_DEV_SERVERS:
         _skip_cli_options(tokens, 1, set(), exe)
 
@@ -997,8 +1029,9 @@ def _check_env_overrides(entries, env_names):
     """Reject inline, wrapper, or exported GIT_* / GH_REPO / GH_HOST overrides that alter execution or targets."""
     if not env_names:
         return
-    has_wildcard = ENV_WILDCARD in env_names
-    has_git_exec_env = any(
+    has_exec_wildcard = ENV_EXEC_WILDCARD in env_names
+    has_wildcard = has_exec_wildcard or ENV_WILDCARD in env_names
+    has_git_exec_env = has_exec_wildcard or any(
         name.startswith(("GIT_CONFIG", "GIT_SSH")) or name in GIT_DANGEROUS_ENV_EXACT
         for name in env_names
     )
@@ -1022,7 +1055,13 @@ def _expand_parsed_command(raw_tokens, depth, prefix_env=()):
     if not tokens:
         return []
     exe = Path(tokens[0][0]).name
-    if _is_control_expansion(tokens[0]) or "$" in tokens[0][0] or "`" in tokens[0][0] or exe in {"eval", "source", "."}:
+    if (
+        _is_control_expansion(tokens[0])
+        or tokens[0][2].startswith("=")
+        or "$" in tokens[0][0]
+        or "`" in tokens[0][0]
+        or exe in {"eval", "source", "."}
+    ):
         raise PolicyError("Dynamic shell execution cannot be checked; use a literal command")
     _validate_dynamic_control_tokens(tokens)
     nested = _expand_nested_commands(tokens, depth)
@@ -1032,6 +1071,44 @@ def _expand_parsed_command(raw_tokens, depth, prefix_env=()):
         raise PolicyError("Run git or gh directly in the target repository without env -C or sudo -D")
     _check_env_overrides(entries, env_names)
     return entries
+
+
+def _collect_script_env(raw_tokens, script_env):
+    """Collect variable names affected by `set -a`, `export`, `declare`, `typeset`, or `unset`."""
+    exe = Path(raw_tokens[0][0]).name
+    if exe == "set":
+        if any(
+            t[0] == "allexport"
+            or (t[0].startswith("-") and not t[0].startswith("--") and "a" in t[0][1:])
+            or _is_control_expansion(t)
+            for t in raw_tokens[1:]
+        ):
+            script_env.add(ENV_EXEC_WILDCARD)
+        return True
+    if exe in {"export", "declare", "typeset"}:
+        for tok in raw_tokens[1:]:
+            word, _, raw_word = tok
+            if word.startswith("-"):
+                if _is_control_expansion(tok):
+                    script_env.add(ENV_EXEC_WILDCARD)
+                continue
+            if SHELL_ASSIGNMENT.match(word):
+                script_env.add(word.split("=", 1)[0].rstrip("+"))
+                name_raw = raw_word.split("=", 1)[0]
+                if _has_dynamic_syntax(name_raw) or _has_unquoted_glob_or_brace(name_raw):
+                    script_env.add(ENV_EXEC_WILDCARD)
+            elif _is_control_expansion(tok):
+                script_env.add(ENV_EXEC_WILDCARD)
+            else:
+                script_env.add(word)
+        return True
+    if exe == "unset":
+        for tok in raw_tokens[1:]:
+            if tok[0].startswith("-"):
+                continue
+            script_env.add(ENV_WILDCARD if _is_control_expansion(tok) else tok[0])
+        return True
+    return False
 
 
 def commands(text, depth=0):
@@ -1050,7 +1127,7 @@ def commands(text, depth=0):
                     tokens.append(_decode_token(text[part.pos[0] : part.pos[1]]))
                 elif part.kind == "assignment":
                     assign = _strip_line_continuations(text[part.pos[0] : part.pos[1]])
-                    prefix_env.add(assign.split("=", 1)[0])
+                    prefix_env.add(assign.split("=", 1)[0].rstrip("+"))
             if tokens:
                 raw.append((tokens, prefix_env))
             else:
@@ -1063,19 +1140,14 @@ def commands(text, depth=0):
     for node in nodes:
         visit(node)
     expanded = []
-    exported_env = set()
-    has_env_export = False
+    script_env = set()
+    has_script_env = False
     for raw_tokens, prefix_env in raw:
-        entries = _expand_parsed_command(raw_tokens, depth, prefix_env)
-        for entry in entries:
-            if Path(entry[0]).name in {"set", "export", "declare", "typeset"}:
-                has_env_export = True
-                for arg in entry[1:]:
-                    if ENV_ASSIGNMENT.match(arg):
-                        exported_env.add(arg.split("=", 1)[0])
-        expanded.extend(entries)
-    if has_env_export:
-        _check_env_overrides(expanded, standalone_env | exported_env)
+        expanded.extend(_expand_parsed_command(raw_tokens, depth, prefix_env))
+        if _collect_script_env(raw_tokens, script_env):
+            has_script_env = True
+    if has_script_env:
+        _check_env_overrides(expanded, standalone_env | script_env)
     return expanded
 
 

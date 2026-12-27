@@ -540,20 +540,47 @@ class UserSafety(unittest.TestCase):
             "npx $'vite'",
             "npx -- $'vite'",
             "npx -c 'rm -rf work'",
+            "npx --cache /tmp/c -c 'rm -rf work'",
+            "npx --registry http://127.0.0.1:1 -c 'rm -rf work'",
+            "npx --userconfig /dev/null -c 'rm -rf work'",
             "npm exec -c 'rm -rf work'",
+            "npm exec --cache /tmp/c -c 'rm -rf work'",
+            "npm x -c 'rm -rf work'",
+            "npm -c 'rm -rf work' exec",
+            "npm --call 'rm -rf work' exec",
             "vite $'dev'",
             "git subtree --prefix=dist $'push' origin main",
             "git subtree -P dist $'push' origin main",
+            "git --attr-source HEAD -c alias.p=push p origin main",
+            "git --attr-source HEAD $'push' origin main",
+            "git --exec-path=/tmp/evilbin x",
             "git -c alias.p=push p origin main",
             "git -calias.p=push p origin main",
             "git --config-env=alias.p=X p origin main",
             "git -c alias.x='!rm -rf work' x",
             "git -c core.fsmonitor='rm -rf work' status",
             "git -c diff.external='rm -rf work' diff",
+            "git -c include.path=/tmp/evil.cfg status",
+            "git -c includeIf.gitdir:/.path=/tmp/evil.cfg status",
+            "git -c difftool.x.cmd='rm -rf work' difftool -y -t x",
+            "git -c credential.https://github.com.helper='!rm -rf work' credential fill",
+            "git -c pager.log='rm -rf work' log",
             'git -c "$KV" status',
             "GIT_CONFIG_PARAMETERS=\"'alias.x=!rm -rf work'\" git x",
             "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin main",
+            "GIT_SSH_COMMAND='rm -rf work' git fetch",
+            "GIT_EXTERNAL_DIFF='rm -rf work' git diff",
             "set -a\nGIT_\\\nCONFIG_PARAMETERS=\"'alias.x=!rm -rf work'\"\ngit x",
+            "K=GIT_CONFIG_PARAMETERS; export \"$K='alias.x=!rm -rf work'\"; git x",
+            "export GIT_CONFIG_PARAMETERS+=\"'alias.x=!rm -rf work'\"; git x",
+            "declare -x GIT_CONFIG_PARAMETERS+=\"'alias.x=!rm -rf work'\"; git x",
+            "set -a; GIT_EXTERNAL_DIFF+='rm -rf work'; git diff",
+            "set -a; printf -v GIT_CONFIG_PARAMETERS \"'alias.x=!rm -rf work'\"; git x",
+            "set -a; read GIT_CONFIG_PARAMETERS <<< \"'alias.x=!rm -rf work'\"; git x",
+            "unset GIT_DIR; git push origin feature",
+            "zsh -c '=rm -f work'",
+            "zsh -c '=git push origin main'",
+            "zsh -c '=vite'",
             "/bin/r[m] -rf work",
             "/bin/s[h] -c 'rm -rf work'",
             "/usr/bin/g[i]t push origin main",
@@ -621,7 +648,10 @@ class UserSafety(unittest.TestCase):
                 "pnpm run -C app dev",
                 "bun run --cwd app dev",
                 "npx -y vite",
+                "npx --cache /tmp/c vite",
                 "npx --call 'vite'",
+                "npm exec -- vite",
+                "npm x -- vite",
                 "npx serve build",
                 "npx http-server build",
                 "bunx --bun next dev",
@@ -631,7 +661,17 @@ class UserSafety(unittest.TestCase):
             ):
                 self.assert_denied("pre", dev_cmd)
                 self.assertEqual(self.portable(dev_cmd)["decision"], "deny", dev_cmd)
-            for non_dev_cmd in ("vite build", "vite --mode production build", "npx -y vite build", "npm --prefix app test", "npm run-script build"):
+            for non_dev_cmd in (
+                "vite build",
+                "vite --mode production build",
+                "npx -y vite build",
+                "npx next lint",
+                "npx astro check",
+                "npx nuxt typecheck",
+                "npm exec -- next lint",
+                "npm --prefix app test",
+                "npm run-script build",
+            ):
                 self.assertEqual(self.invoke("pre", non_dev_cmd), {}, non_dev_cmd)
                 self.assertEqual(self.portable(non_dev_cmd), {"decision": "allow"}, non_dev_cmd)
         finally:
@@ -642,16 +682,20 @@ class UserSafety(unittest.TestCase):
             "bash scripts/build.sh -c '[[ config ]]'",
             'bash scripts/build.sh "$ARG"',
             'find . -name "$PAT"',
+            "find . -name '*.txt' -exec cp {} {}.bak \\;",
             'git commit -m "$MSG"',
             'git -C "$DIR" status',
             'git -c user.name="$USER" status',
             "GIT_PAGER=cat git status",
+            "set -e; git status",
+            'export FOO="$BAR"; git status',
             'env FOO="$BAR" python3 x.py',
             'env "FOO=$BAR" python3 x.py',
             'env -i PATH="$PATH" python3 x.py',
             'gh pr -R "$REPO" view 12',
             'gh pr create --title "$T" --body "$B"',
             'gh api "repos/$REPO/issues"',
+            "gh api repos/{owner}/{repo}/issues",
             'npm test "$FILE"',
             'npm run test "$FILE"',
         ):
@@ -675,6 +719,7 @@ class UserSafety(unittest.TestCase):
         self.assert_denied("merge", "declare -x G'H_REPO'=other/repo; gh pr merge 12")
         self.assert_denied("merge", 'V=GH_REPO; env -u "$V" gh pr merge 12')
         self.assert_denied("merge", 'env -i PATH="$PATH" gh pr merge 12')
+        self.assert_denied("merge", "unset GH_REPO; gh pr merge 12")
         self.prompt("撤销所有合并授权\n")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo -b --disable-auto")
