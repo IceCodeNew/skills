@@ -45,16 +45,25 @@ XARGS_BLOCKED_TARGETS = {
 }
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 FISH_VALUE_OPTIONS = {"-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"}
+GIT_GLOBAL_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+FIND_VALUE_PREDICATES = {
+    "-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex",
+    "-maxdepth", "-mindepth", "-type", "-size", "-mtime", "-mmin", "-ctime", "-atime",
+    "-newer", "-perm", "-user", "-group",
+}
+PKG_RUNNERS = {"npm", "pnpm", "bun", "yarn"}
+NPX_RUNNERS = {"npx", "bunx"}
+DIRECT_DEV_SERVERS = {"vite", "next", "nuxt", "astro", "fastapi"}
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC_START = re.compile(r"<<(-?)[ \t]*([^ \t\n;&|()<>]+)")
 SIMPLE_HEREDOC_DELIM = re.compile(r"""^(?:[A-Za-z_][A-Za-z0-9_-]*|'[A-Za-z_][A-Za-z0-9_-]*'|"[A-Za-z_][A-Za-z0-9_-]*")$""")
 # Keep << and <<- separate so tabs cannot prematurely close a non-dash << heredoc,
 # and restrict whitespace to space/tab so control characters like `\r` cannot smuggle delimiters in zsh.
 HEREDOC_MESSAGE = re.compile(
-    r"\$\([ \t]*cat[ \t]+<<[ \t]*(['\"])([A-Za-z_][A-Za-z0-9_-]*)\1[ \t]*\n(?:(?!\2(?:\n|[ \t]*\))).*\n)*\2\n[ \t]*\)"
+    r"\$\([ \t]*cat[ \t]+<<[ \t]*(['\"])([A-Za-z_][A-Za-z0-9_-]*)\1[ \t]*\n((?:(?!\2(?:\n|[ \t]*\))).*\n)*)\2\n[ \t]*\)"
 )
 HEREDOC_TAB_MESSAGE = re.compile(
-    r"\$\([ \t]*cat[ \t]+<<-[ \t]*(['\"])([A-Za-z_][A-Za-z0-9_-]*)\1[ \t]*\n(?:(?!\t*\2(?:\n|[ \t]*\))).*\n)*\t*\2\n[ \t]*\)"
+    r"\$\([ \t]*cat[ \t]+<<-[ \t]*(['\"])([A-Za-z_][A-Za-z0-9_-]*)\1[ \t]*\n((?:(?!\t*\2(?:\n|[ \t]*\))).*\n)*)\t*\2\n[ \t]*\)"
 )
 
 
@@ -126,6 +135,78 @@ def _skip_outer_heredocs(text, index, pending_heredocs):
     return "".join(chunks), index
 
 
+def _heredoc_body_has_safe_parens(body):
+    """Ensure no unbalanced `)` can close `$(...)` early in bash 3.2 / sh."""
+    raw_depth = 0
+    for ch in body:
+        if ch == "(":
+            raw_depth += 1
+        elif ch == ")":
+            raw_depth -= 1
+            if raw_depth < 0:
+                return False
+    depth = 0
+    in_single = False
+    in_double = False
+    in_backtick = False
+    at_word_start = True
+    i = 0
+    n = len(body)
+    while i < n:
+        ch = body[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            at_word_start = False
+            continue
+        if in_backtick:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "`":
+                in_backtick = False
+            i += 1
+            at_word_start = False
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            at_word_start = False
+            continue
+        if not in_double and ch == "#" and at_word_start:
+            nl = body.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            at_word_start = True
+            continue
+        if not in_double and ch == "'":
+            in_single = True
+            i += 1
+            at_word_start = False
+            continue
+        if ch == "`":
+            in_backtick = True
+            i += 1
+            at_word_start = False
+            continue
+        if ch == '"':
+            in_double = not in_double
+            i += 1
+            at_word_start = False
+            continue
+        if not in_double:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth < 0:
+                    return False
+            at_word_start = ch in " \t\n;|&()<>"
+        else:
+            at_word_start = False
+        i += 1
+    return True
+
+
 def _replace_command_sub_heredocs(text):
     """Replace $(cat <<'EOF' ...) outside single quotes, comments, and outer heredocs; fail closed on complex expansions."""
     if "<<" not in text or "$(" not in text:
@@ -176,8 +257,8 @@ def _replace_command_sub_heredocs(text):
             continue
         if text[index : index + 2] == "$(":
             match = HEREDOC_MESSAGE.match(text, index) or HEREDOC_TAB_MESSAGE.match(text, index)
-            if match is None:
-                # Non-heredoc $(...) opens a nested quoting/case context; fail closed when << is present.
+            if match is None or not _heredoc_body_has_safe_parens(match[3]):
+                # Non-heredoc $(...) or unbalanced `)` inside heredoc bodies can close $(...) early in bash 3.2/sh.
                 raise PolicyError("Unsupported command substitution with heredoc")
             out.append("$(cat < /dev/null)")
             index = match.end()
@@ -218,6 +299,9 @@ def _update_bracket_depth(depth, value):
     """Track unquoted `[` / `]` balance across tokens so array subscripts cannot hide `<<`."""
     if not isinstance(value, str):
         return depth
+    # Nested quotes inside `${...}`, `$(...)`, `$'...'`, `$"..."`, or backticks can desync flat quote tracking;
+    # keep counting `[` so `a["${x}"` still opens depth, but refuse to decrement `]` on that token.
+    allow_decrement = not any(marker in value for marker in ("${", "$(", "$'", '$"', "`"))
     in_single = False
     in_double = False
     escaped = False
@@ -241,7 +325,7 @@ def _update_bracket_depth(depth, value):
         if not in_double:
             if ch == "[":
                 depth += 1
-            elif ch == "]":
+            elif ch == "]" and allow_decrement:
                 depth = max(0, depth - 1)
     return depth
 
@@ -312,20 +396,98 @@ def _is_chdir_flag(wrapper, flag):
     )
 
 
-def _consume_wrapper_options(wrapper, words):
-    """Consume known wrapper options and return (remaining_words, changed_dir, lookup_only, xargs_replace)."""
+def _strip_line_continuations(raw):
+    """Remove POSIX backslash-newline continuations outside single quotes."""
+    if "\\\n" not in raw:
+        return raw
+    out = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if in_single:
+            out.append(ch)
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            if raw[i + 1] == "\n":
+                i += 2
+                continue
+            out.append(raw[i : i + 2])
+            i += 2
+            continue
+        if ch == '"':
+            in_double = not in_double
+        elif not in_double and ch == "'":
+            in_single = True
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _has_dynamic_syntax(raw):
+    """Return True if a shell word contains unescaped `$` or backticks outside single quotes."""
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == '"':
+            in_double = not in_double
+            i += 1
+            continue
+        if not in_double and ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch in {"$", "`"}:
+            return True
+        i += 1
+    return False
+
+
+def _decode_token(raw):
+    """Decode one bashlex word span into (word, is_dynamic, cleaned_raw)."""
+    cleaned = _strip_line_continuations(raw)
+    if not cleaned:
+        raise PolicyError("Unsupported empty word after line continuation")
+    parts = shlex.split(cleaned)
+    if not parts:
+        raise PolicyError("Unsupported control whitespace in command")
+    return parts[0], _has_dynamic_syntax(cleaned), cleaned
+
+
+def _consume_wrapper_options(wrapper, tokens):
+    """Consume known wrapper options and return (remaining_tokens, changed_dir, lookup_only, xargs_replace)."""
     value_flags = WRAPPER_VALUE_FLAGS.get(wrapper, set())
     opt_value_flags = WRAPPER_OPT_VALUE_FLAGS.get(wrapper, set())
     bool_flags = WRAPPER_BOOL_FLAGS.get(wrapper, set())
     accepts_env = wrapper in {"env", "sudo"}
     changed_dir = False
     xargs_replace = None
-    while words and (words[0].startswith("-") or (accepts_env and ENV_ASSIGNMENT.match(words[0]))):
-        flag = words.pop(0)
+    while tokens and (tokens[0][0].startswith("-") or (accepts_env and ENV_ASSIGNMENT.match(tokens[0][0]))):
+        flag, is_dynamic, raw = tokens.pop(0)
         if flag == "--":
             break
         if accepts_env and ENV_ASSIGNMENT.match(flag):
+            if _has_dynamic_syntax(raw.split("=", 1)[0]):
+                raise PolicyError(f"Use literal environment names with {wrapper}")
             continue
+        if is_dynamic:
+            raise PolicyError(f"Use literal {wrapper} options")
         if wrapper == "env" and (
             flag.startswith("--split-string")
             or (flag.startswith("-") and not flag.startswith("--") and "S" in flag[1:])
@@ -337,10 +499,12 @@ def _consume_wrapper_options(wrapper, words):
         if _is_chdir_flag(wrapper, flag):
             changed_dir = True
         if flag in value_flags:
-            if not words:
+            if not tokens:
                 raise PolicyError(f"Missing {wrapper} {flag} value")
-            val = words.pop(0)
+            val, val_dynamic, _ = tokens.pop(0)
             if wrapper == "xargs" and flag == "-I":
+                if val_dynamic:
+                    raise PolicyError("Use a literal xargs replace placeholder")
                 xargs_replace = val
             continue
         if flag in opt_value_flags or any(opt.startswith("--") and flag.startswith(opt + "=") for opt in (*value_flags, *opt_value_flags)):
@@ -360,53 +524,61 @@ def _consume_wrapper_options(wrapper, words):
         raise PolicyError(f"Unsupported {wrapper} option: {flag}")
     if accepts_env:
         # env and sudo still accept NAME=VALUE assignments after `--`.
-        while words and ENV_ASSIGNMENT.match(words[0]):
-            words.pop(0)
-    if wrapper == "timeout" and words:
-        words.pop(0)
-    return words, changed_dir, False, xargs_replace
+        while tokens and ENV_ASSIGNMENT.match(tokens[0][0]):
+            if _has_dynamic_syntax(tokens[0][2].split("=", 1)[0]):
+                raise PolicyError(f"Use literal environment names with {wrapper}")
+            tokens.pop(0)
+    if wrapper == "timeout" and tokens:
+        if tokens[0][1]:
+            raise PolicyError("Use a literal timeout duration")
+        tokens.pop(0)
+    return tokens, changed_dir, False, xargs_replace
 
 
-def _unwrap_wrappers(words):
-    """Strip known wrapper binaries and return (unwrapped_words, changed_dir)."""
-    words = list(words)
+def _unwrap_wrappers(tokens):
+    """Strip known wrapper binaries and return (unwrapped_tokens, changed_dir)."""
+    tokens = list(tokens)
     saw_xargs = False
     xargs_replace = None
     changed_dir = False
-    while words and Path(words[0]).name in WRAPPERS:
-        wrapper = Path(words.pop(0)).name
+    while tokens and not tokens[0][1] and Path(tokens[0][0]).name in WRAPPERS:
+        wrapper = Path(tokens.pop(0)[0]).name
         if saw_xargs:
             # xargs can populate a nested wrapper's executable dynamically via stdin or -I.
             raise PolicyError(f"xargs cannot wrap {wrapper}")
         if wrapper == "xargs":
             saw_xargs = True
-        words, wrapper_chdir, lookup_only, replace_str = _consume_wrapper_options(wrapper, words)
+        tokens, wrapper_chdir, lookup_only, replace_str = _consume_wrapper_options(wrapper, tokens)
         changed_dir |= wrapper_chdir
         if replace_str is not None:
             xargs_replace = replace_str
         if lookup_only:
             return [], changed_dir
     if saw_xargs:
-        if not words:
+        if not tokens:
             raise PolicyError("xargs target command cannot be dynamic")
-        if xargs_replace is not None and (not xargs_replace or xargs_replace in words[0]):
+        if xargs_replace is not None and (not xargs_replace or xargs_replace in tokens[0][0]):
             raise PolicyError("xargs placeholder cannot be used in the target command name")
-        if Path(words[0]).name in XARGS_BLOCKED_TARGETS:
+        if Path(tokens[0][0]).name in XARGS_BLOCKED_TARGETS:
             raise PolicyError("xargs cannot supply dynamic arguments to git, gh, find, HTTP clients, dev servers, or shells")
-    return words, changed_dir
+    return tokens, changed_dir
 
 
-def _extract_fish_scripts(words):
+def _extract_fish_scripts(tokens):
     scripts = []
     index = 1
-    while index < len(words):
-        token = words[index]
+    while index < len(tokens):
+        token, is_dynamic, _ = tokens[index]
+        if is_dynamic:
+            raise PolicyError("Use literal fish options before commands")
         if token == "--":
             break
         if token in {"-c", "-C", "--command", "--init-command"}:
-            if index + 1 >= len(words):
+            if index + 1 >= len(tokens):
                 raise PolicyError(f"Missing fish {token} command string")
-            scripts.append(words[index + 1])
+            if tokens[index + 1][1]:
+                raise PolicyError(f"Use a literal fish {token} command string")
+            scripts.append(tokens[index + 1][0])
             index += 2
             continue
         if token.startswith(("--command=", "--init-command=")):
@@ -425,8 +597,10 @@ def _extract_fish_scripts(words):
                     remainder = token[pos + 2 :]
                     if remainder:
                         scripts.append(remainder)
-                    elif index + 1 < len(words):
-                        scripts.append(words[index + 1])
+                    elif index + 1 < len(tokens):
+                        if tokens[index + 1][1]:
+                            raise PolicyError(f"Use a literal fish -{ch} command string")
+                        scripts.append(tokens[index + 1][0])
                         index += 1
                     else:
                         raise PolicyError(f"Missing fish -{ch} command string")
@@ -437,11 +611,14 @@ def _extract_fish_scripts(words):
     return scripts
 
 
-def _extract_posix_shell_scripts(words):
+def _extract_posix_shell_scripts(tokens):
+    exe = Path(tokens[0][0]).name
     index = 1
     has_c = False
-    while index < len(words):
-        token = words[index]
+    while index < len(tokens):
+        token, is_dynamic, _ = tokens[index]
+        if is_dynamic:
+            raise PolicyError(f"Use literal {exe} options before commands")
         if token in {"--", "-"}:
             index += 1
             break
@@ -467,32 +644,139 @@ def _extract_posix_shell_scripts(words):
         break
     if not has_c:
         return []
-    if index >= len(words):
-        raise PolicyError(f"Missing {Path(words[0]).name} -c command string")
-    return [words[index]]
+    if index >= len(tokens):
+        raise PolicyError(f"Missing {exe} -c command string")
+    if tokens[index][1]:
+        raise PolicyError(f"Use a literal {exe} -c command string")
+    return [tokens[index][0]]
 
 
-def _extract_shell_c_scripts(words):
-    exe = Path(words[0]).name
+def _extract_shell_c_scripts(tokens):
+    exe = Path(tokens[0][0]).name
     if exe == "fish":
-        return _extract_fish_scripts(words)
+        return _extract_fish_scripts(tokens)
     if exe in POSIX_SHELLS:
-        return _extract_posix_shell_scripts(words)
+        return _extract_posix_shell_scripts(tokens)
     return []
 
 
-def _expand_nested_commands(words, depth):
-    exe = Path(words[0]).name
+def _validate_dynamic_control_tokens(tokens):
+    """Fail closed when dynamic expansions obscure policy-checked options or subcommands."""
+    exe = Path(tokens[0][0]).name
+    if exe == "git":
+        i = 1
+        while i < len(tokens):
+            word, is_dynamic, _ = tokens[i]
+            if is_dynamic:
+                raise PolicyError("Use literal git options and subcommand")
+            if word in GIT_GLOBAL_VALUE_OPTS:
+                i += 2
+                continue
+            if word.startswith("-"):
+                i += 1
+                continue
+            if word == "subtree" and i + 1 < len(tokens) and tokens[i + 1][1]:
+                raise PolicyError("Use a literal git subtree subcommand")
+            break
+    elif exe == "gh":
+        i = 1
+        while i < len(tokens) and tokens[i][0].startswith("-"):
+            if tokens[i][1]:
+                raise PolicyError("Use literal gh options and subcommand")
+            i += 1
+        if i < len(tokens):
+            sub, is_dynamic, _ = tokens[i]
+            if is_dynamic:
+                raise PolicyError("Use a literal gh subcommand")
+            if sub == "pr":
+                j = i + 1
+                while j < len(tokens):
+                    tok, dyn, _ = tokens[j]
+                    if dyn:
+                        raise PolicyError("Use literal gh pr options and subcommand")
+                    if tok in {"-R", "--repo"}:
+                        j += 2
+                        continue
+                    if tok.startswith("-"):
+                        j += 1
+                        continue
+                    if tok == "merge" and any(d for _, d, _ in tokens[j + 1 :]):
+                        raise PolicyError("Use literal arguments with gh pr merge")
+                    break
+            elif sub == "api":
+                rest = tokens[i + 1 :]
+                # Allow only a single double-quoted dynamic endpoint GET (no flags or body possible).
+                if any(d for _, d, _ in rest) and not (len(rest) == 1 and rest[0][2].startswith('"') and rest[0][2].endswith('"')):
+                    raise PolicyError("Use literal options and endpoints with gh api")
+    elif exe in PKG_RUNNERS:
+        i = 1
+        while i < len(tokens) and tokens[i][0].startswith("-"):
+            if tokens[i][1]:
+                raise PolicyError(f"Use literal {exe} options and subcommand")
+            i += 2 if tokens[i][0] in {"--prefix", "-C", "--cwd", "--workspace", "-w"} else 1
+        if i < len(tokens):
+            if tokens[i][1]:
+                raise PolicyError(f"Use a literal {exe} subcommand")
+            if tokens[i][0] == "run" and i + 1 < len(tokens) and tokens[i + 1][1]:
+                raise PolicyError(f"Use a literal {exe} run script name")
+    elif exe in NPX_RUNNERS:
+        i = 1
+        while i < len(tokens) and tokens[i][0].startswith("-"):
+            if tokens[i][1]:
+                raise PolicyError(f"Use literal {exe} options and target")
+            i += 2 if tokens[i][0] in {"-p", "--package", "-c", "--call"} else 1
+        if i < len(tokens) and tokens[i][1]:
+            raise PolicyError(f"Use a literal {exe} target")
+    elif exe in DIRECT_DEV_SERVERS and len(tokens) > 1 and tokens[1][1]:
+        raise PolicyError(f"Use a literal {exe} subcommand")
+
+
+def _expand_nested_commands(tokens, depth):
+    exe = Path(tokens[0][0]).name
     nested_commands = []
-    for script in _extract_shell_c_scripts(words):
+    for script in _extract_shell_c_scripts(tokens):
         nested_commands.extend(commands(script, depth + 1))
     if exe == "find":
-        for i, word in enumerate(words):
+        i = 1
+        while i < len(tokens):
+            word, is_dynamic, _ = tokens[i]
             if word in {"-exec", "-execdir", "-ok", "-okdir"}:
-                nested = words[i + 1 :]
-                end = next((j for j, tok in enumerate(nested) if tok in {";", "+"}), len(nested))
-                nested_commands.extend(commands(shlex.join(nested[:end]), depth + 1))
+                end = next((j for j in range(i + 1, len(tokens)) if tokens[j][0] in {";", "+"}), len(tokens))
+                if end == len(tokens):
+                    raise PolicyError("Missing find -exec terminator")
+                slice_tokens = tokens[i + 1 : end]
+                if any(tok[0] in {"-exec", "-execdir", "-ok", "-okdir"} for tok in slice_tokens):
+                    raise PolicyError("Use explicit terminators for find -exec")
+                dyn_tokens = [tok for tok in slice_tokens if tok[1]]
+                if len(dyn_tokens) >= 2 or any(not (tok[2].startswith('"') and tok[2].endswith('"')) for tok in dyn_tokens):
+                    raise PolicyError("Use literal arguments inside find -exec")
+                nested_commands.extend(_expand_parsed_command(slice_tokens, depth + 1))
+                i = end + 1
+                continue
+            if word in FIND_VALUE_PREDICATES:
+                i += 2
+                continue
+            if is_dynamic:
+                raise PolicyError("Use literal find predicates and paths")
+            i += 1
     return nested_commands
+
+
+def _expand_parsed_command(raw_tokens, depth):
+    if depth > 8:
+        raise PolicyError("Shell nesting exceeds the supported limit")
+    tokens, changed_dir = _unwrap_wrappers(raw_tokens)
+    if not tokens:
+        return []
+    exe = Path(tokens[0][0]).name
+    if tokens[0][1] or "$" in tokens[0][0] or "`" in tokens[0][0] or exe in {"eval", "source", "."}:
+        raise PolicyError("Dynamic shell execution cannot be checked; use a literal command")
+    _validate_dynamic_control_tokens(tokens)
+    nested = _expand_nested_commands(tokens, depth)
+    words = [word for word, _, _ in tokens]
+    if changed_dir and any(Path(entry[0]).name in {"git", "gh"} for entry in (words, *nested)):
+        raise PolicyError("Run git or gh directly in the target repository without env -C or sudo -D")
+    return [*nested, words]
 
 
 def commands(text, depth=0):
@@ -503,9 +787,9 @@ def commands(text, depth=0):
 
     def visit(node):
         if node.kind == "command":
-            words = [shlex.split(text[p.pos[0] : p.pos[1]])[0] for p in node.parts if p.kind == "word"]
-            if words:
-                raw.append(words)
+            tokens = [_decode_token(text[p.pos[0] : p.pos[1]]) for p in node.parts if p.kind == "word"]
+            if tokens:
+                raw.append(tokens)
         for value in vars(node).values():
             for child in (value if isinstance(value, list) else [value]):
                 if isinstance(child, bashlex.ast.node):
@@ -514,18 +798,8 @@ def commands(text, depth=0):
     for node in nodes:
         visit(node)
     expanded = []
-    for raw_words in raw:
-        words, changed_dir = _unwrap_wrappers(raw_words)
-        if not words:
-            continue
-        exe = Path(words[0]).name
-        if "$" in words[0] or "`" in words[0] or exe in {"eval", "source", "."}:
-            raise PolicyError("Dynamic shell execution cannot be checked; use a literal command")
-        nested = _expand_nested_commands(words, depth)
-        if changed_dir and any(Path(entry[0]).name in {"git", "gh"} for entry in (words, *nested)):
-            raise PolicyError("Run git or gh directly in the target repository without env -C or sudo -D")
-        expanded.extend(nested)
-        expanded.append(words)
+    for raw_tokens in raw:
+        expanded.extend(_expand_parsed_command(raw_tokens, depth))
     return expanded
 
 

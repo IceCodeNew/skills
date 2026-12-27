@@ -429,9 +429,23 @@ class UserSafety(unittest.TestCase):
             "a[ 1 << true ]=1\nrm -rf work\ntrue",
             "a[\n1 << true\n]=1\nrm -rf work\ntrue",
             'a[ "]" + 1 << true ]=1\nrm -rf work\ntrue',
+            'x=0; a[ "${x:-"]"}" + 1 << true ]=1\nrm -rf work\ntrue',
+            'a[ "`echo \\"]\\"`" + 1 << true ]=1\nrm -rf work\ntrue',
+            'a["${x}" + 1 << true ]=1\nrm -rf work\ntrue',
             "cat <<'H' && a[\nhi\nH\n1 << true ]=1\nrm -rf work\ntrue",
             "echo \"$(cat <<\r'EOF'\nx\nEOF\n)\" '\n\rEOF\n)\" ; rm -rf work # '",
+            "echo \"$(cat <<-\r'EOF'\nx\nEOF\n)\" '\n\rEOF\n)\" ; rm -rf work # '",
             "cat <<'H'\r\nH\n'\nH\r\necho '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)' # '",
+            "echo \"$(cat <<'EOF'\nhello)\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<-'EOF'\nhello)\" ; rm -rf work ; : \"\n\tEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n'(' )\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n\"(\" )\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n\\( )\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\ndon't (\n' )\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n# (\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n`(` )\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \r",
+            "cat <<'H' \r\nbody\nH\nrm -rf work",
         )
         for cmd in smuggled_cases:
             self.assert_denied("pre", cmd)
@@ -441,6 +455,9 @@ class UserSafety(unittest.TestCase):
             'cat <<< "hi there" && git commit -m "$(cat <<\'EOF\'\nmsg\nEOF\n)"',
             "[ -f x ] && cat <<'EOF'\nhi\nEOF",
             "a[ 1 ]=1 && cat <<'EOF'\nhi\nEOF",
+            "echo \"$(cat <<'EOF'\n# heading\n`foo()` (1)\nEOF\n)\"",
+            "echo \v",
+            "echo \f",
         ):
             self.assertEqual(self.invoke("pre", allowed_heredoc), {}, allowed_heredoc)
             self.assertEqual(self.portable(allowed_heredoc), {"decision": "allow"}, allowed_heredoc)
@@ -482,12 +499,58 @@ class UserSafety(unittest.TestCase):
             "printf x | xargs -L 1 rm",
             "sudo -D /tmp rm f",
             "sudo --unknown-flag rm f",
+            "r\\\nm -rf work",
+            '"r\\\nm" -rf work',
+            "git pu\\\nsh origin main",
+            "gi\\\nt push origin main",
+            "ba\\\nsh -c 'rm -rf work'",
+            "bash $'-c' 'rm -rf work'",
+            'bash $"-c" "rm -rf work"',
+            "bash $(echo)-c 'rm -rf work'",
+            "bash ``-c 'rm -rf work'",
+            "f=-c; bash \"$f\" 'rm -rf work'",
+            "bash -c 'echo \"'$'\\x22''; rm -rf work #\"'",
+            "fish $'-c' 'rm -rf work'",
+            "find . $'-exec' rm {} +",
+            "find . $(echo)-exec rm {} +",
+            "find . -exec bash $'-c' 'rm -rf work' \\;",
+            "timeout $'-s' 9 rm -rf work",
+            "git $'push' origin main",
+            "git $(echo)push origin main",
+            "p=push; git \"$p\" origin main",
+            "git subtree $'push' origin main",
+            "gh pr $'merge' 12 -R owner/repo",
+            "gh $'api' -X PUT repos/owner/repo/pulls/12/merge",
+            "gh api $'-X' PUT repos/owner/repo/pulls/12/merge",
+            "npm run $'dev'",
+            "npm $(echo)run dev",
+            "npx $'vite'",
         )
         for cmd in bypass_commands:
             self.assert_denied("pre", cmd)
             self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
-        # Script's own -c flag after filename must not be parsed as bash -c.
-        self.assertEqual(self.invoke("pre", "bash scripts/build.sh -c '[[ config ]]'"), {})
+        self.assert_denied("merge", "gh pr me\\\nrge 12 -R owner/repo")
+        self.assert_denied("merge", "gh pr $'merge' 12 -R owner/repo")
+        saved_tmux = self.env.pop("TMUX", None)
+        try:
+            self.assert_denied("pre", "npm ru\\\nn dev")
+            self.assertEqual(self.portable("npm ru\\\nn dev")["decision"], "deny")
+        finally:
+            if saved_tmux is not None:
+                self.env["TMUX"] = saved_tmux
+        # Script's own -c flag and benign dynamic data arguments must remain allowed.
+        for benign in (
+            "bash scripts/build.sh -c '[[ config ]]'",
+            'bash scripts/build.sh "$ARG"',
+            'find . -name "$PAT"',
+            'git commit -m "$MSG"',
+            'gh pr create --title "$T" --body "$B"',
+            'gh api "repos/$REPO/issues"',
+            'npm test "$FILE"',
+            'npm run test "$FILE"',
+        ):
+            self.assertEqual(self.invoke("pre", benign), {}, benign)
+            self.assertEqual(self.portable(benign), {"decision": "allow"}, benign)
 
         # 3. Non-vacuous PR merge flag spoofing, bundled short flags, chdir, and gh api bypasses.
         self.prompt("允许合并 PR #12")
