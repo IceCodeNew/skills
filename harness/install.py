@@ -12,20 +12,14 @@ import tempfile
 from pathlib import Path
 
 HOME, HERE = Path.home(), Path(__file__).resolve().parent
-POLICY = HERE / "policy-cli.py"
-MCP = r".+__(?:merge_pull_request|ctx_(?:execute(?:_file)?|batch(?:_execute)?))"
-TARGETS = {
-    "claude": Path(os.getenv("CLAUDE_CONFIG_DIR", HOME / ".claude")),
-    "pi": Path(os.getenv("PI_CODING_AGENT_DIR", HOME / ".pi/agent")),
-    "alma": HOME / ".config/alma",
-    "dsh": Path(os.getenv("DSH_HOME", HOME / ".dsh")),
-}
+POLICY, MCP = HERE / "policy-cli.py", r".+__(?:merge_pull_request|ctx_(?:execute(?:_file)?|batch(?:_execute)?))"
+TARGETS = {"claude": Path(os.getenv("CLAUDE_CONFIG_DIR", HOME / ".claude")), "pi": Path(os.getenv("PI_CODING_AGENT_DIR", HOME / ".pi/agent")), "alma": HOME / ".config/alma", "dsh": Path(os.getenv("DSH_HOME", HOME / ".dsh"))}
 
 
 def replace(path, content):
     if path.exists() and path.read_text() == content:
         return
-    path = path.resolve()  # Write through symlinks managed by dotfile tools.
+    path = path.resolve()  # Write through dotfile symlinks.
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
         tmp.write(content)
@@ -57,7 +51,7 @@ def _dsh(d, py, uninstall):
     hook = {"type": "command", "command": shlex.join([str(py), "-E", "-s", str(POLICY), "--host", "dsh"]), "timeout": 35}
     content = json.dumps({"PreToolUse": [{"matcher": f"^(?:bash|mcp__{MCP})$", "hooks": [hook]}], "PostToolUse": [{"matcher": "edit|write|apply_patch", "hooks": [hook]}]}, indent=2) + "\n"
     if cfg.exists() and cfg.read_text() != content:
-        raise SystemExit(f"Refusing to overwrite unrelated hooks in {cfg}")
+        raise SystemExit(f"Unrelated hooks in {cfg}")
     block = f'- insert:\n    - id: safety-hooks\n      name: "@deepseek-ai/dsh-hooks-claude-code"\n      config:\n        configPath: {json.dumps(str(cfg))}\n'
     changes = {}
     for prof in ("desktop", "headless"):
@@ -65,16 +59,16 @@ def _dsh(d, py, uninstall):
         orig = p.read_text() if p.exists() else ""
         rem = orig.replace(block, "")
         if re.search(r"(?m)^\s*- id: safety-hooks\s*$", rem):
-            raise SystemExit(f"A different safety-hooks entry already exists in {p}")
+            raise SystemExit(f"Different safety-hooks entry in {p}")
         entries = [ln.rstrip() for ln in rem.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
         if uninstall:
             if rem != orig and not entries:
-                rem += "[]\n"  # dsh refuses a non-list patch file.
+                rem += "[]\n"  # dsh refuses non-list patch files.
         else:
             if entries == ["[]"]:
                 rem = re.sub(r"(?m)^\[\][ \t]*\n?", "", rem)
             elif entries and not entries[0].startswith("- "):
-                raise SystemExit(f"Rewrite {p} as an unindented block list first")
+                raise SystemExit(f"Rewrite {p} as an unindented block list")
             rem += ("\n" if rem and not rem.endswith("\n") else "") + block
         if rem != orig:
             changes[p] = rem
@@ -90,7 +84,7 @@ def _pi(d, py, uninstall):
     entry = d / "extensions/pi-safety.ts"
     content = f"import {{ safetyHooks }} from {json.dumps(str((HERE / 'pi/pi-safety.ts').resolve()))};\nexport const hooks = safetyHooks({json.dumps(str(py))}, {json.dumps(str(POLICY))});\nexport default hooks.register;\n"
     if entry.exists() and entry.read_text() != content:
-        raise SystemExit(f"Refusing to replace an unrelated extension at {entry}")
+        raise SystemExit(f"Unrelated extension at {entry}")
     entry.unlink(missing_ok=True) if uninstall else replace(entry, content)
 
 
@@ -108,7 +102,7 @@ def main():
             subprocess.run(["uv", "venv", "--python", "3.13", venv], check=True)
             marker.touch()
         if not marker.is_file():
-            raise SystemExit(f"Refusing to modify an unrelated environment at {venv}")
+            raise SystemExit(f"Unrelated venv at {venv}")
         subprocess.run(["uv", "pip", "install", "--python", py, "bashlex==0.18"], check=True)
     if args.host == "claude":
         script = HERE / "claude/configure-claude.py"

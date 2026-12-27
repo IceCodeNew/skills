@@ -14,13 +14,11 @@ WRAPPER_VALUE_FLAGS = {
     "env": {"-u", "-C", "--unset", "--chdir"},
     "xargs": {"-n", "-P", "-I", "-d", "-s", "--max-args", "--max-procs", "--replace", "--delimiter"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"},
-    "exec": {"-a"},
-    "nice": {"-n", "--adjustment"},
-    "time": {"-o", "-f", "--output", "--format"},
+    "exec": {"-a"}, "nice": {"-n", "--adjustment"}, "time": {"-o", "-f", "--output", "--format"},
 }
 WRAPPERS = {*WRAPPER_VALUE_FLAGS, "command", "builtin", "nohup", "setsid", "busybox", "toybox"}
 SHELL_LANGS, SAFE_LANGS = {"shell", "sh", "bash", "zsh", "dash", "ksh", "fish"}, {"python", "javascript", "typescript"}
-# Closing parenthesis must follow the first delimiter so commands cannot hide after it.
+# Closing paren must follow first delimiter so commands cannot hide after it.
 HEREDOC_MSG = re.compile(r"\$\(\s*cat\s+<<-?\s*(['\"])(\w+)\1[ \t]*\n(?:(?!\t*\2(?:\n|[ \t]*\))).*\n)*\t*\2\n\s*\)")
 
 
@@ -39,23 +37,20 @@ def shell_texts(payload):
     if tool.endswith(("__ctx_execute", "__ctx_execute_file")):
         lang, code = vals.get("language"), vals.get("code")
         if not isinstance(lang, str) or not isinstance(code, str):
-            raise PolicyError("ctx_execute requires literal language and code")
+            raise PolicyError("ctx_execute requires string language and code")
         if (norm := lang.strip().lower()) in SHELL_LANGS:
             return [code]
         if norm in SAFE_LANGS:
             return []
-        raise PolicyError(f"Unsupported ctx_execute language: {lang}")
+        raise PolicyError(f"Unsupported language: {lang}")
     if tool.endswith(("__ctx_batch", "__ctx_batch_execute")):
         if not isinstance(batch := vals.get("commands"), list):
-            raise PolicyError("ctx_batch requires a list of literal shell commands")
-        out = []
-        for item in batch:
-            cmd = item if isinstance(item, str) else item.get("command") if isinstance(item, dict) else None
-            if not isinstance(cmd, str):
-                raise PolicyError("ctx_batch requires literal shell command strings or objects")
-            out.append(cmd)
+            raise PolicyError("ctx_batch requires commands list")
+        out = [item if isinstance(item, str) else item.get("command") if isinstance(item, dict) else None for item in batch]
+        if not all(isinstance(c, str) for c in out):
+            raise PolicyError("ctx_batch requires string commands")
         return out
-    raise PolicyError(f"Unsupported tool for shell safety check: {tool}")
+    raise PolicyError(f"Unsupported tool: {tool}")
 
 
 def deny(reason):
@@ -86,7 +81,6 @@ def parse_shell(text):
                 if (close := re.compile(rf"^{tabs}{re.escape(delim)}(?:\n|\Z)", re.MULTILINE).search(text, start)) is None:
                     raise PolicyError("Unterminated heredoc")
                 if delim != word:
-                    # bashlex 0.18 leaves quotes on heredoc delimiters.
                     edits.extend([(beg, end, " < /dev/null"), (start, close.end(), "")])
                 start = close.end()
         if not has_cmd:
@@ -102,7 +96,7 @@ def parse_shell(text):
 
 def commands(text, depth=0):
     if depth > 8:
-        raise PolicyError("Shell nesting exceeds the supported limit")
+        raise PolicyError("Shell nesting limit exceeded")
     text, nodes = parse_shell(text)
     raw = []
 
@@ -123,7 +117,7 @@ def commands(text, depth=0):
             while ws and (ws[0].startswith("-") or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", ws[0])):
                 flag = ws.pop(0)
                 if w == "env" and (flag == "-S" or flag.startswith("--split-string")):
-                    raise PolicyError("Use a literal command instead of env --split-string")
+                    raise PolicyError("Use literal command instead of env -S")
                 if w == "command" and re.fullmatch(r"-p?[vV]", flag):
                     ws.clear()
                 if flag in WRAPPER_VALUE_FLAGS.get(w, ()) and ws:
@@ -134,7 +128,7 @@ def commands(text, depth=0):
             continue
         exe = Path(ws[0]).name
         if "$" in ws[0] or "`" in ws[0] or exe in {"eval", "source", "."}:
-            raise PolicyError("Dynamic shell execution cannot be checked; use a literal command")
+            raise PolicyError("Dynamic shell execution cannot be checked")
         if exe in {"bash", "sh", "dash", "zsh"}:
             idx = next((i for i, w in enumerate(ws[1:], 1) if w.startswith("-") and not w.startswith("--") and "c" in w[1:]), None)
             if idx and idx + 1 < len(ws):
@@ -143,8 +137,7 @@ def commands(text, depth=0):
             for i, w in enumerate(ws):
                 if w in {"-exec", "-execdir", "-ok", "-okdir"}:
                     nested = ws[i + 1 :]
-                    end = next((j for j, t in enumerate(nested) if t in {";", "+"}), len(nested))
-                    out.extend(commands(shlex.join(nested[:end]), depth + 1))
+                    out.extend(commands(shlex.join(nested[: next((j for j, t in enumerate(nested) if t in {";", "+"}), len(nested))]), depth + 1))
         out.append(ws)
     return out
 
@@ -155,7 +148,7 @@ def run(check):
         res = check(payload)
     except (PolicyError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as err:
         if payload.get("hook_event_name") == "UserPromptSubmit":
-            print(f"Merge authorization was not recorded: {err}", file=sys.stderr)
+            print(f"Merge auth not recorded: {err}", file=sys.stderr)
             sys.exit(2)
-        res = deny(f"Hook 无法安全判断此次操作：{err}。请使用明确命令，并继续其他不受阻塞的任务。")
+        res = deny(f"Hook 无法安全判断：{err}。请用明确命令并继续其他任务。")
     print(json.dumps(res, ensure_ascii=False))

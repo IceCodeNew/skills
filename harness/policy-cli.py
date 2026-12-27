@@ -23,24 +23,24 @@ def _text(val, field):
 
 def evaluate(ev):
     if not isinstance(ev, dict) or not isinstance(ev.get("input"), dict):
-        raise PolicyError("Expected a JSON event with an input object")
+        raise PolicyError("Expected event with input object")
     tool, cwd, args = _text(ev.get("tool"), "tool"), Path(_text(ev.get("cwd"), "cwd")), ev["input"]
-    payload = {"tool_name": tool, "tool_input": args, "cwd": str(cwd)}
+    pl = {"tool_name": tool, "tool_input": args, "cwd": str(cwd)}
     if ev.get("event") == "post_edit" and tool.lower() in {"edit", "write"}:
-        payload["tool_input"] = {"file_path": str(cwd / _text(args.get("path", args.get("file_path")), "input.path"))}
-        res = import_module("post-edit-check").post_edit(payload)
+        pl["tool_input"] = {"file_path": str(cwd / _text(args.get("path", args.get("file_path")), "input.path"))}
+        res = import_module("post-edit-check").post_edit(pl)
         return {"decision": "diagnostic", "message": res["hookSpecificOutput"]["additionalContext"]} if res else {"decision": "allow"}
     if ev.get("event") != "pre_tool":
-        raise PolicyError("Expected pre_tool or post_edit for an edit or write")
+        raise PolicyError("Expected pre_tool or post_edit")
     if tool.lower() == "bash":
         _text(args.get("command"), "input.command")
-        payload["tool_name"] = "Bash"
+        pl["tool_name"] = "Bash"
     if not tool.endswith("__merge_pull_request"):
         for name in ("block-rm", "require-tmux"):
-            if res := import_module(name).check(payload):
+            if res := import_module(name).check(pl):
                 return {"decision": "deny", "reason": res["hookSpecificOutput"]["permissionDecisionReason"]}
         br = import_module("protected-branches")
-        if not any(br.merge_target(w, cwd) for _, entries in br.check_pushes(payload) for w in entries):
+        if not any(br.merge_target(w, cwd) for _, entries in br.check_pushes(pl) for w in entries):
             return {"decision": "allow"}
     return {"decision": "deny", "reason": "此处不能合并 PR，请用户自行合并。"}
 
@@ -52,7 +52,7 @@ def _eval_host(kind, tool, args, cwd):
     if res["decision"] == "diagnostic" and kind == "post_edit":
         return res["message"]
     if res["decision"] != "allow":
-        raise ValueError("Unexpected safety policy response")
+        raise ValueError("Unexpected policy response")
     return None
 
 
@@ -61,7 +61,7 @@ def _alma_api(path):
     try:
         conn.request("GET", "/api/" + path)
         if (resp := conn.getresponse()).status != 200:
-            raise ValueError("Alma could not resolve the current workspace")
+            raise ValueError("Alma workspace lookup failed")
         return json.load(resp)
     finally:
         conn.close()
@@ -97,8 +97,7 @@ def _dsh(ev):
 if __name__ == "__main__":
     host = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--host" else None
     try:
-        data = json.load(sys.stdin)
-        out = {"alma": _alma, "dsh": _dsh}[host](data) if host else evaluate(data)
+        out = {"alma": _alma, "dsh": _dsh}[host](json.load(sys.stdin)) if host else evaluate(json.load(sys.stdin))
     except (PolicyError, OSError, ValueError, KeyError, TypeError, HTTPException, subprocess.SubprocessError) as err:
         if host == "dsh":
             print(err, file=sys.stderr)

@@ -12,16 +12,16 @@ LINTERS = {".py": ["ruff", "check"], ".ts": ["oxlint"], ".tsx": ["oxlint"], ".js
 
 def post_edit(payload):
     f = Path(payload.get("tool_input", {}).get("file_path", ""))
-    if not (prefix := LINTERS.get(f.suffix)) or not f.is_file():
+    if not (pfx := LINTERS.get(f.suffix)) or not f.is_file():
         return {}
-    cmd = [*prefix, str(f)]
+    cmd = [*pfx, str(f)]
     if not shutil.which(cmd[0]):
-        msg = f"Post-edit check skipped: install {cmd[0]} locally; no package was downloaded."
+        msg = f"Post-edit check skipped: install {cmd[0]} locally."
     else:
         try:
             res = subprocess.run(cmd, cwd=payload["cwd"], env=os.environ, capture_output=True, text=True, timeout=20, check=False)
         except subprocess.TimeoutExpired:
-            msg = f"Post-edit {cmd[0]} timed out after 20 seconds. Run the project check explicitly."
+            msg = f"Post-edit {cmd[0]} timed out after 20s."
         else:
             if res.returncode == 0 and not (cmd[0] == "gofmt" and res.stdout):
                 return {}
