@@ -4,19 +4,21 @@ import os
 from pathlib import Path
 
 from _hook_common import (
-    NPX_BOOL_FLAGS,
-    NPX_VALUE_FLAGS,
-    PKG_BOOL_FLAGS,
+    NPM_BOOL_VALUES,
+    PKG_BOOL_FLAGS_BY_RUNNER,
     PKG_EXEC_SUBCOMMANDS,
     PKG_RUN_SUBCOMMANDS,
-    PKG_VALUE_FLAGS,
+    PKG_VALUE_FLAGS_BY_RUNNER,
     commands,
     deny,
+    is_pkg_bool_flag,
+    pkg_exec_option_flags,
     run,
     shell_texts,
 )
 
 DEV_ACTIONS = {"dev", "start", "serve"}
+NPM_RESTART_ACTIONS = {"restart", "res", "rest", "resta", "restar"}
 NPX_SERVERS = {"vite", "serve", "http-server", "next", "nuxt", "astro"}
 HELP_FLAGS = {"--help", "--version"}
 VITE_VALUE_FLAGS = {"-c", "--config", "--base", "-l", "--logLevel", "-m", "--mode", "--host", "--port", "--outDir"}
@@ -32,8 +34,8 @@ def _skip_flags(args, value_flags):
     return args[index:]
 
 
-def _is_npx_dev_server(args):
-    value_flags = {*NPX_VALUE_FLAGS, *PKG_VALUE_FLAGS}
+def _is_npx_dev_server(args, runner="npx", sub=None):
+    value_flags, bool_flags = pkg_exec_option_flags(runner, sub)
     index = 0
     while index < len(args) and args[index].startswith("-"):
         flag = args[index]
@@ -43,10 +45,12 @@ def _is_npx_dev_server(args):
         if flag in value_flags:
             index += 2
             continue
-        if flag in NPX_BOOL_FLAGS or "=" in flag:
+        if is_pkg_bool_flag(runner, flag, bool_flags) or "=" in flag:
             index += 1
+            if runner in {"npm", "npx"} and is_pkg_bool_flag(runner, flag, bool_flags) and index < len(args) and args[index] in NPM_BOOL_VALUES:
+                index += 1
             continue
-        # Unknown leading flag (e.g. `--cache /tmp/c`): fall back to checking any remaining server name.
+        # Unknown leading flag (e.g. `--some-opt /tmp/c`): fall back to checking any remaining server name.
         return any(Path(tok).name in NPX_SERVERS for tok in args[index + 1 :]) and not any(tok in HELP_FLAGS for tok in args)
     rest = args[index:]
     if not rest:
@@ -59,62 +63,71 @@ def _is_npx_dev_server(args):
     return _is_dev_server([target, *target_args])
 
 
-def _is_pkg_run_dev_server(args):
+def _is_pkg_run_dev_server(exe, args):
+    value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(exe, set())
+    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(exe, set())
     index = 0
     while index < len(args) and args[index].startswith("-"):
         flag = args[index]
         if flag == "--":
             index += 1
             break
-        if flag in PKG_VALUE_FLAGS:
+        if flag in value_flags:
             index += 2
             continue
-        if flag in PKG_BOOL_FLAGS or "=" in flag:
+        if is_pkg_bool_flag(exe, flag, bool_flags) or "=" in flag:
             index += 1
+            if exe == "npm" and is_pkg_bool_flag(exe, flag, bool_flags) and index < len(args) and args[index] in NPM_BOOL_VALUES:
+                index += 1
             continue
-        # Unknown option inside `npm run` (e.g. `--cache /tmp/c dev`): inspect subsequent non-flag args.
+        # Unknown option inside `npm run` (e.g. `--unknown /tmp/c dev`): inspect subsequent non-flag args.
         tail = [tok for tok in args[index + 1 :] if not tok.startswith("-")]
         return any(tok in DEV_ACTIONS for tok in tail)
     return bool(index < len(args) and args[index] in DEV_ACTIONS)
 
 
-def _is_pkg_dev_server(args):
+def _is_pkg_dev_server(exe, args):
+    value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(exe, set())
+    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(exe, set())
+    top_actions = DEV_ACTIONS | (NPM_RESTART_ACTIONS if exe == "npm" else set())
     index = 0
     while index < len(args) and args[index].startswith("-"):
         flag = args[index]
         if flag == "--":
             index += 1
             break
-        if flag in PKG_VALUE_FLAGS:
+        if flag in value_flags:
             index += 2
             continue
-        if flag in PKG_BOOL_FLAGS or "=" in flag:
+        if is_pkg_bool_flag(exe, flag, bool_flags) or "=" in flag:
             index += 1
+            if exe == "npm" and is_pkg_bool_flag(exe, flag, bool_flags) and index < len(args) and args[index] in NPM_BOOL_VALUES:
+                index += 1
             continue
-        # Unknown leading flag (e.g. `--cache /tmp/c`, `--env-file /dev/null`, `--reporter silent`).
+        # Unknown leading flag: check any exec/run subcommand or top-level dev action in the remaining args.
         tail = args[index + 1 :]
         for pos, tok in enumerate(tail):
-            if tok in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(tail[pos + 1 :]):
+            if tok in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(tail[pos + 1 :], exe, tok):
                 return True
-            if tok in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server(tail[pos + 1 :]):
+            if tok in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server(exe, tail[pos + 1 :]):
                 return True
-        return any(tok in DEV_ACTIONS for tok in tail if not tok.startswith("-"))
+        return any(tok in top_actions for tok in tail if not tok.startswith("-"))
     rest = args[index:]
     if not rest:
         return False
-    if rest[0] in DEV_ACTIONS:
+    if rest[0] in top_actions:
         return True
     if rest[0] in PKG_RUN_SUBCOMMANDS:
-        return _is_pkg_run_dev_server(rest[1:])
+        return _is_pkg_run_dev_server(exe, rest[1:])
     if rest[0] in PKG_EXEC_SUBCOMMANDS:
-        return _is_npx_dev_server(rest[1:])
+        return _is_npx_dev_server(rest[1:], exe, rest[0])
     return False
 
 
 def _is_dev_server(words):
     exe, args = Path(words[0]).name, words[1:]
     if exe in {"npm", "pnpm", "bun", "yarn"}:
-        return _is_pkg_dev_server(args)
+        return _is_pkg_dev_server(exe, args)
     if exe == "vite":
         if any(arg in HELP_FLAGS for arg in args):
             return False
@@ -123,7 +136,7 @@ def _is_dev_server(words):
     if exe == "uvicorn":
         return not any(arg in HELP_FLAGS for arg in args)
     if exe in {"npx", "bunx"}:
-        return _is_npx_dev_server(args)
+        return _is_npx_dev_server(args, exe)
     if exe == "next":
         if any(arg in HELP_FLAGS for arg in args):
             return False
