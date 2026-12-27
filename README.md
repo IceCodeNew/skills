@@ -10,11 +10,9 @@ Personal skills, subagents, global system prompt, and safety hooks for LLM codin
 | [`doc-coauthoring/`](doc-coauthoring/SKILL.md) | Four-stage technical doc co-authoring (adapted from [`anthropics/skills`](https://github.com/anthropics/skills/blob/00756142ab04c82a447693cf373c4e0c554d1005/skills/doc-coauthoring/SKILL.md)). |
 | [`i-see-n/`](i-see-n/SKILL.md) | Routed review + `fast`-profile dev via [`profiles/`](i-see-n/profiles/) and [`languages/`](i-see-n/languages/). |
 | [`team-onboarding/`](team-onboarding/SKILL.md) | Paste-ready teammate setup and first-task guide from repo docs/activity. |
-| [`testing-discipline/`](testing-discipline/SKILL.md) | Intent, oracle, and mutant-verified testing, real deps, eval hygiene, ablation. |
+| [`testing-discipline/`](testing-discipline/SKILL.md) | Intent, oracle, mutant-verified testing, real deps, eval hygiene, ablation. |
 
-## Safety hooks, subagents, and prompt
-
-- **Hooks** ([`hooks/`](hooks/), not a sandbox): `block-rm` (`trash-put`/`trash`), `protected-branches` (protected pushes & unauthorized merges; Claude Code accepts `允许合并 PR #12`), `require-tmux`, `post-edit-check` (`ruff`/`oxlint`/`rustfmt`/`gofmt`). Install from checkout (`--uninstall`, `--config-dir DIR`; needs Python 3, `uv`; branch checks need `git` + `gh`; `dsh` needs `@deepseek-ai/dsh-hooks-claude-code`; Alma shows generic cancel): `python3 harness/install.py <claude|pi|alma|dsh>`.
+- **Safety hooks** ([`hooks/`](hooks/), not a sandbox): `block-rm` (`trash-put`/`trash`), `protected-branches` (protected pushes & unauthorized merges; Claude Code accepts `允许合并 PR #12`), `require-tmux`, `post-edit-check` (`ruff`/`oxlint`/`rustfmt`/`gofmt`). Install from checkout (`--uninstall`, `--config-dir DIR`; needs Python 3, `uv`, plus `git`/`gh` for branch checks and `@deepseek-ai/dsh-hooks-claude-code` for `dsh`): `python3 harness/install.py <claude|pi|alma|dsh>`.
 - **Subagents** ([`agents/`](agents/), [Apache-2.0](agents/LICENSE)): copy [`code-explorer`](agents/code-explorer.md), [`code-architect`](agents/code-architect.md), [`code-reviewer`](agents/code-reviewer.md) into `.claude/agents/`.
 - **System prompt**: [`system-prompt.md`](system-prompt.md) (project rules override it; it overrides skills).
 

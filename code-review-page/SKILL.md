@@ -7,13 +7,13 @@ dispatch_intent: "Two-phase interactive HTML review walkthrough composing i-see-
 
 # Code review page
 
-Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [i-see-n](https://github.com/IceCodeNew/skills/tree/master/i-see-n) `SKILL.md` plus routed modules. Combine `i-see-n`'s rules with `review-walkthrough`'s capture, validation, `pr_meta` gating, and unchanged renderer/template; write outputs to new paths in a private temp dir outside the checkout. If `review-walkthrough` is missing, report the blocker (do not build a substitute); if `i-see-n` is missing, report its URL and get approval before installing.
+Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [i-see-n](https://github.com/IceCodeNew/skills/tree/master/i-see-n) `SKILL.md` plus routed modules. Combine `i-see-n` rules with `review-walkthrough` capture, validation, `pr_meta` gating, and unchanged renderer/template; write outputs to new paths in a private temp dir outside the checkout. If `review-walkthrough` is missing, report the blocker (do not build a substitute); if `i-see-n` is missing, report its URL and get approval before installing.
 
 ## Rules
 
-- **Languages**: Chinese for chat reports and page/step titles and explanations (keep identifiers, commands, paths, errors, certainty, and standard terms); English for standalone GitHub PR comments; leave original diff, schema values, and UI labels untouched and do not run generated `gh api` commands.
+- **Languages**: Chinese for chat reports and page/step titles and explanations (keep identifiers, commands, paths, errors, certainty, standard terms); English for standalone GitHub PR comments; leave diff, schema values, and UI labels untouched and never run generated `gh api` commands.
 - **Pages**: without PR metadata, name output after branch/commit (`pr_meta: null`). Render one page per PR for stacks/parallel PRs, anchoring cross-PR interactions to the responsible PR.
-- **Context & verification** (Phase 1, edit only existing step explanations before rendering, preserving findings/anchors; omit generic setup/history/secrets): state affected behavior, governing contract path, reading order (`entry → contract → effect`), and affected consumers/migrations/CI (use read-only `code-explorer` for hard multi-caller paths and verify refs). Per behavior, derive cwd, prerequisites, command, source, and success signal from scripts/tests/CI (or give a static check/missing evidence); separate suggested checks from observed results, note blockers, and assume read-only access.
+- **Context & verification** (Phase 1, edit existing step explanations before rendering, preserving findings/anchors; omit generic setup/history/secrets): state affected behavior, governing contract path, reading order (`entry → contract → effect`), and affected consumers/migrations/CI (use read-only `code-explorer` for hard multi-caller paths and verify refs). Per behavior, derive cwd, prerequisites, command, source, and success signal from scripts/tests/CI (or static check/missing evidence); separate suggested checks from observed results, note blockers, and assume read-only access.
 
 ## Two-phase delivery
 

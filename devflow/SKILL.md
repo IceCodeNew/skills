@@ -7,31 +7,25 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 
 # devflow：项目私有开发流程
 
-为当前 git 仓库建立跨工作树共享的私有流程：历史经 age 加密存于不推送本地分支 `_local/devflow`，工作副本与生成入口在 `<git 公共目录>/devflow/`（`git rev-parse --path-format=absolute --git-common-dir`），并提供无 JS 网页编辑器。
+为当前 git 仓库建立跨工作树共享的私有流程：历史经 age 加密存于不推送本地分支 `_local/devflow`，工作副本与生成入口在 `<git 公共目录>/devflow/`（`git rev-parse --path-format=absolute --git-common-dir`），配无 JS 网页编辑器。
 
-- 编辑 `flow.json`、插件规则、快照结构或重建前读 [references/format.md](references/format.md)。
-- 外部 `core.hooksPath` 按 [references/hooks.md](references/hooks.md) 接入并验证。
+- 编辑 `flow.json`、插件规则、快照或重建前先读 [references/format.md](references/format.md)；外部 `core.hooksPath` 按 [references/hooks.md](references/hooks.md) 接入。
 
 ## 命令
 
-仓库内运行 `python3 <本技能目录>/scripts/devflow.py <命令>`（标准库，需 Python ≥3.10、git ≥2.31、`age`）：
-
-- `init [--identity <路径>]`：检全工作树推送保护后按模板初始化并加密提交（默认 `~/.config/devflow/age-identity.txt`，须在仓外）。
-- `status`：检查分支、工作副本、入口、指引块、推送保护与问题。
-- `serve [--port <端口>]`：在 `127.0.0.1` 启动带随机令牌的编辑界面。
-- `edit -- <命令>`：持写锁在工作副本目录执行命令并自动校验保存。
-- `save` / `guard`：校验并发布入口（有变则加密提交） / 重装推送保护。
-- `add-plugin --stage <id> --template <目录/文件.md>`：复制 `assets/plugins/` 模板到指定环节。
-- `load [--rev <版本>] [--force]`：恢复历史版本并存为新版本。
-- `sync [--file <路径>]`：幂等写固定指引块至根 `AGENTS.md` 及已有 `CLAUDE.md`/`.claude/CLAUDE.md`（或 `--file`）。
+仓库内运行 `python3 <本技能目录>/scripts/devflow.py <命令>`（Python ≥3.10、git ≥2.31、`age`）：
+- `init [--identity <路径>]`：验全工作树推送保护后按模板初始化并加密提交（默认 `~/.config/devflow/age-identity.txt`，须仓外）。
+- `status` / `guard` / `save`：检状态与问题 / 重装推送保护 / 校验并发布入口（有变则加密提交）。
+- `edit -- <命令>` / `serve [--port <端口>]`：持写锁在工作副本执行命令并自动校验保存 / 在 `127.0.0.1` 启带随机令牌网页编辑器。
+- `add-plugin --stage <id> --template <目录/文件.md>` / `load [--rev <版本>] [--force]` / `sync [--file <路径>]`：复制 `assets/plugins/` 模板 / 恢复历史版本 / 幂等写固定指引块至根 `AGENTS.md` 及已有 `CLAUDE.md`/`.claude/CLAUDE.md`。
 
 ## 初始化与修改
 
-- **初始化**：跑 `status`（已存在转修改）→ 跑 `init`（已有密钥传 `--identity` 勿改 `HOME`；缺 `age` 授权内安装并验 `age`/`age-keygen`；外部钩子按 `references/hooks.md` 接入后重试）→ 扫仓库规范，一次列候选项请用户定（停用环节/任务类型、确认点、合并策略、评审技能与外部工具）→ 更新流程（需基准/产物启 `benchmark` 并入任务类型；未提及沿用模板；要网页调启 `serve`）→ 跑 `sync` 与 `status`。
-- **修改**：先 `status`（有未保存改动/漂移先确认）→ 用 `edit -- <命令>` 持锁读写，勿嵌套调 `devflow.py` 或执行插件正文命令。停用前核对职责转移再设 `enabled: false`；`on_failure` 须指向前置启用环节或 `null` 且可复现失败；`confirm: true` 设确认点；改 `STAGE.md`/`flow.json`/插件或 `load --rev`。
-- **范围与插件**：只记本仓补充做法，跨仓个人规则留用户级文件（如 `~/.claude/CLAUDE.md`），已有规范和技能只引路径/名称与参数。插件存于 `stages/<id>/plugins/*.md`（冲突覆盖 `STAGE.md`，共享写一处他处引用），须替全 `{{…}}`（防未填模板生效，缺项问用户不编造）。远程构建确认远端目录专用且清清单外文件，同有编译测试填开发 `development/remote-build.md` 并于测试环节引用；评审/合并用 `common/skills.md`、`review/external-reviewer.md`、`merge/policy.md`。
+- **初始化**：跑 `status`（已存在转修改）→ 跑 `init`（已有密钥传 `--identity` 勿改 `HOME`；缺 `age` 在授权内安装并验 `age`/`age-keygen`；外部钩子按 `references/hooks.md` 接入重试）→ 扫仓规范并一次列候选项请用户定（停用环节/任务类型、确认点、合并策略、评审技能与外部工具）→ 更新流程（需基准/产物启 `benchmark` 并入任务类型；未提沿用模板；要界面启 `serve`）→ 跑 `sync` 与 `status`。
+- **修改**：先 `status`（未保存/漂移先确认）→ 用 `edit -- <命令>` 持锁读写，勿嵌套调 `devflow.py` 或执行插件正文命令。停用前核对职责转移设 `enabled: false`；`on_failure` 须指前置启用环节或 `null` 且可复现失败；`confirm: true` 设确认点。
+- **范围与插件**：只记本仓补充做法，跨仓个人规则留用户级文件（如 `~/.claude/CLAUDE.md`），既有规范/技能仅引路径名参。插件放 `stages/<id>/plugins/*.md`（覆盖 `STAGE.md`，共享写一处他处引用），须替全 `{{…}}`（防未填模板生效，缺项问用户）。远程构建确认远端目录专用且清清单外文件，同有编译测试填 `development/remote-build.md` 并于测试环节引用；评审/合并用 `common/skills.md`、`review/external-reviewer.md`、`merge/policy.md`。
 
 ## 界面、同步、安全与汇报
 
-- **界面与同步**：`serve` 令牌等同写权限仅交用户，手工改或切任务即停，跨机仅走同端口 SSH 转发（`serve --port 8765` + `ssh -L 127.0.0.1:8765:127.0.0.1:8765 <主机>`），勿暴露 `127.0.0.1` 外。`sync` 块不含流程正文，改流程无需重跑，提交后他工作树生效（未初始化机器静默跳过），默认目标软链出仓即停。
-- **安全与汇报**：不推 `_local/devflow`，不用 `--no-verify`/`git send-pack` 绕钩子；不把工作副本/入口/密钥写入跟踪文件，不手改 `published/` 与生成 `AGENTS.md`。`status` 无问题即完成；面向用户用“环节”“插件”“未通过时回到哪里”“完成后等你确认”“密钥文件”。初始化报启用环节与任务类型表、未转移职责、新增插件、沿用模板环节、指引块位置、密钥路径（提醒备份勿入库）及运行中界面地址；后续仅报变更与更新表。故障：未保存/漂移跑 `save` 或 `load --force`；丢密钥见 [references/format.md#重建流程](references/format.md#重建流程)；跨机 `init` 后拷工作副本并 `save`。
+- **界面与同步**：`serve` 令牌等同写权限仅交用户，手工改或切任务即停，跨机仅走同端口 SSH 转发（`serve --port 8765` + `ssh -L 127.0.0.1:8765:127.0.0.1:8765 <主机>`），勿暴露 `127.0.0.1` 外。`sync` 块不含流程正文，改流程无需重跑，默认目标软链出仓即停。
+- **安全与汇报**：不推 `_local/devflow`，不用 `--no-verify`/`git send-pack` 绕钩子；不把工作副本/入口/密钥入库，不手改 `published/` 与生成 `AGENTS.md`。`status` 无问题即完成；面向用户用“环节”“插件”“未通过时回到哪里”“完成后等你确认”“密钥文件”。初始化报启用环节与任务类型表、未转移职责、新增插件、沿用模板环节、指引块、密钥路径（提醒备份）及运行中界面地址；后续仅报变更与更新表。故障：未保存/漂移用 `save` 或 `load --force`；丢密钥见 [references/format.md#重建流程](references/format.md#重建流程)；跨机 `init` 后拷工作副本并 `save`。

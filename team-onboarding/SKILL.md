@@ -9,11 +9,11 @@ dispatch_intent: "Build a project onboarding guide from authorized activity and 
 
 Give a new teammate the shortest verified path from a fresh checkout to one observable success, in the requested language and tailored to their role. Stay read-only while authoring.
 
-## Gather verified context
+## Context and verification
 
-- Default to the current repo root and last 30 days (respect narrower boundaries); use only authorized project records matched by repo identity or working dir (including nested dirs, excluding unrelated/unclear records).
-- Read current docs, contribution rules, manifests, task definitions, and CI; current repo rules win when history conflicts.
-- Report date range, sources, session count, and gaps separately; label repo-only guides clearly, or stop and request setup docs / a sanitized session if no concrete first step is supported.
+- Default to the current repo root and last 30 days (respect narrower bounds); use only authorized project records matched by repo identity or working dir (including nested dirs, excluding unclear records).
+- Read current docs, contribution rules, manifests, task definitions, and CI; current repo rules override history.
+- Report date range, sources, session count, and gaps separately; label repo-only guides clearly, or stop and ask for setup docs / a sanitized session if no concrete first step is supported.
 - Group activity by goal, collapse retries, prefer multi-session successes, verify commands against current scripts/CI, drop obsolete ones, separate required vs optional integrations (MCPs, minimum access, readiness checks), and pick one small, reversible first task with a clear success signal.
 
 ## Deliverable format
@@ -24,4 +24,4 @@ Start with a paste-ready prompt for a new session naming project, first task, fi
 - **Daily work**: goals mapped to entry points, commands, integrations, review rules, and repo-relative links.
 - **Troubleshooting**: observed symptoms, verified fixes, recovery checks, open blockers.
 
-Dry-run on paper from a clean checkout, strip personal paths/transcripts/private endpoints/credentials, and return in chat unless a destination path is given.
+Dry-run on paper from a clean checkout, strip personal paths/transcripts/private endpoints/credentials, and return in chat unless a path is given.
