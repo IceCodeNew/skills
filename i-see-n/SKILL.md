@@ -7,10 +7,11 @@ dispatch_intent: "Route read-only code review or fast-profile development and fi
 
 # i-see-n
 
-Route tasks by mode, profile, and language; read only matching files relative to this directory so unrelated rules stay out of context.
+Route tasks by mode, profile, and language; read only matching files relative to this directory (prefer an explicitly specified skill checkout over an older installed copy so versions do not mix).
 
-- **Review** (default, fail-closed read-only): applies to any diff, branch, PR, stack, standalone file review, or mixed review request. Runs Phase 1 (`profiles/review.md`) then Phase 2 (`profiles/deep.md`) by default; stop after Phase 1 when the user explicitly requests a fast-only review. Keep diffs, measurements, and scratch outside the checkout, and do not run patch commands or install dependencies. When strictly read-only (no network fetch, worktree creation, or temp-file writes), inspect existing local objects in memory, report static coverage and skipped checks, and do not cross read-only boundaries to satisfy a checklist.
-- **Development (`fast` only)**: applies only when designing, writing, fixing, or refactoring with no review requested. Stay read-only when designing; skip `profiles/review.md` and `profiles/deep.md`.
+- **Review** (default, fail-closed read-only): applies to any diff, branch, PR, stack, or standalone file review. Runs Phase 1 (`profiles/review.md`) then Phase 2 (`profiles/deep.md`) by default; stop after Phase 1 when the user explicitly requests a fast-only review. Keep diffs, measurements, and scratch outside the checkout, and do not run patch commands or install dependencies. When strictly read-only (no network fetch, worktree creation, or temp-file writes), inspect existing local objects in memory, report static coverage and skipped checks, and do not cross read-only boundaries to satisfy a checklist.
+- **Mixed review-then-fix**: when the user explicitly authorizes reviewing and fixing, complete read-only review first to verify findings, then transition explicitly to `fast` development for authorized fixes. Strictly read-only requests never transition.
+- **Development (`fast` only)**: applies when designing, writing, fixing, or refactoring with no review requested (or after transitioning from verified review findings). Stay read-only when designing; skip `profiles/review.md` and `profiles/deep.md`.
 
 ## Profiles and languages
 
@@ -25,6 +26,7 @@ Route tasks by mode, profile, and language; read only matching files relative to
   - [`languages/python.md`](languages/python.md): `*.py`, `pyproject.toml`, `uv`.
   - [`languages/rust.md`](languages/rust.md): `*.rs`, `Cargo.toml`.
   - [`languages/shell.md`](languages/shell.md): `*.sh`, `bash`/`zsh`, Make/Ninja/CMake/CI scripts.
+  - [`languages/typescript.md`](languages/typescript.md): `*.ts`, `*.tsx`, `*.js`, `*.jsx`, `package.json`.
 
 ## Skill loading
 
