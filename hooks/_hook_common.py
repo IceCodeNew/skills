@@ -42,7 +42,7 @@ POSIX_SHELLS = {"bash", "sh", "dash", "zsh", "ksh"}
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 FISH_VALUE_OPTIONS = {"-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"}
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-HEREDOC_START = re.compile(r"<<(-?)[ \t]*((?:'[^'\n]+'|" + r'"[^"\n]+"' + r"|[^\s;&|()<>\"']+))")
+HEREDOC_START = re.compile(r"""<<(-?)[ \t]*((?:\\.|'[^'\n]*'|"(?:\\.|[^"\\\n])*"|[^\s;&|()<>"'\\])+)""")
 # Keep << and <<- separate so tabs cannot prematurely close a non-dash << heredoc.
 HEREDOC_MESSAGE = re.compile(
     r"\$\(\s*cat\s+<<\s*(['\"])(\w+)\1[ \t]*\n(?:(?!\2(?:\n|[ \t]*\))).*\n)*\2\n\s*\)"
@@ -164,10 +164,12 @@ def _replace_command_sub_heredocs(text):
         if not in_double and text[index : index + 2] == "<<" and text[index : index + 3] != "<<<" and (hd_match := HEREDOC_START.match(text, index)):
             raw_delim = hd_match[2]
             try:
-                delim = shlex.split(raw_delim)[0]
-            except ValueError:
-                delim = raw_delim.strip("'\"")
-            pending_heredocs.append((delim, hd_match[1] == "-"))
+                tokens = shlex.split(raw_delim)
+            except ValueError as error:
+                raise PolicyError(f"Unsupported heredoc delimiter: {raw_delim}") from error
+            if len(tokens) != 1:
+                raise PolicyError(f"Unsupported heredoc delimiter: {raw_delim}")
+            pending_heredocs.append((tokens[0], hd_match[1] == "-"))
             out.append(hd_match[0])
             index = hd_match.end()
             at_word_start = False
@@ -242,12 +244,13 @@ def _is_chdir_flag(wrapper, flag):
 
 
 def _consume_wrapper_options(wrapper, words):
-    """Consume known wrapper options and return (remaining_words, changed_dir, lookup_only)."""
+    """Consume known wrapper options and return (remaining_words, changed_dir, lookup_only, xargs_replace)."""
     value_flags = WRAPPER_VALUE_FLAGS.get(wrapper, set())
     opt_value_flags = WRAPPER_OPT_VALUE_FLAGS.get(wrapper, set())
     bool_flags = WRAPPER_BOOL_FLAGS.get(wrapper, set())
     accepts_env = wrapper in {"env", "sudo"}
     changed_dir = False
+    xargs_replace = None
     while words and (words[0].startswith("-") or (accepts_env and ENV_ASSIGNMENT.match(words[0]))):
         flag = words.pop(0)
         if flag == "--":
@@ -261,20 +264,29 @@ def _consume_wrapper_options(wrapper, words):
             raise PolicyError("Use a literal command instead of env --split-string")
         if wrapper == "command" and re.fullmatch(r"-p?[vV]", flag):
             # These options look the name up without running it.
-            return [], changed_dir, True
+            return [], changed_dir, True, xargs_replace
         if _is_chdir_flag(wrapper, flag):
             changed_dir = True
         if flag in value_flags:
             if not words:
                 raise PolicyError(f"Missing {wrapper} {flag} value")
-            words.pop(0)
+            val = words.pop(0)
+            if wrapper == "xargs" and flag == "-I":
+                xargs_replace = val
             continue
         if flag in opt_value_flags or any(flag.startswith(opt + "=") for opt in (*value_flags, *opt_value_flags)):
+            if wrapper == "xargs":
+                if flag == "--replace":
+                    xargs_replace = "{}"
+                elif flag.startswith("--replace="):
+                    xargs_replace = flag.split("=", 1)[1]
             continue
         if flag in bool_flags:
             continue
         is_short_cluster = flag.startswith("-") and not flag.startswith("--") and len(flag) > 2
         if is_short_cluster and (flag[:2] in value_flags or all(f"-{ch}" in bool_flags for ch in flag[1:])):
+            if wrapper == "xargs" and flag.startswith("-I"):
+                xargs_replace = flag[2:]
             continue
         raise PolicyError(f"Unsupported {wrapper} option: {flag}")
     if accepts_env:
@@ -283,27 +295,35 @@ def _consume_wrapper_options(wrapper, words):
             words.pop(0)
     if wrapper == "timeout" and words:
         words.pop(0)
-    return words, changed_dir, False
+    return words, changed_dir, False, xargs_replace
 
 
 def _unwrap_wrappers(words):
     """Strip known wrapper binaries and return (unwrapped_words, changed_dir)."""
     words = list(words)
     saw_xargs = False
+    xargs_replace = None
     changed_dir = False
     while words and Path(words[0]).name in WRAPPERS:
         wrapper = Path(words.pop(0)).name
+        if saw_xargs:
+            # xargs can populate a nested wrapper's executable dynamically via stdin or -I.
+            raise PolicyError(f"xargs cannot wrap {wrapper}")
         if wrapper == "xargs":
             saw_xargs = True
-        words, wrapper_chdir, lookup_only = _consume_wrapper_options(wrapper, words)
+        words, wrapper_chdir, lookup_only, replace_str = _consume_wrapper_options(wrapper, words)
         changed_dir |= wrapper_chdir
+        if replace_str is not None:
+            xargs_replace = replace_str
         if lookup_only:
             return [], changed_dir
     if saw_xargs:
         if not words:
             raise PolicyError("xargs target command cannot be dynamic")
-        if Path(words[0]).name in {*POSIX_SHELLS, "fish"} and not _extract_shell_c_scripts(words):
-            raise PolicyError("xargs cannot invoke a bare shell dynamically")
+        if xargs_replace is not None and (not xargs_replace or xargs_replace in words[0]):
+            raise PolicyError("xargs placeholder cannot be used in the target command name")
+        if Path(words[0]).name in {"git", "gh", "curl", "wget", *POSIX_SHELLS, "fish"}:
+            raise PolicyError("xargs cannot supply dynamic arguments to git, gh, HTTP clients, or shells")
     return words, changed_dir
 
 

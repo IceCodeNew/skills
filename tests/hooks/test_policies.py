@@ -403,6 +403,9 @@ class UserSafety(unittest.TestCase):
             "# $(cat <<\"EOF\"\nrm -rf / ; : '\nEOF\n)'",
             "# '\necho '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'",
             "cat <<'H'\ndon't\nH\necho '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'",
+            "cat <<'E''O''F'\nE\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf / ; echo '\nX\n)'",
+            "cat <<E'O'F\nE\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf / ; echo '\nX\n)'",
+            "cat <<\\EOF\n\\\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf / ; echo '\nX\n)'",
         )
         for cmd in smuggled_cases:
             self.assert_denied("pre", cmd)
@@ -419,6 +422,13 @@ class UserSafety(unittest.TestCase):
             "printf 'rm -rf /\\n' | xargs env",
             "printf 'rm -rf /\\n' | xargs nice",
             "printf 'rm -rf /\\n' | xargs sh",
+            "printf 'rm\\n' | xargs -I {} env {} -rf work",
+            "printf 'rm\\n' | xargs -I {} {} -rf work",
+            "printf 'rm\\n' | xargs --replace {} -rf work",
+            "printf 'main\\n' | xargs git push origin feature",
+            "printf 'push -q origin main\\n' | xargs git",
+            "printf 'main\\n' | xargs -I {} git push origin {}",
+            "printf 'merge 12 -R owner/repo\\n' | xargs gh pr",
             "printf 'work\\n' | xargs --replace rm {}",
             "printf 'work\\n' | xargs --eof rm work",
             "printf 'work\\n' | xargs --max-lines rm work",
