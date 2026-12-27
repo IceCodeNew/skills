@@ -9,17 +9,19 @@ dispatch_intent: "Coupling and modularity audit via MIT axiomatic design matrix"
 
 Classify change propagation by mapping FRs to DPs and reading the SCC condensation of the FR × DP matrix.
 
-- **FR**: required outcome (not mechanism). **DP**: module/file set owning `FRi` (diagonal pair).
-- **Matrix**: mark `(FRi, DPj)` if editing `DPj` forces rechecking `FRi` (`j → i`), or `?` if inconclusive.
-- **Verdicts** (after topological SCC order, keeping each SCC contiguous): **Uncoupled** = diagonal only; **Decoupled** = lower triangular with ≥1 off-diagonal mark (one-way order); **Coupled** = ≥1 mark above diagonal in every order (multi-pair SCC cycle).
+- **FR**: required outcome (never mechanism). **DP**: concrete module/file set owning `FRi` (diagonal pair).
+- **Matrix**: mark `(FRi, DPj)` when editing `DPj` forces rechecking `FRi` (edge `j → i`), or `?` if inconclusive.
+- **Verdicts** (in SCC topological order, keeping each SCC contiguous): **Uncoupled** = diagonal only (independent replacement); **Decoupled** = lower triangular with ≥1 off-diagonal mark (one-way change order); **Coupled** = ≥1 mark above diagonal in every order (multi-pair SCC cycle).
 
 ## Procedure
 
-1. Fix one decomposition level (mixing levels invalidates the verdict).
-2. Extract 5–15 FRs from docs/entry points/layout, pair one DP each, confirm lists with the user, and flag shared/split DPs.
-3. Fill confirmed edges from code (imports, shared state/schemas, callbacks); keep `?` separate.
-4. Condense confirmed edges into SCCs, sort topologically, and classify (`provisional` if `?` could change the verdict).
-5. Report multi-pair SCCs with internal off-diagonal marks (inter-SCC edges stay in the matrix only). On request, propose the smallest decoupling fix per cycle (invert dependency, split dual-FR DP, or merge mutually dependent DPs) with complexity/perf trade-offs.
+1. Fix one decomposition level because mixing levels invalidates the verdict.
+2. Extract 5–15 FRs from docs/entry points/layout, assign one DP each, confirm lists with the user before trusting the verdict, and flag shared/split DPs.
+3. Fill confirmed edges from code evidence (imports, shared state/schemas, callbacks); keep `?` separate.
+4. Condense confirmed edges into SCCs, sort topologically with each SCC's pairs adjacent, and classify (`provisional` if `?` could change the verdict).
+5. Report multi-pair SCCs listing all internal off-diagonal marks (including those below the diagonal); leave inter-SCC edges in the matrix only. On request, propose the smallest decoupling fix per cycle (invert dependency, split dual-FR DP, or merge mutually dependent DPs), weighing complexity/perf cost and noting when a coupling is worth keeping.
+
+**Example (3 FRs — `FR1` sign-in/`DP1` session, `FR2` export/`DP2` report, `FR3` ban/`DP3` admin)**: if `DP3` writes the session store → mark `(FR1, DP3)` and reorder `3, 1, 2` (**Decoupled**); if `DP1` also affects `FR3` → `{1, 3}` forms a cycle (**Coupled**); if `DP2` also affects `FR1` → inter-SCC edge `(FR1, DP2)` stays non-cyclic when pair `2` is ordered first.
 
 ## Report template
 
@@ -29,14 +31,14 @@ Omit `Couplings` if uncoupled/decoupled and `Unsettled cells` if no `?`:
 ## Functional requirements
 - FR1 — <outcome> → DP1 — <module>
 ## Design matrix
-<FR × DP table: X confirmed, ? unsettled>
+<rows = FR, cols = DP, in SCC topological order with each SCC grouped together: X confirmed, ? unsettled>
 ## Verdict
-<Uncoupled|Decoupled|Coupled> [provisional] — <reason>
+<Uncoupled | Decoupled | Coupled> [provisional] — <one-sentence reason>
 ## Couplings
-### <SCC>
-- FRi × DPj — <mechanism> — severity: <count>
+### <pairs in one SCC>
+- FRi × DPj — <mechanism of interference> — severity: <number of FRs changing DPj can disturb>
 ## Unsettled cells
-- FRi × DPj — <evidence needed>
+- FRi × DPj — <evidence that would settle this cell>
 ```
 
-Place integration FRs last and exclude them from coupling counts; judge deliberate safety fan-in by configurability and independent testability; treat dynamic dispatch/registries as evidence, not a score. Ref: @goldengrape, <https://x.com/goldengrape/status/2125757143051809049>.
+Place integration FRs last and exclude them from coupling counts; judge deliberate safety fan-in by whether each guard is configurable, replaceable, and independently testable; treat the matrix as evidence, not a score (type erasure, plugin registries, and dynamic dispatch can over-mark cells even when a stable contract contains propagation). Ref: @goldengrape, <https://x.com/goldengrape/status/2125757143051809049>.

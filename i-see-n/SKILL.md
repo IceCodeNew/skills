@@ -14,11 +14,11 @@ Route tasks by mode, profile, and language; read only matching files relative to
 
 ## Profiles and languages
 
-- **Profiles**: [`profiles/fast.md`](profiles/fast.md) (always: fast suite + universal self-checks); [`profiles/review.md`](profiles/review.md) (review Phase 1: targets, risk checks, `Fast pass`); [`profiles/deep.md`](profiles/deep.md) (review Phase 2: deep suite, `Deep pass and ablation`, report).
+- **Profiles**: [`profiles/fast.md`](profiles/fast.md) (always: fast suite); [`profiles/code.md`](profiles/code.md) (code, tests, scripts, schemas, CI/build, or design only — skip on docs-only edits); [`profiles/review.md`](profiles/review.md) (review Phase 1: targets, risk checks, `Fast pass`); [`profiles/deep.md`](profiles/deep.md) (review Phase 2: deep suite, `Deep pass and ablation`, report).
 - **Languages** (match from request, paths, manifests, shebangs; skip others): [`languages/c-cpp.md`](languages/c-cpp.md) (C/C++, build/sanitizer configs, Safe C/C++); [`languages/go.md`](languages/go.md) (`*.go`, `go.mod`); [`languages/python.md`](languages/python.md) (`*.py`, `pyproject.toml`, `uv`); [`languages/rust.md`](languages/rust.md) (`*.rs`, `Cargo.toml`); [`languages/shell.md`](languages/shell.md) (`*.sh`, `bash`/`zsh`, Make/Ninja/CMake/CI).
 
 ## Skill loading
 
 - **Upstream shorthand** (`https://github.com/`): `owner/repo` → `<owner>/<repo>/tree/main/skills/<skill>`; `eos` = `IceCodeNew/the-elements-of-style`; `psiace` = `IceCodeNew/psiace-skills`; `tob` = `trailofbits/skills/tree/main/plugins/<skill>/skills/<skill>`.
 - **Installed skills**: load matching installed index skills (`magpie-skills`) — read-only review/audit skills for active tier in review, or language/writing skills in dev. Exclude `i-see-n`, `code-review-page`, manual-only skills, and standalone `coding-protocol`/`keel`/`karpathy-guidelines` when `profiles/review.md` or the system prompt covers them. Combine complementary rules.
-- **Missing/outdated**: use trusted local copies without overwriting local edits. Report missing/outdated URLs; before installing/updating, pin a full commit SHA, get user approval, use a fresh dir per repo, verify the checked-out SHA, and stop on mismatch. Keep private code local.
+- **Missing/outdated**: use trusted local copies without overwriting local edits. Report missing/outdated URLs and any blocked checks, then continue; before installing/updating, pin a full commit SHA, get user approval, use a fresh dir per repo, verify the checked-out SHA, and stop on mismatch. Keep private code local.

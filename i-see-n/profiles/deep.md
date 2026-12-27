@@ -4,7 +4,7 @@ Load only in review after [`review.md`](review.md).
 
 ## Deep suite
 
-Load matching `tob` skills plus language deep skills: `sharp-edges` (public APIs, config schemas, auth/crypto), `differential-review` (untrusted input, auth/authz, secrets), `supply-chain-risk-auditor` (manifests/lockfiles), `agentic-actions-auditor` (AI-agent GitHub Actions). Keep language orchestrators in the main thread; delegate only bounded independent checks.
+Load matching `tob` skills plus language deep skills: `sharp-edges` (public APIs, config schemas, auth/crypto), `differential-review` (untrusted input, auth/authz, secrets), `supply-chain-risk-auditor` (manifests/lockfiles), `agentic-actions-auditor` (AI-agent GitHub Actions). Keep language orchestrators in the main thread; delegate only independent checks a child's tools can finish within concurrency limits.
 
 ## Deep pass and ablation
 
