@@ -15,7 +15,7 @@ from _hook_common import (
 DEV_ACTIONS = {"dev", "start", "serve"}
 NPX_SERVERS = {"vite", "serve", "http-server", "next", "nuxt", "astro"}
 HELP_FLAGS = {"--help", "--version"}
-VITE_NON_SERVER = {"build", "optimize", *HELP_FLAGS}
+VITE_VALUE_FLAGS = {"-c", "--config", "--base", "-l", "--logLevel", "-m", "--mode", "--host", "--port", "--outDir"}
 
 
 def _skip_flags(args, value_flags):
@@ -36,17 +36,30 @@ def _is_dev_server(words):
             return False
         if rest[0] in DEV_ACTIONS:
             return True
-        if rest[0] == "run":
-            script = _skip_flags(rest[1:], set())
+        if rest[0] in {"run", "run-script"}:
+            script = _skip_flags(rest[1:], PKG_VALUE_FLAGS)
             return bool(script and script[0] in DEV_ACTIONS)
         return False
     if exe == "vite":
-        return not any(arg in VITE_NON_SERVER for arg in args)
+        if any(arg in HELP_FLAGS for arg in args):
+            return False
+        sub = _skip_flags(args, VITE_VALUE_FLAGS)
+        return not sub or sub[0] not in {"build", "optimize"}
     if exe == "uvicorn":
         return not any(arg in HELP_FLAGS for arg in args)
     if exe in {"npx", "bunx"}:
         rest = _skip_flags(args, NPX_VALUE_FLAGS)
-        return bool(rest and Path(rest[0]).name in NPX_SERVERS and not any(arg in {"build", *HELP_FLAGS} for arg in rest[1:]))
+        if not rest:
+            return False
+        target, target_args = Path(rest[0]).name, rest[1:]
+        if target not in NPX_SERVERS or any(arg in HELP_FLAGS for arg in target_args):
+            return False
+        if target in {"serve", "http-server"}:
+            return True
+        if target == "vite":
+            return _is_dev_server(["vite", *target_args])
+        sub = _skip_flags(target_args, set())
+        return not sub or sub[0] != "build"
     if exe in {"next", "nuxt", "astro", "fastapi"}:
         return _skip_flags(args, set())[:1] in (["dev"], ["run"])
     return False

@@ -446,6 +446,8 @@ class UserSafety(unittest.TestCase):
             "echo \"$(cat <<'EOF'\n`(` )\" ; rm -rf work ; : \"\nEOF\n)\"",
             "echo $(cat <<'EOF'\n \\\n#(\n) ; rm -rf work ; true || (\nEOF\n)",
             "echo \"$(cat <<'EOF'\n$'\\'('\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n$\"(\"\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n\"$(echo \"(\")\"\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
             "echo \"$(cat <<'EOF'\n\"${x:-\"(\"}\"\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
             "echo \"$(cat <<'EOF'\n\"`echo \"(\"`\"\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
             "echo \r",
@@ -536,6 +538,9 @@ class UserSafety(unittest.TestCase):
             "npm run -- $'dev'",
             "npm $(echo)run dev",
             "npx $'vite'",
+            "npx -- $'vite'",
+            "npx -c 'rm -rf work'",
+            "npm exec -c 'rm -rf work'",
             "vite $'dev'",
             "git subtree --prefix=dist $'push' origin main",
             "git subtree -P dist $'push' origin main",
@@ -543,6 +548,30 @@ class UserSafety(unittest.TestCase):
             "git -calias.p=push p origin main",
             "git --config-env=alias.p=X p origin main",
             "git -c alias.x='!rm -rf work' x",
+            "git -c core.fsmonitor='rm -rf work' status",
+            "git -c diff.external='rm -rf work' diff",
+            'git -c "$KV" status',
+            "GIT_CONFIG_PARAMETERS=\"'alias.x=!rm -rf work'\" git x",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin main",
+            "set -a\nGIT_\\\nCONFIG_PARAMETERS=\"'alias.x=!rm -rf work'\"\ngit x",
+            "/bin/r[m] -rf work",
+            "/bin/s[h] -c 'rm -rf work'",
+            "/usr/bin/g[i]t push origin main",
+            "r{m,} -rf work",
+            "{rm,-rf} work",
+            "env -u {FOO,rm,-rf} work",
+            "env {X=1,rm,-rf} work",
+            "nice -n {0,rm,-rf} work",
+            "timeout {5,rm,-rf} work",
+            "bash -o {errexit,-c} 'rm -rf work'",
+            "find . -maxdepth 0 -name {.,-exec,rm,-rf,work,';'}",
+            "git -C {.,push,origin,main}",
+            "npm --prefix {.,run,dev}",
+            'X=a; env -u {"$X",rm,-rf} work',
+            'env -u "$(echo FOO)" python3 x.py',
+            'env -u "`echo FOO`" python3 x.py',
+            "env -u a* python3 x.py",
+            'Y=" rm -rf work "; env "X=1"$Y\'"\'\\',
             'U="FOO rm -rf work"; env -u $U',
             'N="0 rm -rf work"; nice -n $N',
             'S="9 5 rm -rf work"; timeout -s $S',
@@ -562,11 +591,17 @@ class UserSafety(unittest.TestCase):
             'D=". run dev"; npm --prefix $D',
             'P="vite vite"; npx -p $P',
             "sudo -s F=-exec find . -maxdepth 0 '$F' rm -rf work ';'",
-            "sudo -i rm -rf work",
-            "sudo --login rm -rf work",
+            "sudo -i F=-exec find . -maxdepth 0 '$F' rm -rf work ';'",
+            "sudo --login F=-exec find . -maxdepth 0 '$F' rm -rf work ';'",
             "env G'IT_DIR'=/tmp/other/.git git push origin feature",
             "env G'IT_CONFIG_COUNT'=1 G'IT_CONFIG_KEY_0'=remote.origin.push G'IT_CONFIG_VALUE_0'=refs/heads/feature:refs/heads/main git push origin feature",
             "GIT_\\\nDIR=/tmp/other/.git git push origin feature",
+            "set -a\nGIT_\\\nDIR=/tmp/other/.git\ngit push origin feature",
+            "declare -x G'IT_DIR'=/tmp/other/.git\ngit push origin feature",
+            "env -u GIT_DIR git push origin feature",
+            "env --unset=GIT_DIR git push origin feature",
+            "env -uGIT_DIR git push origin feature",
+            'env -i PATH="$PATH" git push origin feature',
         )
         for cmd in bypass_commands:
             self.assert_denied("pre", cmd)
@@ -579,14 +614,24 @@ class UserSafety(unittest.TestCase):
                 "npm ru\\\nn dev",
                 "npm --prefix app run dev",
                 "npm run -- dev",
+                "npm run --prefix app dev",
+                "npm run -w app dev",
+                "npm run-script dev",
                 "pnpm -C app dev",
+                "pnpm run -C app dev",
+                "bun run --cwd app dev",
                 "npx -y vite",
+                "npx --call 'vite'",
+                "npx serve build",
+                "npx http-server build",
                 "bunx --bun next dev",
                 "vite --port 3000",
+                "vite --mode build",
+                "next --experimental-https dev",
             ):
                 self.assert_denied("pre", dev_cmd)
                 self.assertEqual(self.portable(dev_cmd)["decision"], "deny", dev_cmd)
-            for non_dev_cmd in ("vite build", "npx -y vite build", "npm --prefix app test"):
+            for non_dev_cmd in ("vite build", "vite --mode production build", "npx -y vite build", "npm --prefix app test", "npm run-script build"):
                 self.assertEqual(self.invoke("pre", non_dev_cmd), {}, non_dev_cmd)
                 self.assertEqual(self.portable(non_dev_cmd), {"decision": "allow"}, non_dev_cmd)
         finally:
@@ -602,6 +647,8 @@ class UserSafety(unittest.TestCase):
             'git -c user.name="$USER" status',
             "GIT_PAGER=cat git status",
             'env FOO="$BAR" python3 x.py',
+            'env "FOO=$BAR" python3 x.py',
+            'env -i PATH="$PATH" python3 x.py',
             'gh pr -R "$REPO" view 12',
             'gh pr create --title "$T" --body "$B"',
             'gh api "repos/$REPO/issues"',
@@ -624,6 +671,10 @@ class UserSafety(unittest.TestCase):
         self.assertIn("env -C", self.assert_denied("merge", "env -C /tmp/other bash -c 'gh pr merge 12 -R owner/repo'"))
         self.assert_denied("merge", "env G'H_REPO'=other/repo gh pr merge 12")
         self.assert_denied("merge", "GH_\\\nREPO=other/repo gh pr merge 12")
+        self.assert_denied("merge", "set -a\nGH_\\\nREPO=other/repo\ngh pr merge 12")
+        self.assert_denied("merge", "declare -x G'H_REPO'=other/repo; gh pr merge 12")
+        self.assert_denied("merge", 'V=GH_REPO; env -u "$V" gh pr merge 12')
+        self.assert_denied("merge", 'env -i PATH="$PATH" gh pr merge 12')
         self.prompt("撤销所有合并授权\n")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo -b --disable-auto")
