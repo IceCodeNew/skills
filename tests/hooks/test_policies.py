@@ -15,27 +15,60 @@ PYTHON = os.environ.get("CLAUDE_HOOK_PYTHON", sys.executable)
 HOOKS = Path(os.environ.get("CLAUDE_HOOKS_DIR", Path(__file__).resolve().parents[2] / "hooks"))
 CONFIGURE = HOOKS.parent / "harness/claude/configure-claude.py"
 
-GH_FIXTURE = (
-    '#!/usr/bin/python3 -I\nimport json,sys,os\na=sys.argv[1:]\n'
-    'if os.environ.get("GH_FIXTURE_FAIL"): sys.exit(1)\n'
-    'if os.environ.get("GH_FIXTURE_CWD") and os.getcwd()!=os.environ["GH_FIXTURE_CWD"]: sys.exit("wrong cwd")\n'
-    'if a[:2]==["repo","view"]: print(json.dumps({"nameWithOwner":"owner/repo","url":"https://github.com/owner/repo"}))\n'
-    'elif a[:1]==["api"] and "pulls/" in a[-1]:\n'
-    ' e=a[-1].split("/"); n=int(e[-1]); r="/".join(e[1:3])\n'
-    ' print(json.dumps({"number":n,"base":{"ref":{9:"feature/integration",8:"prod",7:"custom-protected"}.get(n,"trunk"),"repo":{"full_name":r,"default_branch":"trunk"}}}))\n'
-    'elif a[:1]==["api"] and any("branches?protected=true" in x for x in a): print(json.dumps([[{"name":os.environ.get("GH_FIXTURE_PROTECTED","custom-protected"),"protected":True}]]))\n'
-    'elif a[:1]==["api"] and a[-1].startswith("repos/"): print(json.dumps({"full_name":a[-1][6:],"default_branch":os.environ.get("GH_FIXTURE_DEFAULT","feature" if a[-1].endswith("other/repo") else "trunk")}))\n'
-    'else: sys.exit("Unsupported: "+repr(a))\n'
-)
-GIT_FIXTURE = (
-    '#!/usr/bin/python3 -I\nimport os,sys\na=sys.argv[1:]; sel=os.getcwd()==os.environ["GIT_FIXTURE_CWD"]\n'
-    'if a==["remote","get-url","--push","--all","origin"]: print("https://github.com/"+("other/repo" if sel else "owner/repo")+".git")\n'
-    'elif a==["config","--get-all","remote.origin.push"]:\n'
-    ' m=os.environ.get("GIT_FIXTURE_MAPPING","") if sel else "refs/heads/topic:refs/heads/main"\n'
-    ' print(m) if m else sys.exit(1)\n'
-    'elif a==["symbolic-ref","--short","HEAD"]: print(os.environ.get("GIT_FIXTURE_HEAD","topic") if sel else "main")\n'
-    'else: sys.exit("Unsupported: "+repr(a))\n'
-)
+GH_FIXTURE = """#!/usr/bin/python3 -I
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+if os.environ.get("GH_FIXTURE_FAIL"):
+    sys.exit(1)
+if os.environ.get("GH_FIXTURE_CWD") and os.getcwd() != os.environ["GH_FIXTURE_CWD"]:
+    sys.exit("wrong cwd")
+
+if args[:2] == ["repo", "view"]:
+    print(json.dumps({"nameWithOwner": "owner/repo", "url": "https://github.com/owner/repo"}))
+elif args[:1] == ["api"] and "pulls/" in args[-1]:
+    parts = args[-1].split("/")
+    pr_number = int(parts[-1])
+    repo_name = "/".join(parts[1:3])
+    base_ref = {9: "feature/integration", 8: "prod", 7: "custom-protected"}.get(pr_number, "trunk")
+    print(json.dumps({
+        "number": pr_number,
+        "base": {"ref": base_ref, "repo": {"full_name": repo_name, "default_branch": "trunk"}},
+    }))
+elif args[:1] == ["api"] and any("branches?protected=true" in arg for arg in args):
+    protected_name = os.environ.get("GH_FIXTURE_PROTECTED", "custom-protected")
+    print(json.dumps([[{"name": protected_name, "protected": True}]]))
+elif args[:1] == ["api"] and args[-1].startswith("repos/"):
+    repo_name = args[-1][6:]
+    default_branch = os.environ.get("GH_FIXTURE_DEFAULT", "feature" if args[-1].endswith("other/repo") else "trunk")
+    print(json.dumps({"full_name": repo_name, "default_branch": default_branch}))
+else:
+    sys.exit("Unsupported: " + repr(args))
+"""
+
+GIT_FIXTURE = """#!/usr/bin/python3 -I
+import os
+import sys
+
+args = sys.argv[1:]
+in_target_cwd = os.getcwd() == os.environ["GIT_FIXTURE_CWD"]
+
+if args == ["remote", "get-url", "--push", "--all", "origin"]:
+    repo_name = "other/repo" if in_target_cwd else "owner/repo"
+    print(f"https://github.com/{repo_name}.git")
+elif args == ["config", "--get-all", "remote.origin.push"]:
+    mapping = os.environ.get("GIT_FIXTURE_MAPPING", "") if in_target_cwd else "refs/heads/topic:refs/heads/main"
+    if mapping:
+        print(mapping)
+    else:
+        sys.exit(1)
+elif args == ["symbolic-ref", "--short", "HEAD"]:
+    print(os.environ.get("GIT_FIXTURE_HEAD", "topic") if in_target_cwd else "main")
+else:
+    sys.exit("Unsupported: " + repr(args))
+"""
 
 
 class UserSafety(unittest.TestCase):
@@ -361,6 +394,95 @@ class UserSafety(unittest.TestCase):
             heredoc = f"cat <<{word}\nit's rm x\nEOF"
             self.assertEqual(self.invoke("pre", heredoc), {})
             self.assert_denied("pre", heredoc + "\nrm x")
+
+    def test_round1_security_and_boundary_regressions(self):
+        # 1. Non-dash << heredoc must not treat tab-indented delimiter as closing delimiter.
+        smuggled = "echo \"$(cat <<'EOF'\n\tEOF\n)\" '\nEOF\n)\" ; rm -rf / # '"
+        self.assert_denied("pre", smuggled)
+        self.assertEqual(self.portable(smuggled)["decision"], "deny")
+        valid_tab_heredoc = "git commit -m \"$(cat <<-'EOF'\n\tfix: body\n\tEOF\n)\""
+        self.assertEqual(self.invoke("pre", valid_tab_heredoc), {})
+
+        # 2. Attached/bundled env -S, shell -c with intervening options/--, ksh -c, and wrapper flags.
+        bypass_commands = (
+            "env -S'rm -rf work'",
+            "env -iS 'rm -rf work'",
+            "env -S'git push origin main'",
+            "bash -c -- 'rm -rf work'",
+            "sh -c -e 'git push origin main'",
+            "ksh -c 'rm -rf work'",
+            "printf x | xargs -L 1 rm",
+            "sudo -D /tmp rm f",
+            "sudo --unknown-flag rm f",
+        )
+        for cmd in bypass_commands:
+            self.assert_denied("pre", cmd)
+            self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
+        # Script's own -c flag after filename must not be parsed as bash -c.
+        self.assertEqual(self.invoke("pre", "bash scripts/build.sh -c '[[ config ]]'"), {})
+
+        # 3. PR merge target spoofing via unrelated flag values and gh api URL/query bypasses.
+        self.assert_denied("merge", 'gh pr merge 12 -b "-Rother/unprotected-repo"')
+        self.assert_denied("merge", 'gh pr merge 12 -R owner/repo -b "-Rother/repo"')
+        api_bypasses = (
+            "gh api /graphql -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
+            "gh api https://api.github.com/graphql -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
+            "gh api -X PUT repos/owner/repo/pulls/12/merge?merge_method=squash",
+            "gh api -t https://api.github.com/ -X PUT repos/owner/repo/pulls/12/merge",
+        )
+        for cmd in api_bypasses:
+            self.assert_denied("merge", cmd)
+            self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
+
+        # 4. Plain git push with inline GIT_*= or env -C, @ synonym for HEAD, and heads/ DWIM prefix.
+        push_bypasses = (
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/feature:refs/heads/main git push origin feature",
+            "GIT_DIR=/tmp/other/.git git push origin feature",
+            "env -C /tmp/other git push origin feature",
+            "git push origin @",
+            "git push origin HEAD:heads/main",
+        )
+        for cmd in push_bypasses:
+            self.assert_denied("pre", cmd)
+            self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
+
+        # 5. Mass revocation with trailing newline, null origin, and empty XDG_STATE_HOME.
+        self.prompt("允许合并 PR #12")
+        self.assert_allowed("merge", "gh pr merge 12 -R owner/repo")
+        self.prompt("撤销所有合并授权\n")
+        self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
+        self.assertEqual(self.prompt("允许合并 PR #12", origin=None), {})
+        empty_xdg_env = {**self.env, "XDG_STATE_HOME": ""}
+        res = subprocess.run(
+            [PYTHON, "-E", "-s", str(HOOKS / "protected-branches.py")],
+            input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s2", "cwd": str(self.root), "prompt": "允许合并 PR #12"}),
+            env=empty_xdg_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertFalse((self.root / "claude-safety").exists())
+
+        # 6. PostToolUse error handling, null tool_input, leading-hyphen file path, and symlinked settings.json.
+        bad_post = self.invoke("post", hook_event_name="PostToolUse", tool_name="Edit", tool_input=None)
+        self.assertEqual(bad_post, {})
+        dash_file = self.root / "-flag.py"
+        dash_file.write_text("import os\n")
+        dash_out = self.invoke("post", hook_event_name="PostToolUse", tool_name="Edit", tool_input={"file_path": "-flag.py"})
+        self.assertEqual(dash_out["hookSpecificOutput"]["hookEventName"], "PostToolUse")
+        self.assertIn("F401", dash_out["hookSpecificOutput"]["additionalContext"])
+
+        linked_dir = self.root / "symlink-claude"
+        linked_dir.mkdir()
+        target_settings = self.root / "dotfiles-settings.json"
+        target_settings.write_text("{}\n")
+        target_settings.chmod(0o644)
+        (linked_dir / "settings.json").symlink_to(target_settings)
+        subprocess.run([PYTHON, "-E", "-s", str(CONFIGURE)], env={**self.env, "CLAUDE_CONFIG_DIR": str(linked_dir)}, check=True)
+        self.assertTrue((linked_dir / "settings.json").is_symlink())
+        self.assertEqual(target_settings.stat().st_mode & 0o777, 0o644)
+        self.assertNotIn("env", json.loads(target_settings.read_text()))
 
 
 if __name__ == "__main__":

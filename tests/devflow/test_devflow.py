@@ -31,7 +31,7 @@ PR_REVIEW = {"id": "pr-review", "title": "评审已有 PR", "summary": "评审�
 
 
 def run(cwd, *args, env, check=True, input=None):
-    res = subprocess.run([str(a) for a in args], cwd=cwd, env=env, input=input, capture_output=True, timeout=10)
+    res = subprocess.run([str(a) for a in args], cwd=cwd, env=env, input=input, capture_output=True, timeout=10, check=False)
     if check and res.returncode != 0:
         raise AssertionError(f"{args} exited {res.returncode}\nstdout: {res.stdout.decode(errors='replace')}\nstderr: {res.stderr.decode(errors='replace')}")
     return res
@@ -497,15 +497,12 @@ class WorkflowLifecycleTest(TestCase):
         self.assertNotIn("冒烟", stage.read_text(encoding="utf-8"))
         self.assertEqual(self.project.snapshot_count(), 3)
 
-        # Invalid & non-portable archive paths rejected without corrupting working copy.
-        for member in ("flow.json", r"..\outside", "C:/outside", "doc:stream"):
-            buf = io.BytesIO()
-            with tarfile.open(fileobj=buf, mode="w") as tar:
-                info = tarfile.TarInfo(member)
-                info.size = 2
-                tar.addfile(info, io.BytesIO(b"{}"))
-            rec = self.project.git("config", "devflow.recipient").stdout.decode().strip()
-            enc = run(self.project.path, "age", "-r", rec, env=self.project.env, input=buf.getvalue()).stdout
+        # Invalid, symlink, compressed, and corrupt snapshots are rejected without corrupting working copy.
+        rec = self.project.git("config", "devflow.recipient").stdout.decode().strip()
+        working_before = stage.read_bytes()
+
+        def make_bad_rev(raw_bytes: bytes) -> str:
+            enc = run(self.project.path, "age", "-r", rec, env=self.project.env, input=raw_bytes).stdout
             snap = self.project.base / "snap.age"
             snap.write_bytes(enc)
             blob = self.project.git("hash-object", "-w", snap).stdout.decode().strip()
@@ -513,7 +510,40 @@ class WorkflowLifecycleTest(TestCase):
             old = self.project.git("commit-tree", tree, "-p", BRANCH, "-m", "old").stdout.decode().strip()
             tip = self.project.git("commit-tree", BRANCH + "^{tree}", "-p", old, "-m", "cur").stdout.decode().strip()
             self.project.git("update-ref", "refs/heads/" + BRANCH, tip)
-            self.assertNotEqual(self.project.devflow("load", "--rev", old, check=False).returncode, 0)
+            return old
+
+        for member in ("flow.json", "../outside", r"..\outside", "C:/outside", "doc:stream"):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                info = tarfile.TarInfo(member)
+                info.size = 2
+                tar.addfile(info, io.BytesIO(b"{}"))
+            res = self.project.devflow("load", "--rev", make_bad_rev(buf.getvalue()), check=False)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertNotIn("Traceback", res.stderr.decode())
+            self.assertEqual(stage.read_bytes(), working_before)
+
+        sym_buf = io.BytesIO()
+        with tarfile.open(fileobj=sym_buf, mode="w") as tar:
+            sym = tarfile.TarInfo("link.md")
+            sym.type = tarfile.SYMTYPE
+            sym.linkname = "/etc/passwd"
+            tar.addfile(sym)
+        sym_res = self.project.devflow("load", "--rev", make_bad_rev(sym_buf.getvalue()), check=False)
+        self.assertNotEqual(sym_res.returncode, 0)
+        self.assertIn("不允许的条目", sym_res.stderr.decode())
+
+        gz_buf = io.BytesIO()
+        with tarfile.open(fileobj=gz_buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("flow.json")
+            info.size = 2
+            tar.addfile(info, io.BytesIO(b"{}"))
+        for raw_bad in (gz_buf.getvalue(), b"not a valid tar archive"):
+            bad_res = self.project.devflow("load", "--rev", make_bad_rev(raw_bad), check=False)
+            self.assertNotEqual(bad_res.returncode, 0)
+            self.assertIn("损坏", bad_res.stderr.decode())
+            self.assertNotIn("Traceback", bad_res.stderr.decode())
+            self.assertEqual(stage.read_bytes(), working_before)
 
         # Failed ref update during load preserves working copy; intact rev recovers from damaged tip.
         stage.write_text("# 保留\n", encoding="utf-8")
@@ -665,9 +695,15 @@ class IntegrationsTest(TestCase):
         self.assertEqual((dest / "vendor/lib/README.md").read_bytes(), b"sub")
         self.assertFalse((dest / "vendor/lib/.env").exists())
         self.project.git("submodule", "deinit", "-f", "--", "vendor/lib")
-        self.assertNotEqual(run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False).returncode, 0)
+        deinit_res = run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False)
+        self.assertNotEqual(deinit_res.returncode, 0)
+        self.assertIn("子模块尚未初始化", deinit_res.stderr.decode())
+        self.assertEqual((dest / "vendor/lib/README.md").read_bytes(), b"sub")
 
-        # Replaced symlink directory is refused.
+        # Re-initialize submodule so the symlink check below reaches STAGE_SOURCES instead of failing early.
+        self.project.git("-c", "protocol.file.allow=always", "submodule", "update", "--init", "--", "vendor/lib")
+
+        # Replaced symlink directory is refused by O_NOFOLLOW in STAGE_SOURCES.
         src_dir = self.project.path / "config"
         src_dir.mkdir()
         (src_dir / "s.json").write_bytes(b"ok")
@@ -677,8 +713,17 @@ class IntegrationsTest(TestCase):
         priv.mkdir()
         (priv / "s.json").write_bytes(b"secret")
         src_dir.symlink_to(priv, target_is_directory=True)
-        self.assertNotEqual(run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False).returncode, 0)
+        symlink_res = run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False)
+        self.assertNotEqual(symlink_res.returncode, 0)
+        self.assertNotIn("子模块尚未初始化", symlink_res.stderr.decode())
         self.assertFalse((dest / "config/s.json").exists())
+
+    def test_devflow_scripts_parse_under_declared_min_python_3_10(self):
+        import ast
+
+        for path in sorted((ROOT / "devflow/scripts").rglob("*.py")):
+            with self.subTest(path=path.relative_to(ROOT)):
+                ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 10))
 
 
 class EditorTest(TestCase):
