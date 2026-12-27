@@ -149,7 +149,7 @@ def _is_dev_server(words):
             return False
         sub = _skip_flags(args, VITE_VALUE_FLAGS)
         return not sub or sub[0] not in {"build", "optimize"}
-    if exe == "uvicorn":
+    if exe == "uvicorn" or exe in {"serve", "http-server"}:
         return not any(arg in HELP_FLAGS for arg in args)
     if exe in NPX_RUNNERS:
         return _is_npx_dev_server(args, exe)

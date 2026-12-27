@@ -83,12 +83,20 @@ PKG_CHDIR_FLAGS_BY_RUNNER = {
     "yarn": {"--cwd"},
 }
 PKG_VALUE_FLAGS_BY_RUNNER = {
-    "npm": {"--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel"},
-    "npx": {"--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel", "-p", "--package", "-c", "--call"},
+    "npm": {"--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel", "--omit", "--include"},
+    "npx": {"--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel", "--omit", "--include", "-p", "--package", "-c", "--call"},
     "pnpm": {"--dir", "-C", "--filter", "-F", "--reporter", "--config", "--env-file", "--store-dir", "--state-dir"},
     "pnpx": {"--dir", "-C", "--filter", "-F", "--reporter", "--config", "--env-file", "--store-dir", "--state-dir", "--package"},
-    "bun": {"--cwd", "--env-file", "-r", "--preload", "-c", "--config", "--registry", "--ca", "--cafile", "--minimum-release-age"},
-    "bunx": {"--cwd", "--env-file", "-r", "--preload", "-c", "--config", "-p", "--package", "--registry", "--ca", "--cafile", "--minimum-release-age"},
+    "bun": {
+        "--cwd", "--env-file", "-r", "--preload", "--require", "--import", "-c", "--config",
+        "--registry", "--ca", "--cafile", "--minimum-release-age", "--elide-lines",
+        "-F", "--filter", "--shell", "--watch-kill-signal", "--inspect", "--inspect-wait",
+        "--inspect-brk", "--cpu-prof-name", "--cpu-prof-dir", "--cpu-prof-interval",
+    },
+    "bunx": {
+        "--cwd", "--env-file", "-r", "--preload", "-c", "--config", "-p", "--package",
+        "--registry", "--ca", "--cafile", "--minimum-release-age",
+    },
     "yarn": {"--cwd"},
 }
 _PNPM_BOOL_FLAGS = {
@@ -120,7 +128,9 @@ PKG_BOOL_FLAGS_BY_RUNNER = {
         "-s", "--silent", "-v", "--version", "-h", "--help",
         "-b", "--bun", "--watch", "--hot", "--smol", "--no-install", "--verbose",
         "--ignore-scripts", "--trust", "-d", "-D", "--dev", "-g", "--global",
-        "--production", "--frozen-lockfile", "--no-save",
+        "--production", "--frozen-lockfile", "--no-save", "--if-present",
+        "--no-orphans", "--workspaces", "--parallel", "--sequential",
+        "--no-exit-on-error", "--no-clear-screen", "--check",
     },
     "bunx": {
         "-s", "--silent", "-q", "--quiet", "-v", "--version", "-h", "--help",
@@ -205,10 +215,12 @@ def _check_pkg_dangerous_flag(runner, word, next_word=None):
 
 
 def pkg_exec_option_flags(runner, sub=None):
-    """Return (value_flags, bool_flags) for package-runner exec/x/dlx invocations."""
+    """Return (value_flags, bool_flags) for package-runner exec/x/dlx/run invocations."""
     runner = canonical_pkg_runner(runner)
     if runner in {"npm", "npx"}:
         return PKG_VALUE_FLAGS_BY_RUNNER["npx"], PKG_BOOL_FLAGS_BY_RUNNER["npm"] | PKG_BOOL_FLAGS_BY_RUNNER["npx"]
+    if runner == "bun" and sub == "run":
+        return PKG_VALUE_FLAGS_BY_RUNNER["bun"], PKG_BOOL_FLAGS_BY_RUNNER["bun"]
     if runner in {"bun", "bunx"}:
         return PKG_VALUE_FLAGS_BY_RUNNER["bunx"], PKG_BOOL_FLAGS_BY_RUNNER["bun"] | PKG_BOOL_FLAGS_BY_RUNNER["bunx"]
     if runner in {"pnpm", "pnpx"}:
@@ -665,6 +677,8 @@ GIT_SAFE_CONFIG_PREFIXES = (
     "rebase.", "rerere.", "format.", "column.",
 )
 SIMPLE_BRACED_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+PARAM_ASSIGN_RE = re.compile(r"\$\{(?:\([^)]*\))?([A-Za-z_][A-Za-z0-9_]*)(?:::=|:=|=)")
+NUMERIC_RE = re.compile(r"\d+(?:\.\d+)?")
 
 
 def _scan_word_expansions(raw):
@@ -1232,6 +1246,11 @@ def _validate_pkg_leading_options(runner, context, tokens, start, value_flags=No
 
 
 def _validate_runner_tokens(exe, tokens):
+    if exe == "npm":
+        sep = next((i for i in range(1, len(tokens)) if tokens[i][0] == "--"), len(tokens))
+        for i in range(1, sep):
+            next_word = tokens[i + 1][0] if i + 1 < sep else None
+            _check_pkg_dangerous_flag("npm", tokens[i][0], next_word)
     if exe in PKG_RUNNERS:
         sub_idx = _validate_pkg_leading_options(exe, exe, tokens, 1)
         if sub_idx < len(tokens) and tokens[sub_idx][0] in PKG_RUN_SUBCOMMANDS:
@@ -1358,13 +1377,13 @@ def _expand_pkg_exec_tail(runner, sub, tokens, start_idx, depth, initial_shell_m
 
 
 def _expand_pkg_exec_nested(exe, tokens, depth):
-    """Expand nested commands executed by `npx`, `pnpx`, `npm exec`/`x`, `pnpm`/`yarn` `exec`/`dlx`, `bun exec`/`x`, and `bunx`."""
+    """Expand nested commands executed by `npx`, `pnpx`, `npm exec`/`x`, `pnpm`/`yarn` `exec`/`dlx`, `bun exec`/`x`/`run`, and `bunx`."""
     if exe in NPX_RUNNERS:
         return _expand_pkg_exec_tail(exe, exe, tokens, 1, depth)
     if exe not in PKG_RUNNERS:
         return [], False
     runner = canonical_pkg_runner(exe)
-    allowed_subs = {"exec", "exe", "x"} if runner == "npm" else {"exec", "x"} if runner == "bun" else {"exec", "dlx"}
+    allowed_subs = {"exec", "exe", "x"} if runner == "npm" else {"exec", "x", "run"} if runner == "bun" else {"exec", "dlx"}
     sub_idx = _validate_pkg_leading_options(runner, exe, tokens, 1)
     if sub_idx < len(tokens):
         sub = tokens[sub_idx][0]
@@ -1476,7 +1495,7 @@ def _is_blocked_shell_builtin(exe, tokens):
         return True
     if exe == "functions" and any(t[0].startswith(("-", "+")) or _is_control_expansion(t) for t in tokens[1:]):
         return True
-    if exe in {"typeset", "declare", "local", "readonly"}:
+    if exe in {"typeset", "declare", "local", "readonly", "export"}:
         flag_chars = set()
         for t in tokens[1:]:
             if t[0] == "--":
@@ -1531,11 +1550,138 @@ def _record_assigned_var(tok, script_env):
     if _is_control_expansion(tok):
         script_env.add(ENV_EXEC_WILDCARD)
     else:
-        script_env.add(tok[0].split("=", 1)[0].split("[", 1)[0].rstrip("+"))
+        script_env.add(tok[0].split("?", 1)[0].split("=", 1)[0].split("[", 1)[0].rstrip("+"))
+
+
+def _collect_param_assignments(raw, target_env):
+    """Record variable names assigned via `${VAR=val}`, `${VAR:=val}`, or zsh `${VAR::=val}` outside single quotes."""
+    if "${" not in raw or "=" not in raw:
+        return
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == '"':
+            in_double = not in_double
+            i += 1
+            continue
+        if not in_double and ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and raw[i + 1] == "{":
+            match = PARAM_ASSIGN_RE.match(raw, i)
+            if match:
+                target_env.add(match.group(1))
+        i += 1
+
+
+def _collect_read_env(tokens, script_env):
+    """Collect variable names assigned by bash/zsh `read` (handling attached values, `-t`/`-k`, and `VAR?prompt`)."""
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        word = tok[0]
+        if word == "--":
+            for var_tok in tokens[i + 1 :]:
+                _record_assigned_var(var_tok, script_env)
+            return
+        if word.startswith("-") and len(word) > 1 and not word.startswith("--"):
+            if _is_control_expansion(tok):
+                script_env.add(ENV_EXEC_WILDCARD)
+            chars = word[1:]
+            step = 1
+            for pos, ch in enumerate(chars):
+                rem = chars[pos + 1 :]
+                if ch == "a":
+                    if rem:
+                        script_env.add(rem.split("?", 1)[0].split("[", 1)[0])
+                    elif i + 1 < len(tokens) and not tokens[i + 1][0].startswith("-"):
+                        _record_assigned_var(tokens[i + 1], script_env)
+                        step = 2
+                    break
+                if ch in {"t", "k"}:
+                    if not rem and i + 1 < len(tokens) and NUMERIC_RE.fullmatch(tokens[i + 1][0]):
+                        step = 2
+                    break
+                if ch in {"p", "u", "n", "N", "d", "i"}:
+                    if not rem:
+                        step = 2
+                    break
+            i += step
+            continue
+        _record_assigned_var(tok, script_env)
+        i += 1
+
+
+def _collect_print_env(exe, tokens, script_env):
+    """Collect variable names assigned by `printf -v` or zsh `print -v`."""
+    val_chars = {"f", "u", "C", "x", "X"} if exe == "print" else set()
+    i = 1
+    while i < len(tokens) and tokens[i][0].startswith("-"):
+        tok = tokens[i]
+        word = tok[0]
+        if word in {"--", "-"}:
+            return
+        if word.startswith("--"):
+            i += 1
+            continue
+        chars = word[1:]
+        step = 1
+        for pos, ch in enumerate(chars):
+            rem = chars[pos + 1 :]
+            if ch == "v":
+                if rem:
+                    script_env.add(ENV_EXEC_WILDCARD if _is_control_expansion(tok) else rem.split("[", 1)[0])
+                elif i + 1 < len(tokens):
+                    _record_assigned_var(tokens[i + 1], script_env)
+                    step = 2
+                break
+            if ch in val_chars:
+                if not rem:
+                    step = 2
+                break
+        i += step
+
+
+def _collect_var_builtin_env(exe, tokens, script_env):
+    """Collect variable names assigned by `mapfile`, `readarray`, `vared`, or `getopts`."""
+    if exe == "getopts":
+        idx = 2 if len(tokens) > 1 and tokens[1][0] == "--" else 1
+        if idx + 1 < len(tokens):
+            _record_assigned_var(tokens[idx + 1], script_env)
+        return
+    value_opts = {"-d", "-n", "-O", "-s", "-u", "-C", "-c"} if exe != "vared" else {"-p", "-r", "-M", "-m", "-i", "-f"}
+    i = 1
+    while i < len(tokens):
+        word = tokens[i][0]
+        if word == "--":
+            i += 1
+            break
+        if word in value_opts:
+            i += 2
+            continue
+        if word.startswith("-"):
+            i += 1
+            continue
+        _record_assigned_var(tokens[i], script_env)
+        i += 1
+    for tok in tokens[i:]:
+        _record_assigned_var(tok, script_env)
 
 
 def _collect_script_env(tokens, script_env):
-    """Collect variable names affected by shell option/export/assignment builtins (`set`, `read`, `printf -v`, etc.)."""
+    """Collect variable names affected by shell option/export/assignment builtins (`set`, `read`, `printf -v`, `print -v`, etc.)."""
     exe = Path(tokens[0][0]).name
     if exe in {"set", "setopt", "emulate"}:
         if any(
@@ -1579,67 +1725,13 @@ def _collect_script_env(tokens, script_env):
                 script_env.add(word)
         return
     if exe == "read":
-        i = 1
-        while i < len(tokens):
-            tok = tokens[i]
-            word = tok[0]
-            if word == "--":
-                for var_tok in tokens[i + 1 :]:
-                    _record_assigned_var(var_tok, script_env)
-                return
-            if word.startswith("-") and len(word) > 1 and not word.startswith("--"):
-                if _is_control_expansion(tok):
-                    script_env.add(ENV_EXEC_WILDCARD)
-                last = word[-1]
-                if last in {"a", "A"} and i + 1 < len(tokens):
-                    _record_assigned_var(tokens[i + 1], script_env)
-                    i += 2
-                    continue
-                if last in {"p", "u", "n", "N", "t", "d", "i"}:
-                    i += 2
-                    continue
-                i += 1
-                continue
-            _record_assigned_var(tok, script_env)
-            i += 1
+        _collect_read_env(tokens, script_env)
         return
-    if exe == "printf":
-        i = 1
-        while i < len(tokens) and tokens[i][0].startswith("-"):
-            tok = tokens[i]
-            word = tok[0]
-            if word == "--":
-                break
-            if word == "-v":
-                if i + 1 < len(tokens):
-                    _record_assigned_var(tokens[i + 1], script_env)
-                i += 2
-                continue
-            if word.startswith("-v") and len(word) > 2:
-                script_env.add(ENV_EXEC_WILDCARD if _is_control_expansion(tok) else word[2:].split("[", 1)[0])
-            i += 1
+    if exe in {"printf", "print"}:
+        _collect_print_env(exe, tokens, script_env)
         return
-    if exe in {"mapfile", "readarray", "vared"}:
-        value_opts = {"-d", "-n", "-O", "-s", "-u", "-C", "-c"} if exe != "vared" else {"-p", "-r", "-M", "-m", "-i", "-f"}
-        i = 1
-        while i < len(tokens):
-            word = tokens[i][0]
-            if word == "--":
-                i += 1
-                break
-            if word in value_opts:
-                i += 2
-                continue
-            if word.startswith("-"):
-                i += 1
-                continue
-            _record_assigned_var(tokens[i], script_env)
-            i += 1
-        for tok in tokens[i:]:
-            _record_assigned_var(tok, script_env)
-        return
-    if exe == "getopts" and len(tokens) >= 3:
-        _record_assigned_var(tokens[2], script_env)
+    if exe in {"mapfile", "readarray", "vared", "getopts"}:
+        _collect_var_builtin_env(exe, tokens, script_env)
         return
     if exe == "unset":
         for tok in tokens[1:]:
@@ -1667,9 +1759,12 @@ def commands(text, depth=0):
             prefix_env = set()
             for part in node.parts:
                 if part.kind == "word":
-                    tokens.append(_decode_token(text[part.pos[0] : part.pos[1]]))
+                    tok = _decode_token(text[part.pos[0] : part.pos[1]])
+                    _collect_param_assignments(tok[2], standalone_env)
+                    tokens.append(tok)
                 elif part.kind == "assignment":
                     assign = _strip_line_continuations(text[part.pos[0] : part.pos[1]])
+                    _collect_param_assignments(assign, standalone_env)
                     prefix_env.add(assign.split("=", 1)[0].rstrip("+"))
             if tokens:
                 raw.append((tokens, prefix_env))
