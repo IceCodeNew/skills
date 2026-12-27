@@ -94,10 +94,10 @@ def _is_pkg_dev_server(args):
         # Unknown leading flag (e.g. `--cache /tmp/c`, `--env-file /dev/null`, `--reporter silent`).
         tail = args[index + 1 :]
         for pos, tok in enumerate(tail):
-            if tok in PKG_EXEC_SUBCOMMANDS:
-                return _is_npx_dev_server(tail[pos + 1 :])
-            if tok in PKG_RUN_SUBCOMMANDS:
-                return _is_pkg_run_dev_server(tail[pos + 1 :])
+            if tok in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(tail[pos + 1 :]):
+                return True
+            if tok in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server(tail[pos + 1 :]):
+                return True
         return any(tok in DEV_ACTIONS for tok in tail if not tok.startswith("-"))
     rest = args[index:]
     if not rest:

@@ -64,9 +64,9 @@ FIND_VALUE_PREDICATES = {
     "-newer", "-perm", "-user", "-group",
 }
 PKG_RUNNERS = {"npm", "pnpm", "bun", "yarn"}
-PKG_RUN_SUBCOMMANDS = {"run", "run-script", "rum", "urn"}
-PKG_EXEC_SUBCOMMANDS = {"exec", "x", "dlx"}
-PKG_VALUE_FLAGS = {"--prefix", "-C", "--cwd", "--workspace", "-w", "--dir", "--filter"}
+PKG_RUN_SUBCOMMANDS = {"run", "run-", "run-s", "run-sc", "run-scr", "run-scri", "run-scrip", "run-script", "rum", "urn"}
+PKG_EXEC_SUBCOMMANDS = {"exec", "exe", "x", "dlx"}
+PKG_VALUE_FLAGS = {"--prefix", "-C", "--cwd", "--workspace", "-w", "--dir", "--filter", "-F"}
 PKG_BOOL_FLAGS = {
     "-s", "--silent", "-q", "--quiet", "--if-present", "--workspaces", "--ws",
     "-r", "--recursive", "--parallel", "--stream", "--bun", "--watch", "--hot",
@@ -79,7 +79,6 @@ NPX_BOOL_FLAGS = {
     "--bun", "--offline", "--prefer-offline", "--prefer-online",
 }
 DIRECT_DEV_SERVERS = {"vite", "next", "nuxt", "astro", "fastapi"}
-ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC_START = re.compile(r"<<(-?)[ \t]*([^ \t\n;&|()<>]+)")
 SIMPLE_HEREDOC_DELIM = re.compile(r"""^(?:[A-Za-z_][A-Za-z0-9_-]*|'[A-Za-z_][A-Za-z0-9_-]*'|"[A-Za-z_][A-Za-z0-9_-]*")$""")
 # Keep << and <<- separate so tabs cannot prematurely close a non-dash << heredoc,
@@ -495,6 +494,7 @@ def _decode_token(raw):
 ENV_WILDCARD = "*"
 ENV_EXEC_WILDCARD = "**"
 SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+BLOCKED_SHELL_BUILTINS = {"eval", "source", ".", "fc", "compgen", "complete", "enable", "bind", "sched", "zmodload", "zpty"}
 GIT_DANGEROUS_ENV_EXACT = {"GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_SEQUENCE_EDITOR", "GIT_EDITOR", "GIT_ASKPASS"}
 NPM_DANGEROUS_ENV = {
     "npm_config_call", "npm_config_script_shell", "npm_config_shell",
@@ -608,9 +608,18 @@ def _require_unsplit_value(token, context):
         raise PolicyError(f"Quote dynamic {context} value or use a literal")
 
 
+def _is_wrapper_assignment(flag, after_double_dash=False):
+    """Return True if flag is a `name=value` assignment accepted by `env` or `sudo`."""
+    if "=" not in flag or flag.startswith("="):
+        return False
+    return after_double_dash or not flag.startswith("-")
+
+
 def _record_wrapper_env_assignment(wrapper, token, env_names):
     """Validate an env/sudo NAME=VALUE token and record its variable name."""
     flag, _, raw = token
+    if _has_dynamic_syntax(raw.split("=", 1)[0]):
+        raise PolicyError(f"Use literal environment names with {wrapper}")
     if not _is_unsplit_dynamic_word(raw):
         raise PolicyError(f"Quote dynamic {wrapper} environment value or use a literal")
     env_names.add(flag.split("=", 1)[0])
@@ -669,12 +678,12 @@ def _consume_wrapper_options(wrapper, tokens):
     changed_dir = False
     xargs_replace = None
     env_names = set()
-    while tokens and (tokens[0][0].startswith("-") or (accepts_env and ENV_ASSIGNMENT.match(tokens[0][0]))):
+    while tokens and (tokens[0][0].startswith("-") or (accepts_env and _is_wrapper_assignment(tokens[0][0]))):
         tok = tokens.pop(0)
         flag = tok[0]
         if flag == "--":
             break
-        if accepts_env and ENV_ASSIGNMENT.match(flag):
+        if accepts_env and _is_wrapper_assignment(flag):
             _record_wrapper_env_assignment(wrapper, tok, env_names)
             continue
         if _is_control_expansion(tok):
@@ -693,8 +702,8 @@ def _consume_wrapper_options(wrapper, tokens):
         if found_replace is not None:
             xargs_replace = found_replace
     if accepts_env:
-        # env and sudo still accept NAME=VALUE assignments after `--`.
-        while tokens and ENV_ASSIGNMENT.match(tokens[0][0]):
+        # env and sudo still accept name=value assignments after `--`, including names starting with `-`.
+        while tokens and _is_wrapper_assignment(tokens[0][0], after_double_dash=True):
             _record_wrapper_env_assignment(wrapper, tokens.pop(0), env_names)
     if wrapper in {"timeout", "repeat"} and tokens:
         if _is_control_expansion(tokens[0]):
@@ -784,6 +793,10 @@ def _extract_fish_scripts(tokens):
     return scripts
 
 
+def _norm_shell_opt(name):
+    return name.replace("_", "").replace("-", "").lower()
+
+
 def _extract_posix_shell_scripts(tokens):
     exe = Path(tokens[0][0]).name
     index = 1
@@ -800,11 +813,13 @@ def _extract_posix_shell_scripts(tokens):
         if token in SHELL_VALUE_OPTIONS:
             if index + 1 < len(tokens):
                 _require_unsplit_value(tokens[index + 1], f"{exe} {token}")
-                if token in {"-o", "+o"} and tokens[index + 1][0].replace("_", "").lower() in {"allexport", "noallexport", "keyword"}:
+                if token in {"-o", "+o"} and _norm_shell_opt(tokens[index + 1][0]) in {"allexport", "noallexport", "keyword"}:
                     exports_env = True
             index += 2
             continue
         if token.startswith("--"):
+            if _norm_shell_opt(token[2:]) in {"allexport", "noallexport", "keyword"}:
+                exports_env = True
             index += 1
             continue
         if token.startswith(("-", "+")) and len(token) > 1:
@@ -820,7 +835,7 @@ def _extract_posix_shell_scripts(tokens):
                         raise PolicyError(f"Separate {token} options before shell commands")
                     if index + 1 < len(tokens):
                         _require_unsplit_value(tokens[index + 1], f"{exe} {token}")
-                        if ch == "o" and tokens[index + 1][0].replace("_", "").lower() in {"allexport", "noallexport", "keyword"}:
+                        if ch == "o" and _norm_shell_opt(tokens[index + 1][0]) in {"allexport", "noallexport", "keyword"}:
                             exports_env = True
                     index += 1
                     break
@@ -841,20 +856,20 @@ def _is_npm_call_flag(tok):
 
 
 def _extract_npm_exec_scripts(tokens):
-    """Extract shell strings passed to `npx -c`/`--call`, `bunx -c`/`--call`, or `npm exec`/`npm x`."""
+    """Extract shell strings passed to `npx -c`/`--call`, `bunx -c`/`--call`, or `npm exec`/`exe`/`x`."""
     exe = Path(tokens[0][0]).name
     if exe not in NPX_RUNNERS and exe != "npm":
         return []
     sep = next((j for j in range(1, len(tokens)) if tokens[j][0] == "--"), len(tokens))
     head = tokens[1:sep]
-    if exe == "npm" and not any(t[0] in {"exec", "x"} for t in head):
+    if exe == "npm" and not any(t[0] in {"exec", "exe", "x"} for t in head):
         return []
     value_flags = {"-p", "--package", *PKG_VALUE_FLAGS}
     scripts = []
     i = 0
     while i < len(head):
         tok = head[i][0]
-        if exe == "npm" and tok in {"exec", "x"}:
+        if exe == "npm" and tok in {"exec", "exe", "x"}:
             i += 1
             continue
         if not tok.startswith("-"):
@@ -895,9 +910,14 @@ def _extract_npm_exec_scripts(tokens):
         if tok in NPX_BOOL_FLAGS or "=" in tok:
             i += 1
             continue
-        # Unknown flag without `=` could consume the next token as its value and hide `-c` or dynamic args.
-        if any(_is_npm_call_flag(t[0]) or _is_control_expansion(t) for t in head[i + 1 :]):
-            raise PolicyError(f"Use --flag=value before {exe} -c or dynamic options")
+        # Unknown flag without `=` could consume the next token as its value and hide `-c` or dynamic flags.
+        for k in range(i + 1, len(head)):
+            if _is_npm_call_flag(head[k][0]):
+                raise PolicyError(f"Use --flag=value before {exe} -c")
+            if _is_control_expansion(head[k]) and (
+                k <= i + 2 or head[k - 1][0].startswith("-") or head[k - 1][0] in {"exec", "exe", "x"}
+            ):
+                raise PolicyError(f"Use --flag=value before dynamic {exe} options")
         break
     return scripts
 
@@ -1014,13 +1034,11 @@ def _validate_pkg_leading_options(exe, tokens, start, extra_value_flags=()):
             i += 1
             continue
         if word.startswith("-"):
-            # Unknown leading flag may be boolean or take one value; verify subsequent subcommand positions stay literal.
+            # Unknown leading flag may be boolean or take one value; check after every matching subcommand and fallback.
             tail = tokens[i + 1 :]
             for idx, item in enumerate(tail):
                 if item[0] in PKG_RUN_SUBCOMMANDS | PKG_EXEC_SUBCOMMANDS:
                     _validate_pkg_leading_options(exe, tokens, i + 1 + idx + 1, NPX_VALUE_FLAGS)
-                    return len(tokens)
-            # Check tail[0] (if boolean) and advance past subsequent flags/value to check the first subcommand token.
             j = i + 1
             if j < len(tokens) and _is_control_expansion(tokens[j]):
                 raise PolicyError(f"Use --flag=value before dynamic {exe} subcommands")
@@ -1103,7 +1121,7 @@ def _check_env_overrides(entries, env_names):
         name.startswith(("GIT_CONFIG", "GIT_SSH")) or name in GIT_DANGEROUS_ENV_EXACT
         for name in env_names
     )
-    has_npm_exec_env = has_exec_wildcard or any(name.lower() in NPM_DANGEROUS_ENV for name in env_names)
+    has_npm_exec_env = has_exec_wildcard or any(name.lower().replace("-", "_") in NPM_DANGEROUS_ENV for name in env_names)
     has_git_env = has_wildcard or any(name.startswith("GIT_") for name in env_names)
     has_gh_env = has_wildcard or bool(env_names & {"GH_REPO", "GH_HOST"})
     for entry in entries:
@@ -1116,6 +1134,19 @@ def _check_env_overrides(entries, env_names):
             raise PolicyError("Run git push without inline Git environment overrides")
         if has_gh_env and exe == "gh" and ("merge" in entry[1:] or "api" in entry[1:]):
             raise PolicyError("Run gh merge or api commands without inline GitHub environment overrides")
+
+
+def _is_blocked_shell_builtin(exe, tokens):
+    if exe in BLOCKED_SHELL_BUILTINS:
+        return True
+    if exe == "trap" and len(tokens) > 1:
+        return True
+    if exe == "alias" and any("=" in t[0] or _is_control_expansion(t) for t in tokens[1:]):
+        return True
+    return exe == "hash" and any(
+        "=" in t[0] or _is_control_expansion(t) or (t[0].startswith("-") and not t[0].startswith("--") and "p" in t[0][1:])
+        for t in tokens[1:]
+    )
 
 
 def _expand_parsed_command(raw_tokens, depth, prefix_env=(), script_env=None):
@@ -1131,9 +1162,7 @@ def _expand_parsed_command(raw_tokens, depth, prefix_env=(), script_env=None):
         or tokens[0][2].startswith("=")
         or "$" in tokens[0][0]
         or "`" in tokens[0][0]
-        or exe in {"eval", "source", ".", "fc"}
-        or (exe == "trap" and len(tokens) > 1)
-        or (exe == "alias" and any("=" in t[0] or _is_control_expansion(t) for t in tokens[1:]))
+        or _is_blocked_shell_builtin(exe, tokens)
     ):
         raise PolicyError("Dynamic shell execution cannot be checked; use a literal command")
     if script_env is not None:
@@ -1151,11 +1180,11 @@ def _expand_parsed_command(raw_tokens, depth, prefix_env=(), script_env=None):
 
 
 def _collect_script_env(tokens, script_env):
-    """Collect variable names affected by `set`, `setopt`, `unsetopt`, `shopt`, `export`, `declare`, `typeset`, `readonly`, `local`, or `unset`."""
+    """Collect variable names affected by `set`, `setopt`, `unsetopt`, `shopt`, `emulate`, `export`, `declare`, `typeset`, `readonly`, `local`, or `unset`."""
     exe = Path(tokens[0][0]).name
-    if exe in {"set", "setopt"}:
+    if exe in {"set", "setopt", "emulate"}:
         if any(
-            t[0].replace("_", "").lower() in {"allexport", "noallexport", "keyword"}
+            _norm_shell_opt(t[0]) in {"allexport", "noallexport", "keyword"}
             or (t[0].startswith("-") and not t[0].startswith("--") and any(ch in "ak" for ch in t[0][1:]))
             or _is_control_expansion(t)
             for t in tokens[1:]
@@ -1163,12 +1192,12 @@ def _collect_script_env(tokens, script_env):
             script_env.add(ENV_EXEC_WILDCARD)
         return
     if exe == "unsetopt":
-        if any(t[0].replace("_", "").lower() in {"noallexport", "allexport"} or _is_control_expansion(t) for t in tokens[1:]):
+        if any(_norm_shell_opt(t[0]) in {"noallexport", "allexport"} or _is_control_expansion(t) for t in tokens[1:]):
             script_env.add(ENV_EXEC_WILDCARD)
         return
     if exe == "shopt":
         if any(
-            t[0].replace("_", "").lower() in {"allexport", "keyword"}
+            _norm_shell_opt(t[0]) in {"allexport", "keyword"}
             or (t[0].startswith("-") and not t[0].startswith("--") and "o" in t[0][1:])
             or _is_control_expansion(t)
             for t in tokens[1:]

@@ -552,6 +552,7 @@ class UserSafety(unittest.TestCase):
             "npm exec --cache /tmp/c -c 'rm -rf work'",
             "npm x -c 'rm -rf work'",
             "npm x -c -c 'rm -rf work'",
+            "npm exe -c 'rm -rf work'",
             "npm -c 'rm -rf work' exec",
             "npm -c -c 'rm -rf work' exec",
             "npm --call 'rm -rf work' exec",
@@ -560,7 +561,9 @@ class UserSafety(unittest.TestCase):
             "npm --offline $'start'",
             "npm run --offline $'dev'",
             "pnpm --offline $'dev'",
+            "pnpm --reporter x run $'dev'",
             "bun --no-install $'dev'",
+            "bun --env-file x run $'dev'",
             "npm exec --cache /tmp/npmc -- $'vite'",
             "npm x --cache /tmp/npmc -- $'vite'",
             "pnpm exec --reporter silent $'vite'",
@@ -568,6 +571,23 @@ class UserSafety(unittest.TestCase):
             "NPM_CONFIG_CALL='rm -f work' npm exec",
             "npm_config_call='rm -f work' npm x",
             "npm_config_call='vite' npx",
+            "env 'npm_config_script-shell=/bin/echo' npm run dev",
+            "env 0=1 rm -rf work",
+            "env a-b=1 rm -rf work",
+            "env -- -a=1 rm -rf work",
+            "env a.b=1 git push origin main",
+            "sudo 0=1 rm -rf work",
+            'env "$K"=1 git push origin feature',
+            "zsh --allexport -c \"GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "zsh --all-export -c \"GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "zsh -c \"emulate zsh -o allexport; GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "zsh -c 'emulate zsh -o allexport; read GIT_DIR <<< /other/.git; git push origin feature'",
+            "zsh --allexport -c 'read GIT_DIR <<< /other/.git; git push origin feature'",
+            "hash -p /bin/rm x; x -f work",
+            "zsh -c 'hash x=/bin/rm; x -f work'",
+            "hash -p /usr/bin/git g; g push origin main",
+            "compgen -C 'rm -f work' x",
+            "zsh -c 'zmodload zsh/files; zf_rm -f work'",
             "vite $'dev'",
             "git subtree --prefix=dist $'push' origin main",
             "git subtree -P dist $'push' origin main",
@@ -703,6 +723,10 @@ class UserSafety(unittest.TestCase):
                 "npm --prefix app run dev",
                 "npm --cache /tmp/c run dev",
                 "npm --cache /tmp/c start",
+                "npm --cache x start",
+                "npm --cache x run dev",
+                "npm --cache x exec -- vite",
+                "npm --cache /tmp/c --prefix x run dev",
                 "npm --cache /tmp/npmc -s start",
                 "npm --cache /tmp/npmc --loglevel silent start",
                 "npm --cache /tmp/npmc --prefix . start",
@@ -714,19 +738,24 @@ class UserSafety(unittest.TestCase):
                 "npm run --cache /tmp/c dev",
                 "npm run -w app dev",
                 "npm run-script dev",
+                "npm run-s dev",
                 "npm rum dev",
                 "npm urn dev",
                 "npm --cache /tmp/c exec -- vite",
                 "npm --cache /tmp/c x -- vite",
+                "npm exe -- vite",
                 "pnpm -C app dev",
+                "pnpm -F x dev",
                 "pnpm run -C app dev",
                 "pnpm --reporter silent run dev",
                 "pnpm --reporter silent --dir . dev",
                 "pnpm exec vite",
                 "bun run --cwd app dev",
                 "bun --env-file /dev/null run dev",
+                "bun --env-file x dev",
                 "bun --env-file /dev/null --smol dev",
                 "bun x vite",
+                "env 0=1 vite",
                 "npx -y vite",
                 "npx --cache /tmp/c vite",
                 "npx --call 'vite'",
@@ -757,6 +786,8 @@ class UserSafety(unittest.TestCase):
                 "npm --prefix app test",
                 "npm --cache /tmp/c test",
                 'npm --cache /tmp/c test "$FILE"',
+                "npm --cache x test",
+                'npm --cache x test "$FILE"',
                 "npm run --cache /tmp/c build",
                 "npm run-script build",
             ):
@@ -768,6 +799,8 @@ class UserSafety(unittest.TestCase):
         # Script's own -c flag and benign dynamic data arguments must remain allowed.
         for benign in (
             "command -vp rm",
+            "hash -r",
+            "hash git",
             "bash scripts/build.sh -c '[[ config ]]'",
             'bash scripts/build.sh "$ARG"',
             'find . -name "$PAT"',
@@ -811,7 +844,10 @@ class UserSafety(unittest.TestCase):
         self.assert_denied("merge", "unset GH_REPO; gh pr merge 12")
         self.assert_denied("merge", "zsh -c 'setopt allexport; read GH_REPO <<< other/repo; gh pr merge 12'")
         self.assert_denied("merge", "bash -a -c 'read GH_REPO <<< other/repo; gh pr merge 12'")
+        self.assert_denied("merge", "zsh --allexport -c 'read GH_REPO <<< other/repo; gh pr merge 12'")
+        self.assert_denied("merge", "zsh -c 'emulate zsh -o allexport; read GH_REPO <<< other/repo; gh pr merge 12'")
         self.assert_denied("merge", "zsh -c 'chdir /tmp && gh pr merge 12'")
+        self.assert_denied("merge", "env 0=1 gh pr merge 12 -R other/repo")
         self.prompt("撤销所有合并授权\n")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo -b --disable-auto")
