@@ -4,24 +4,38 @@ import os
 from pathlib import Path
 
 from _hook_common import (
-    NPM_BOOL_VALUES,
+    NPX_RUNNERS,
     PKG_BOOL_FLAGS_BY_RUNNER,
     PKG_EXEC_SUBCOMMANDS,
     PKG_RUN_SUBCOMMANDS,
+    PKG_RUNNERS,
     PKG_VALUE_FLAGS_BY_RUNNER,
+    canonical_pkg_runner,
     commands,
     deny,
-    is_pkg_bool_flag,
     pkg_exec_option_flags,
     run,
     shell_texts,
+    step_pkg_option,
 )
 
 DEV_ACTIONS = {"dev", "start", "serve"}
 NPM_RESTART_ACTIONS = {"restart", "res", "rest", "resta", "restar"}
+PKG_NON_DEV_SUBCOMMANDS = {
+    "install", "i", "add", "remove", "rm", "uninstall", "un", "update", "up",
+    "test", "t", "tst", "build", "lint", "typecheck", "check", "ci", "pack",
+    "publish", "info", "view", "list", "ls", "why", "outdated", "audit", "init", "create",
+}
 NPX_SERVERS = {"vite", "serve", "http-server", "next", "nuxt", "astro"}
 HELP_FLAGS = {"--help", "--version"}
 VITE_VALUE_FLAGS = {"-c", "--config", "--base", "-l", "--logLevel", "-m", "--mode", "--host", "--port", "--outDir"}
+
+
+def _pkg_bin_name(token):
+    name = Path(token).name
+    if not name.startswith("@") and "@" in name:
+        return name.split("@", 1)[0]
+    return name
 
 
 def _skip_flags(args, value_flags):
@@ -35,6 +49,7 @@ def _skip_flags(args, value_flags):
 
 
 def _is_npx_dev_server(args, runner="npx", sub=None):
+    runner = canonical_pkg_runner(runner)
     value_flags, bool_flags = pkg_exec_option_flags(runner, sub)
     index = 0
     while index < len(args) and args[index].startswith("-"):
@@ -42,20 +57,17 @@ def _is_npx_dev_server(args, runner="npx", sub=None):
         if flag == "--":
             index += 1
             break
-        if flag in value_flags:
-            index += 2
-            continue
-        if is_pkg_bool_flag(runner, flag, bool_flags) or "=" in flag:
-            index += 1
-            if runner in {"npm", "npx"} and is_pkg_bool_flag(runner, flag, bool_flags) and index < len(args) and args[index] in NPM_BOOL_VALUES:
-                index += 1
+        next_word = args[index + 1] if index + 1 < len(args) else None
+        step, matched = step_pkg_option(runner, flag, next_word, value_flags, bool_flags)
+        if matched:
+            index += step
             continue
         # Unknown leading flag (e.g. `--some-opt /tmp/c`): fall back to checking any remaining server name.
-        return any(Path(tok).name in NPX_SERVERS for tok in args[index + 1 :]) and not any(tok in HELP_FLAGS for tok in args)
+        return any(_pkg_bin_name(tok) in NPX_SERVERS for tok in args[index + 1 :]) and not any(tok in HELP_FLAGS for tok in args)
     rest = args[index:]
     if not rest:
         return False
-    target, target_args = Path(rest[0]).name, rest[1:]
+    target, target_args = _pkg_bin_name(rest[0]), rest[1:]
     if target not in NPX_SERVERS or any(arg in HELP_FLAGS for arg in target_args):
         return False
     if target in {"serve", "http-server"}:
@@ -64,69 +76,73 @@ def _is_npx_dev_server(args, runner="npx", sub=None):
 
 
 def _is_pkg_run_dev_server(exe, args):
-    value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(exe, set())
-    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(exe, set())
+    runner = canonical_pkg_runner(exe)
+    value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(runner, set())
+    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(runner, set())
     index = 0
     while index < len(args) and args[index].startswith("-"):
         flag = args[index]
         if flag == "--":
             index += 1
             break
-        if flag in value_flags:
-            index += 2
+        next_word = args[index + 1] if index + 1 < len(args) else None
+        step, matched = step_pkg_option(runner, flag, next_word, value_flags, bool_flags)
+        if matched:
+            index += step
             continue
-        if is_pkg_bool_flag(exe, flag, bool_flags) or "=" in flag:
-            index += 1
-            if exe == "npm" and is_pkg_bool_flag(exe, flag, bool_flags) and index < len(args) and args[index] in NPM_BOOL_VALUES:
-                index += 1
-            continue
-        # Unknown option inside `npm run` (e.g. `--unknown /tmp/c dev`): inspect subsequent non-flag args.
-        tail = [tok for tok in args[index + 1 :] if not tok.startswith("-")]
+        # Unknown option inside `npm run` (e.g. `--unknown /tmp/c dev`): inspect non-flag args before `--`.
+        sep = next((pos for pos in range(index + 1, len(args)) if args[pos] == "--"), len(args))
+        tail = [tok for tok in args[index + 1 : sep] if not tok.startswith("-")]
         return any(tok in DEV_ACTIONS for tok in tail)
     return bool(index < len(args) and args[index] in DEV_ACTIONS)
 
 
 def _is_pkg_dev_server(exe, args):
-    value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(exe, set())
-    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(exe, set())
-    top_actions = DEV_ACTIONS | (NPM_RESTART_ACTIONS if exe == "npm" else set())
+    runner = canonical_pkg_runner(exe)
+    value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(runner, set())
+    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(runner, set())
+    top_actions = DEV_ACTIONS | (NPM_RESTART_ACTIONS if runner == "npm" else set())
     index = 0
     while index < len(args) and args[index].startswith("-"):
         flag = args[index]
         if flag == "--":
             index += 1
             break
-        if flag in value_flags:
-            index += 2
+        next_word = args[index + 1] if index + 1 < len(args) else None
+        step, matched = step_pkg_option(runner, flag, next_word, value_flags, bool_flags)
+        if matched:
+            index += step
             continue
-        if is_pkg_bool_flag(exe, flag, bool_flags) or "=" in flag:
-            index += 1
-            if exe == "npm" and is_pkg_bool_flag(exe, flag, bool_flags) and index < len(args) and args[index] in NPM_BOOL_VALUES:
-                index += 1
-            continue
-        # Unknown leading flag: check any exec/run subcommand or top-level dev action in the remaining args.
+        # Unknown leading flag: check any exec/run subcommand or top-level dev action before a known non-dev subcommand.
         tail = args[index + 1 :]
         for pos, tok in enumerate(tail):
-            if tok in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(tail[pos + 1 :], exe, tok):
+            if tok == "--":
+                break
+            if tok in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(tail[pos + 1 :], runner, tok):
                 return True
-            if tok in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server(exe, tail[pos + 1 :]):
+            if tok in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server(runner, tail[pos + 1 :]):
                 return True
-        return any(tok in top_actions for tok in tail if not tok.startswith("-"))
+            if not tok.startswith("-"):
+                if tok in top_actions:
+                    return True
+                if tok in PKG_NON_DEV_SUBCOMMANDS:
+                    return False
+        return False
     rest = args[index:]
     if not rest:
         return False
     if rest[0] in top_actions:
         return True
     if rest[0] in PKG_RUN_SUBCOMMANDS:
-        return _is_pkg_run_dev_server(exe, rest[1:])
+        return _is_pkg_run_dev_server(runner, rest[1:])
     if rest[0] in PKG_EXEC_SUBCOMMANDS:
-        return _is_npx_dev_server(rest[1:], exe, rest[0])
+        return _is_npx_dev_server(rest[1:], runner, rest[0])
     return False
 
 
 def _is_dev_server(words):
     exe, args = Path(words[0]).name, words[1:]
-    if exe in {"npm", "pnpm", "bun", "yarn"}:
+    if exe in PKG_RUNNERS:
         return _is_pkg_dev_server(exe, args)
     if exe == "vite":
         if any(arg in HELP_FLAGS for arg in args):
@@ -135,7 +151,7 @@ def _is_dev_server(words):
         return not sub or sub[0] not in {"build", "optimize"}
     if exe == "uvicorn":
         return not any(arg in HELP_FLAGS for arg in args)
-    if exe in {"npx", "bunx"}:
+    if exe in NPX_RUNNERS:
         return _is_npx_dev_server(args, exe)
     if exe == "next":
         if any(arg in HELP_FLAGS for arg in args):
