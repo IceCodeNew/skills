@@ -395,17 +395,22 @@ class UserSafety(unittest.TestCase):
             self.assertEqual(self.invoke("pre", heredoc), {})
             self.assert_denied("pre", heredoc + "\nrm x")
 
-    def test_round1_and_round2_security_and_boundary_regressions(self):
-        # 1. Heredoc smuggling: non-dash << tab delimiter and single-quoted decoy.
-        smuggled_tab = "echo \"$(cat <<'EOF'\n\tEOF\n)\" '\nEOF\n)\" ; rm -rf / # '"
-        smuggled_single = "echo '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'"
-        for cmd in (smuggled_tab, smuggled_single):
+    def test_security_and_boundary_regressions(self):
+        # 1. Heredoc smuggling: non-dash << tab delimiter, single-quoted decoy, comments, and outer heredocs.
+        smuggled_cases = (
+            "echo \"$(cat <<'EOF'\n\tEOF\n)\" '\nEOF\n)\" ; rm -rf / # '",
+            "echo '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'",
+            "# $(cat <<\"EOF\"\nrm -rf / ; : '\nEOF\n)'",
+            "# '\necho '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'",
+            "cat <<'H'\ndon't\nH\necho '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'",
+        )
+        for cmd in smuggled_cases:
             self.assert_denied("pre", cmd)
             self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
         valid_tab_heredoc = "git commit -m \"$(cat <<-'EOF'\n\tfix: body\n\tEOF\n)\""
         self.assertEqual(self.invoke("pre", valid_tab_heredoc), {})
 
-        # 2. Wrappers, env -- VAR=VAL, xargs dynamic targets, and shell -c/-O/-co/-/fish flags.
+        # 2. Wrappers, env -- VAR=VAL, xargs dynamic targets & GNU optional-arg flags, and shell flags.
         bypass_commands = (
             "env -S'rm -rf work'",
             "env -iS 'rm -rf work'",
@@ -414,10 +419,16 @@ class UserSafety(unittest.TestCase):
             "printf 'rm -rf /\\n' | xargs env",
             "printf 'rm -rf /\\n' | xargs nice",
             "printf 'rm -rf /\\n' | xargs sh",
+            "printf 'work\\n' | xargs --replace rm {}",
+            "printf 'work\\n' | xargs --eof rm work",
+            "printf 'work\\n' | xargs --max-lines rm work",
             "bash -c -- 'rm -rf work'",
             "sh -c -e 'git push origin main'",
             "bash -O extglob -c 'rm -rf /'",
             "bash -co pipefail 'rm -rf /'",
+            "bash -oc errexit 'rm -rf /'",
+            "bash -Oc extglob 'rm -rf /'",
+            "sh -oc errexit 'rm -rf /'",
             "bash -c - 'rm -rf /'",
             "ksh -c 'rm -rf work'",
             "fish -C 'rm -rf /'",
@@ -432,7 +443,7 @@ class UserSafety(unittest.TestCase):
         # Script's own -c flag after filename must not be parsed as bash -c.
         self.assertEqual(self.invoke("pre", "bash scripts/build.sh -c '[[ config ]]'"), {})
 
-        # 3. Non-vacuous PR merge flag spoofing, bundled short flags, and gh api bypasses.
+        # 3. Non-vacuous PR merge flag spoofing, bundled short flags, chdir, and gh api bypasses.
         self.prompt("允许合并 PR #12")
         self.assert_allowed("merge", 'gh pr merge 12 -R owner/repo -b "-Rother/repo"')
         self.assert_denied("merge", 'gh pr merge 12 -R other/repo -b "-Rowner/repo"')
@@ -440,17 +451,23 @@ class UserSafety(unittest.TestCase):
         self.assert_allowed("merge", "gh pr merge 12 -sR owner/repo")
         self.assert_denied("merge", "gh pr merge 12 -sR other/repo")
         self.assert_denied("merge", "gh pr merge 12 -sRother/repo")
+        self.assert_denied("merge", "gh pr merge 12 --repo owner/repo -R other/repo")
+        self.assertIn("env -C", self.assert_denied("merge", "env -C /tmp/other gh pr merge 12 -R owner/repo"))
+        self.assertIn("env -C", self.assert_denied("merge", "env -C /tmp/other bash -c 'gh pr merge 12 -R owner/repo'"))
         self.prompt("撤销所有合并授权\n")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo -b --disable-auto")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo -t --disable-auto")
-        self.assert_denied("merge", "env -C /tmp/other gh pr merge 12 -R owner/repo")
+        self.assert_denied("merge", "gh pr merge 12 -R owner/repo --disable-auto=false")
         api_bypasses = (
             "gh api /graphql -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
             "gh api //graphql -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
+            "gh api graphql/ -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
             "gh api https://api.github.com/graphql -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
             "gh api -X PUT repos/owner/repo/pulls/12/merge?merge_method=squash",
             "gh api -X PUT //repos/owner/repo/pulls/12/merge",
+            "gh api -X PUT repos/owner/repo/pulls/12/./merge",
+            "gh api -X PUT repos/owner/repo/pulls/12/foo/../merge",
             "gh api -iXPUT repos/owner/repo/pulls/12/merge",
             "gh api -iX PUT repos/owner/repo/pulls/12/merge",
             "gh api -t https://api.github.com/ -X PUT repos/owner/repo/pulls/12/merge",
@@ -459,13 +476,16 @@ class UserSafety(unittest.TestCase):
             self.assert_denied("merge", cmd)
             self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
 
-        # 4. Plain git push context changes, -o --tags spoofing, @ synonym, and heads/ DWIM prefix.
+        # 4. Plain git push context changes (incl. nested shells/find), -o --tags, @, and heads/ DWIM.
         push_bypasses = (
             "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/feature:refs/heads/main git push origin feature",
             "GIT_DIR=/tmp/other/.git git push origin feature",
             "env -C /tmp/other git push origin feature",
             "env \\\n -C /tmp/other git push origin feature",
             "sudo -D /tmp/other git push origin feature",
+            "env -C /tmp/other bash -c 'git push origin feature'",
+            "sudo -D /tmp/other sh -c 'git push origin feature'",
+            "env -C /tmp/other find . -exec git push origin feature \\;",
             "git push -o --tags origin",
             "git push origin @",
             "git push origin HEAD:heads/main",

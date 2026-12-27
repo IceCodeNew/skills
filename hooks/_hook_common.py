@@ -12,11 +12,15 @@ import bashlex
 WRAPPER_VALUE_FLAGS = {
     "sudo": {"-u", "-g", "-h", "-p", "-D", "-C", "-T", "--user", "--group", "--host", "--prompt", "--chdir", "--close-from", "--command-timeout"},
     "env": {"-u", "-C", "--unset", "--chdir"},
-    "xargs": {"-n", "-P", "-I", "-L", "-E", "-d", "-s", "-a", "--max-args", "--max-procs", "--replace", "--max-lines", "--eof", "--delimiter", "--arg-file"},
+    "xargs": {"-n", "-P", "-I", "-L", "-E", "-d", "-s", "-a", "--max-args", "--max-procs", "--delimiter", "--arg-file"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"},
     "exec": {"-a"},
     "nice": {"-n", "--adjustment"},
     "time": {"-o", "-f", "--output", "--format"},
+}
+# GNU xargs long options whose argument is optional and only accepted via `=value`.
+WRAPPER_OPT_VALUE_FLAGS = {
+    "xargs": {"--replace", "--eof", "--max-lines"},
 }
 WRAPPER_BOOL_FLAGS = {
     "sudo": {"-n", "-i", "-E", "-H", "-P", "-S", "-A", "-b", "-k", "-K", "-l", "-s", "-v", "--non-interactive", "--login", "--preserve-env", "--set-home"},
@@ -38,6 +42,7 @@ POSIX_SHELLS = {"bash", "sh", "dash", "zsh", "ksh"}
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 FISH_VALUE_OPTIONS = {"-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"}
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+HEREDOC_START = re.compile(r"<<(-?)[ \t]*((?:'[^'\n]+'|" + r'"[^"\n]+"' + r"|[^\s;&|()<>\"']+))")
 # Keep << and <<- separate so tabs cannot prematurely close a non-dash << heredoc.
 HEREDOC_MESSAGE = re.compile(
     r"\$\(\s*cat\s+<<\s*(['\"])(\w+)\1[ \t]*\n(?:(?!\2(?:\n|[ \t]*\))).*\n)*\2\n\s*\)"
@@ -89,12 +94,33 @@ def deny(reason):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
 
+def _skip_outer_heredocs(text, index, pending_heredocs):
+    """Copy queued outer heredoc bodies verbatim without mutating quote state."""
+    chunks = []
+    length = len(text)
+    for delimiter, strip_tabs in pending_heredocs:
+        while index < length:
+            nl = text.find("\n", index)
+            line_end = length if nl == -1 else nl + 1
+            line = text[index:line_end]
+            chunks.append(line)
+            index = line_end
+            stripped = line.rstrip("\n")
+            if strip_tabs:
+                stripped = stripped.lstrip("\t")
+            if stripped == delimiter:
+                break
+    return "".join(chunks), index
+
+
 def _replace_command_sub_heredocs(text):
-    """Replace $(cat <<'EOF' ...) only outside single quotes so decoys cannot hide commands."""
+    """Replace $(cat <<'EOF' ...) only outside single quotes, comments, and outer heredoc bodies."""
     out = []
     index = 0
     in_single = False
     in_double = False
+    at_word_start = True
+    pending_heredocs = []
     length = len(text)
     while index < length:
         ch = text[index]
@@ -103,29 +129,60 @@ def _replace_command_sub_heredocs(text):
             if ch == "'":
                 in_single = False
             index += 1
+            at_word_start = False
             continue
         if ch == "\\" and index + 1 < length:
             out.append(text[index : index + 2])
             index += 2
+            at_word_start = False
+            continue
+        if not in_double and ch == "#" and at_word_start:
+            nl = text.find("\n", index)
+            end = length if nl == -1 else nl
+            out.append(text[index:end])
+            index = end
             continue
         if not in_double and ch == "'":
             in_single = True
             out.append(ch)
             index += 1
+            at_word_start = False
             continue
         if ch == '"':
             in_double = not in_double
             out.append(ch)
             index += 1
+            at_word_start = False
             continue
         if text[index : index + 2] == "$(":
             match = HEREDOC_MESSAGE.match(text, index) or HEREDOC_TAB_MESSAGE.match(text, index)
             if match is not None:
                 out.append("$(cat < /dev/null)")
                 index = match.end()
+                at_word_start = False
                 continue
+        if not in_double and text[index : index + 2] == "<<" and text[index : index + 3] != "<<<" and (hd_match := HEREDOC_START.match(text, index)):
+            raw_delim = hd_match[2]
+            try:
+                delim = shlex.split(raw_delim)[0]
+            except ValueError:
+                delim = raw_delim.strip("'\"")
+            pending_heredocs.append((delim, hd_match[1] == "-"))
+            out.append(hd_match[0])
+            index = hd_match.end()
+            at_word_start = False
+            continue
         out.append(ch)
         index += 1
+        if not in_double and ch == "\n" and pending_heredocs:
+            body, index = _skip_outer_heredocs(text, index, pending_heredocs)
+            out.append(body)
+            pending_heredocs = []
+            at_word_start = True
+        elif not in_double:
+            at_word_start = ch in " \t\n;|&()<>"
+        else:
+            at_word_start = False
     return "".join(out)
 
 
@@ -187,6 +244,7 @@ def _is_chdir_flag(wrapper, flag):
 def _consume_wrapper_options(wrapper, words):
     """Consume known wrapper options and return (remaining_words, changed_dir, lookup_only)."""
     value_flags = WRAPPER_VALUE_FLAGS.get(wrapper, set())
+    opt_value_flags = WRAPPER_OPT_VALUE_FLAGS.get(wrapper, set())
     bool_flags = WRAPPER_BOOL_FLAGS.get(wrapper, set())
     accepts_env = wrapper in {"env", "sudo"}
     changed_dir = False
@@ -211,7 +269,7 @@ def _consume_wrapper_options(wrapper, words):
                 raise PolicyError(f"Missing {wrapper} {flag} value")
             words.pop(0)
             continue
-        if any(flag.startswith(opt + "=") for opt in value_flags):
+        if flag in opt_value_flags or any(flag.startswith(opt + "=") for opt in (*value_flags, *opt_value_flags)):
             continue
         if flag in bool_flags:
             continue
@@ -229,7 +287,7 @@ def _consume_wrapper_options(wrapper, words):
 
 
 def _unwrap_wrappers(words):
-    """Strip known wrapper binaries and fail closed on dynamic xargs or chdir on git/gh."""
+    """Strip known wrapper binaries and return (unwrapped_words, changed_dir)."""
     words = list(words)
     saw_xargs = False
     changed_dir = False
@@ -240,15 +298,13 @@ def _unwrap_wrappers(words):
         words, wrapper_chdir, lookup_only = _consume_wrapper_options(wrapper, words)
         changed_dir |= wrapper_chdir
         if lookup_only:
-            return []
+            return [], changed_dir
     if saw_xargs:
         if not words:
             raise PolicyError("xargs target command cannot be dynamic")
         if Path(words[0]).name in {*POSIX_SHELLS, "fish"} and not _extract_shell_c_scripts(words):
             raise PolicyError("xargs cannot invoke a bare shell dynamically")
-    if changed_dir and words and Path(words[0]).name in {"git", "gh"}:
-        raise PolicyError("Run git or gh directly in the target repository without env -C or sudo -D")
-    return words
+    return words, changed_dir
 
 
 def _extract_fish_scripts(words):
@@ -312,8 +368,10 @@ def _extract_posix_shell_scripts(words):
                 if ch == "c" and token.startswith("-"):
                     has_c = True
                 elif ch in {"o", "O"}:
-                    if pos == len(chars) - 1:
-                        index += 1
+                    if pos < len(chars) - 1:
+                        # Bundled -oc / -Oc varies across bash/sh/zsh; fail closed.
+                        raise PolicyError(f"Separate {token} options before shell commands")
+                    index += 1
                     break
             index += 1
             continue
@@ -368,13 +426,16 @@ def commands(text, depth=0):
         visit(node)
     expanded = []
     for raw_words in raw:
-        words = _unwrap_wrappers(raw_words)
+        words, changed_dir = _unwrap_wrappers(raw_words)
         if not words:
             continue
         exe = Path(words[0]).name
         if "$" in words[0] or "`" in words[0] or exe in {"eval", "source", "."}:
             raise PolicyError("Dynamic shell execution cannot be checked; use a literal command")
-        expanded.extend(_expand_nested_commands(words, depth))
+        nested = _expand_nested_commands(words, depth)
+        if changed_dir and any(Path(entry[0]).name in {"git", "gh"} for entry in (words, *nested)):
+            raise PolicyError("Run git or gh directly in the target repository without env -C or sudo -D")
+        expanded.extend(nested)
         expanded.append(words)
     return expanded
 

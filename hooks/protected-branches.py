@@ -5,11 +5,12 @@ import fnmatch
 import hashlib
 import json
 import os
+import posixpath
 import re
 import subprocess
 import tempfile
 from pathlib import Path
-from urllib.parse import urlparse, urlsplit
+from urllib.parse import unquote, urlparse, urlsplit
 
 from _hook_common import PolicyError, commands, deny, parse_shell, run, shell_texts
 
@@ -80,7 +81,8 @@ def _parse_options(args, value_opts):
             index += 1
             continue
         if token.startswith("-"):
-            flags.add(token.split("=", 1)[0])
+            # Preserve `=value` on non-value flags so `--disable-auto=false` is not treated as `--disable-auto`.
+            flags.add(token)
         else:
             positionals.append(token)
         index += 1
@@ -93,9 +95,15 @@ def _collected(values, names):
 
 def _pr_merge_target(args, cwd):
     opt_map, positionals, flags = _parse_options(args[2:], MERGE_VALUE_OPTS)
-    if "--disable-auto" in flags and "--auto" not in flags:
+    disable_auto = bool(flags & {"--disable-auto", "--disable-auto=true"}) and not any(
+        flag.startswith("--disable-auto=") and flag != "--disable-auto=true" for flag in flags
+    )
+    enable_auto = any(flag == "--auto" or flag.startswith("--auto=") for flag in flags)
+    if disable_auto and not enable_auto:
         return None
     repo_values = _collected(opt_map, ("-R", "--repo"))
+    if len({repo.lower() for repo in repo_values}) > 1:
+        raise PolicyError("Conflicting repository flags; specify one repository")
     selected = repo_values[-1] if repo_values else os.environ.get("GH_REPO")
     host = os.environ.get("GH_HOST") or "github.com"
     selector = positionals[0] if positionals else None
@@ -128,17 +136,18 @@ def _api_merge_target(args):
         parsed = urlsplit(endpoint)
         if parsed.hostname != "api.github.com":
             raise PolicyError("Use an explicit gh API hostname and repository endpoint")
-        path = parsed.path.lstrip("/")
+        raw_path = parsed.path
     else:
         if urlsplit(endpoint).scheme:
             raise PolicyError("Use an explicit gh API hostname and repository endpoint")
         # Strip leading slashes before urlsplit so //repos/... is not parsed as a netloc.
-        path = urlsplit(endpoint.lstrip("/")).path.lstrip("/")
+        raw_path = urlsplit(endpoint.lstrip("/")).path
+    path = posixpath.normpath("/" + unquote(raw_path)).lstrip("/")
     if path == "graphql":
         if opaque or GRAPHQL_MERGE.search(" ".join(args)):
             raise PolicyError("Use an explicit gh pr merge <number> -R owner/repo; opaque GraphQL merges are blocked")
         return None
-    match = re.fullmatch(r"repos/([^/]+/[^/]+)/pulls/(\d+)/merge/?", path)
+    match = re.fullmatch(r"repos/([^/]+/[^/]+)/pulls/(\d+)/merge", path)
     if not match:
         return None
     methods = _collected(opt_map, ("-X", "--method"))
@@ -366,7 +375,7 @@ def _check_push(words, cwd, text):
     if any("$" in arg or "`" in arg for arg in args):
         raise PolicyError("Use literal push remotes and refspecs instead of shell expansions")
     _, positional, flags = _parse_options(args, PUSH_VALUE_OPTS)
-    if flags & {"--all", "--branches", "--mirror"}:
+    if any(flag == opt or flag.startswith(opt + "=") for flag in flags for opt in ("--all", "--branches", "--mirror")):
         raise PolicyError("明确指定 push 目标分支，避免批量写入受保护分支。")
     if "--repo" in flags:
         raise PolicyError("Specify the push remote positionally instead of --repo")
