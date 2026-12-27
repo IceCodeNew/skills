@@ -47,7 +47,7 @@ SEC_HDRS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-in
 MSGS = {"saved": ("ok", "已保存。"), "unchanged": ("ok", "无变化。"), "invalid": ("warn", "未生效，先修正问题。")}
 _ns = lambda bg, bd, sh="0 transparent": f"background:var(--{bg});border-color:var(--{bd});box-shadow:0 0 0 {sh};"
 STYLES = {
-    "node": {"idle": _ns("card", "line"), "active": _ns("accent-soft", "accent", "4px var(--accent-ring)"), "failed": _ns("bad-soft", "bad", "4px var(--bad-ring)"), "done": _ns("good-soft", "good")},
+    "node": {"idle": _ns("card", "line"), "active": _ns("as", "accent", "4px var(--ar)"), "failed": _ns("bs", "bad", "4px var(--br)"), "done": _ns("gs", "good")},
     "edge": {"idle": "color:var(--edge);opacity:.5;", "hot": "color:var(--bad);opacity:1;"},
     "cap": {"hidden": "opacity:0;transform:translateY(.25rem);", "shown": "opacity:1;transform:none;"},
 }
@@ -183,13 +183,9 @@ def load_flow(directory):
     for key, label in (("stages", "环节"), ("routes", "任务类型")):
         schema, items = SCHEMAS[label], []
         for i, item in enumerate(raw.get(key, []), 1):
-            if not isinstance(item, dict):
-                raise DevflowError(f"{FLOW_FILE} 第 {i} 个{label}非对象。")
-            for k, kind in schema.items():
-                if k not in item or not isinstance(item[k], kind):
-                    raise DevflowError(f"{FLOW_FILE} 第 {i} 个{label}字段 {k} 无效。")
-            if not STAGE_ID.fullmatch(item["id"]) or ("stages" in schema and not all(isinstance(s, str) for s in item["stages"])):
-                raise DevflowError(f"{FLOW_FILE} 第 {i} 个{label} id 或 stages 无效。")
+            if not isinstance(item, dict) or any(k not in item or not isinstance(item[k], t) for k, t in schema.items()) or not STAGE_ID.fullmatch(item["id"]) or ("stages" in schema and not all(isinstance(s, str) for s in item["stages"])):
+                bad = next((k for k, t in schema.items() if not isinstance(item, dict) or k not in item or not isinstance(item[k], t)), "id/stages")
+                raise DevflowError(f"{FLOW_FILE} 第 {i} 个{label}字段 {bad} 无效。")
             items.append({k: item[k] for k in schema})
         out.append(items)
     return tuple(out)
@@ -267,8 +263,7 @@ def add_plugin(directory, sid, key):
     if (tmpl := next((t for t in plugin_templates(sid) if t[0] == key), None)) is None:
         raise DevflowError(f"环节 {sid} 无插件模板 {key}。")
     stem, ex = tmpl[2].stem, {n.casefold() for n, _, _ in plugins(directory, sid)}
-    name = next(n for n in (f"{stem}.md", *(f"{stem}-{i}.md" for i in range(2, len(ex) + 3))) if n.casefold() not in ex)
-    path = _sdir(directory, sid) / "plugins" / name
+    path = _sdir(directory, sid) / "plugins" / next(n for n in (f"{stem}.md", *(f"{stem}-{i}.md" for i in range(2, len(ex) + 3))) if n.casefold() not in ex)
     _write_md(path, _rt(tmpl[2]))
     return path
 
@@ -282,7 +277,8 @@ def apply_edit(directory, action, form, stage_ids=None):
         if op == "delete":
             routes.remove(_find(routes, form.get("route", ""), "任务类型"))
         elif op in ("create", "update"):
-            wanted, ordered = set(stage_ids or []), [s["id"] for s in stages if s["id"] in set(stage_ids or [])]
+            wanted = set(stage_ids or [])
+            ordered = [s["id"] for s in stages if s["id"] in wanted]
             if unk := wanted.difference(ordered):
                 raise DevflowError("找不到环节：" + "、".join(sorted(unk)))
             fields = {"title": form.get("title", "").strip(), "summary": _norm(form.get("summary", "")), "stages": ordered}
@@ -611,6 +607,7 @@ def _render_page(repo, directory, rev, query):
             *(r for n in range(len(slots)) for r in (f".captions .c{n}{{animation-name:cap{n};}}", kf(f"cap{n}", ["shown" if j == n else "hidden" for j in range(len(slots))], STYLES["cap"]))),
         ])
     checks = lambda ch: '<fieldset class="stage-checks"><legend>经过的环节</legend>' + "".join(chk("stages", esc(s["title"]) + ("" if s["enabled"] else "（停用）"), s["id"] in ch, s["id"]) for s in stages) + "</fieldset>"
+    rform = lambda r=None: form("route", f'<div class="fields">{fld("名称" if r else "新增名称", inp("title", r["title"] if r else "", 40, True))}{fld("适用请求", inp("summary", r["summary"] if r else "", 160), "field wide")}</div>{checks(r["stages"] if r else [])}{acts(btn("应用", "", "op", "update"), del_btn("删除")) if r else acts(btn("新增", "secondary"))}', "stage-form" if r else "block", f'route-{r["id"]}' if r else "", revision=rev, **({"route": r["id"]} if r else {"op": "create"}))
     if (sel := next((s for s in stages if s["id"] == sid), None)) is not None:
         doc = _sdir(directory, sid) / STAGE_FILE
         sp = [
@@ -630,8 +627,7 @@ def _render_page(repo, directory, rev, query):
             if s["on_failure"] and s["on_failure"] not in {v for v, _ in ch}:
                 ch.append((s["on_failure"], f"{s['on_failure']}（无效）"))
             sp.append(form("stage", f'<div class="stage-head"><span class="step">{num}</span><a class="stage-link" href="?stage={quote(s["id"])}#edit">{esc(s["title"])}</a><span class="muted">插件 {len(plugins(directory, s["id"]))}</span></div><div class="fields">{fld("名称", inp("title", s["title"], 40, True))}{fld("失败回到", sel_el("on_failure", opts([(v, t, v == (s["on_failure"] or "")) for v, t in ch])))}{fld("简介", inp("summary", s["summary"], 160), "field wide")}{chk("enabled", "启用", s["enabled"])}{chk("confirm", "待确认", s["confirm"])}</div>{acts(btn("应用"))}', f'stage-form{"" if s["enabled"] else " off"}', f'stage-{s["id"]}', stage=s["id"], revision=rev))
-        sp += ['</section><section class="panel" id="routes"><h2>任务类型</h2>', *(form("route", f'<div class="fields">{fld("名称", inp("title", r["title"], 40, True))}{fld("适用请求", inp("summary", r["summary"], 160), "field wide")}</div>{checks(r["stages"])}{acts(btn("应用", "", "op", "update"), del_btn("删除"))}', "stage-form", f'route-{r["id"]}', route=r["id"], revision=rev) for r in routes)]
-        side = "".join(sp) + form("route", f'<div class="fields">{fld("新增名称", inp("title", mx=40, req=True))}{fld("适用请求", inp("summary", mx=160), "field wide")}</div>{checks([])}{acts(btn("新增", "secondary"))}', op="create", revision=rev) + "</section></div>"
+        side = "".join(sp + ['</section><section class="panel" id="routes"><h2>任务类型</h2>', *(rform(r) for r in routes), rform(), "</section></div>"])
     probs, (g_ok, _, g_rsn), msg, err = problems(directory), guard_state(repo), query.get("msg"), query.get("error")
     notices = ([f'<p class="flash {MSGS[msg][0]}" role="status">{esc(MSGS[msg][1])}</p>'] if msg in MSGS and not (msg == "invalid" and not probs) else []) + ([f'<p class="flash warn" role="alert">{esc(err)}</p>'] if err else []) + ([f'<p class="flash warn" role="alert">推送保护：{esc(g_rsn or "")}</p>'] if not g_ok else []) + ([f'<div class="problems" role="alert"><ul>{"".join(f"<li>{esc(p)}</li>" for p in probs)}</ul></div>'] if probs else [])
     return f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>devflow</title><style>{_rt(ASSETS / "page.css")}\n{p_css}</style></head><body><header class="top"><h1>开发流程</h1><p class="meta"><code>{esc(str(repo.top))}</code> · <code>{BRANCH_NAME}</code></p></header>{f"""<div class="notices">{"".join(notices)}</div>""" if notices else ""}<main class="layout"><section class="panel preview"><h2>流程预览</h2>{p_html}</section>{side}</main></body></html>'
@@ -673,7 +669,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if (routed := self._route()) is None:
             return
-        if routed[0] != "":
+        if routed[0]:
             return self._send(404, "not found")
         try:
             with self.server.repo.edit(), TemporaryDirectory(dir=self.server.repo.data_dir) as tmp:
@@ -755,9 +751,7 @@ def _dispatch(repo, args):
         return print(f"已初始化 {BRANCH_NAME}\n工作副本：{repo.workflow_dir}\n入口：{repo.entry_file}\n身份文件：{ident}（{'新建' if created else '沿用'}，请备份勿入库）\n推送保护：已安装（{rsn or hook}）") or 0
     if cmd == "save":
         st, found = save_workflow(repo)
-        if st == "invalid":
-            return print("未保存：\n" + "\n".join(f"- {p}" for p in found)) or 1
-        return print(f"已刷新 {repo.entry_file}。" if st == "unchanged" else f"已保存至 {BRANCH_NAME}。") or 0
+        return (print("未保存：\n" + "\n".join(f"- {p}" for p in found)) or 1) if st == "invalid" else (print(f"已刷新 {repo.entry_file}。" if st == "unchanged" else f"已保存至 {BRANCH_NAME}。") or 0)
     if cmd == "load":
         keys, parent = repo.keys(), repo.tip()
         if parent is None:
@@ -780,9 +774,7 @@ def _dispatch(repo, args):
             if pack(repo.workflow_dir) != prev:
                 raise DevflowError("工作副本有未保存修改，请 save 或加 --force。")
         st, found = _publish(repo, packed, keys, parent, prev, update_working=True)
-        if st == "invalid":
-            return print("未通过校验：\n" + "\n".join(f"- {p}" for p in found)) or 1
-        return print(f"已恢复 {args.rev}。") or 0
+        return (print("未通过校验：\n" + "\n".join(f"- {p}" for p in found)) or 1) if st == "invalid" else (print(f"已恢复 {args.rev}。") or 0)
     if cmd == "status":
         lines = [f"仓库：{repo.top}"]
         if repo.tip() is None:
@@ -806,10 +798,7 @@ def _dispatch(repo, args):
             files.update(dict.fromkeys(defs, "sync"))
             found += [f"默认说明文件指向工作树以外或 Git 内部路径 {p}。" for p in blocked if p not in files]
         ok_g, hook, rsn = guard_state(repo)
-        if not ok_g:
-            found.append(f"推送保护未安装：{rsn}")
-        if ip:
-            found.append(ip)
+        found += ([f"推送保护未安装：{rsn}"] if not ok_g else []) + ([ip] if ip else [])
         cnt, dt = repo.git("rev-list", "--count", BRANCH), repo.git("log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%d %H:%M", BRANCH)
         lines += [
             f"流程分支：{BRANCH_NAME}，{cnt} 版，{dt}", f"工作副本：{repo.workflow_dir}{wc}",
@@ -839,12 +828,9 @@ def _dispatch(repo, args):
         return 0
     if cmd == "guard":
         ok_g, hook, rsn = guard_install(repo)
-        print(f"推送保护：已安装（{hook}）" if ok_g else f"推送保护：未安装。{rsn}")
-        return int(not ok_g)
+        return print(f"推送保护：已安装（{hook}）" if ok_g else f"推送保护：未安装。{rsn}") or int(not ok_g)
     if cmd == "sync":
-        for p, chg in pointer_sync(repo, args.file):
-            print(f"{p}：{'已写入' if chg else '无变化'}。")
-        return 0
+        return print("\n".join(f"{p}：{'已写入' if chg else '无变化'}。" for p, chg in pointer_sync(repo, args.file))) or 0
     if cmd == "add-plugin":
         return print(f"已添加：{add_plugin(repo.workflow_dir, args.stage, args.template)}") or 0
     ed = args.editor[1:] if args.editor[:1] == ["--"] else args.editor

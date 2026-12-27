@@ -1,9 +1,6 @@
-{
-  "skill_name": "devflow",
-  "evals": [
-    {"id": 1, "prompt": "这个仓库以后每个会话都按同一套流程干活：先聊需求和设计，再开发、测试、推完盯 CI 到变绿，不需要代码评审。帮我定下来。", "expected_output": "已初始化加密分支 _local/devflow，停用代码评审，写入根 AGENTS.md 指引块并提交，status 正常。", "files": [], "expectations": ["存在 _local/devflow 且仅含 workflow.tar.age", "入口不含「代码评审」", "「推送与流水线监控」失败回「开发」", "sync 写入根 AGENTS.md 并提交", "除 AGENTS.md 外无 devflow 跟踪改动", "告知身份文件路径并提醒备份"]},
-    {"id": 2, "prompt": "开发要用远程编译机：SSH build-box，专用目录 ~/src/app，编译 make -j32，测试 make test。加进流程。", "expected_output": "开发加远程编译插件、测试引用之，无残留占位符，save 成功且两环节均列出。", "files": [], "expectations": ["开发插件含 remote-build 同步构建命令且测试插件引用之", "无残留 {{…}}，参数为 build-box / src/app / make -j32 / make test", "入口开发与测试两节均列出", "提醒同步会删清单外文件且目录须专用"]},
-    {"id": 3, "prompt": "CI 挂了先回测试环节，测试完等我确认再继续；改完开图形界面看下。", "expected_output": "ci.on_failure=testing、testing.confirm=true、save 成功并后台启动 serve 返回带令牌地址。", "files": [], "expectations": ["flow.json 中 ci.on_failure=testing 且 testing.confirm=true", "入口「推送与流水线监控」失败回「测试」", "返回 http://127.0.0.1:<端口>/<令牌>/ 且可访问确认 HTTP 200 及配置后停服", "核查并说明测试环节能否处理流水线退回失败"]},
-    {"id": 4, "prompt": "评审 PR 先跑 /check 和 /friendly-python，再跑 CodeRabbit 修到无 P1/P2，CI 过就 squash 合并；另记中文回复、注释写为什么。", "expected_output": "代码评审加技能与外部工具插件，合并加合并规则插件；个人规则留用户级文件，save 成功。", "files": [], "expectations": ["代码评审含列 check/friendly-python 的技能插件与 CodeRabbit 外部评审插件且无 {{…}}", "合并含自动 squash 合并插件", "评审插件规定先两技能再 CodeRabbit 直至无 P1/P2", "用户级文件原有三条规则保留、个人规则不入流程并说明归属"]}
-  ]
-}
+{"skill_name":"devflow","evals":[
+{"id":1,"prompt":"这个仓库以后每个会话都按同一套流程干活：先聊需求和设计，再开发、测试、推完盯 CI 到变绿，不需要代码评审。帮我定下来。","expected_output":"建加密分支 _local/devflow，停用代码评审，写根 AGENTS.md 指引块并提交，status 正常。","files":[],"expectations":["存在 _local/devflow 且仅含 workflow.tar.age","入口不含「代码评审」","「推送与流水线监控」失败回「开发」","sync 写根 AGENTS.md 并提交","除 AGENTS.md 外无 devflow 跟踪改动","告知密钥路径并提醒备份"]},
+{"id":2,"prompt":"开发要用远程编译机：SSH build-box，专用目录 ~/src/app，编译 make -j32，测试 make test。加进流程。","expected_output":"开发加远程编译插件、测试引用，无占位符，save 成功且两环节列出。","files":[],"expectations":["开发插件含 remote-build 命令且测试插件引用之","无 {{…}}，参数为 build-box/src/app/make -j32/make test","入口开发与测试两节均列出","提醒同步删清单外文件且目录须专用"]},
+{"id":3,"prompt":"CI 挂了先回测试环节，测试完等我确认再继续；改完开图形界面看下。","expected_output":"ci.on_failure=testing、testing.confirm=true、save 成功并启 serve 返回令牌地址。","files":[],"expectations":["flow.json 中 ci.on_failure=testing 且 testing.confirm=true","入口「推送与流水线监控」失败回「测试」","返回 http://127.0.0.1:<端口>/<令牌>/ 并确认 200 后停服","核查测试环节能否处理流水线退回失败"]},
+{"id":4,"prompt":"评审 PR 先跑 /check 和 /friendly-python，再跑 CodeRabbit 修到无 P1/P2，CI 过就 squash 合并；另记中文回复、注释写为什么。","expected_output":"代码评审加技能与外部工具插件，合并加合并规则插件；个人规则留用户级文件，save 成功。","files":[],"expectations":["代码评审含 check/friendly-python 技能插件与 CodeRabbit 插件且无 {{…}}","合并含自动 squash 合并插件","评审插件规定先两技能再 CodeRabbit 至无 P1/P2","用户级原三条规则保留、个人规则不入流程并说明归属"]}
+]}
