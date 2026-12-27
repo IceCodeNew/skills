@@ -15,36 +15,26 @@ import tempfile
 import unittest
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
-from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "devflow/scripts/devflow.py"
 BRANCH = "_local/devflow"
-STAGES = {
+TEMPLATE_STAGES = {
     "requirements": "需求澄清", "design": "方案设计", "review-input": "评审意见收集",
     "development": "开发", "testing": "测试", "review": "代码评审",
     "ci": "推送与流水线监控", "merge": "合并", "delivery": "交付",
 }
-FEATURE = {"id": "feature", "title": "新功能", "summary": "新增或修改功能", "stages": list(STAGES)}
+ALL_STAGES = list(TEMPLATE_STAGES)
+FEATURE = {"id": "feature", "title": "新功能", "summary": "新增或修改功能", "stages": ALL_STAGES}
 PR_REVIEW = {"id": "pr-review", "title": "评审已有 PR", "summary": "评审并修复已经提交的 PR", "stages": ["development", "testing", "ci", "delivery"]}
-rt = lambda p: p.read_text(encoding="utf-8")
-wt = lambda p, s: p.write_text(s, encoding="utf-8")
-unq = urllib.parse.unquote_plus
 
 
 def run(cwd, *args, env, check=True, input=None):
-    res = subprocess.run([str(a) for a in args], cwd=cwd, env=env, input=input, capture_output=True, timeout=10, check=False)
+    res = subprocess.run([str(a) for a in args], cwd=cwd, env=env, input=input, capture_output=True, timeout=10)
     if check and res.returncode != 0:
         raise AssertionError(f"{args} exited {res.returncode}\nstdout: {res.stdout.decode(errors='replace')}\nstderr: {res.stderr.decode(errors='replace')}")
     return res
-
-
-def write_exec(path: Path, text: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    wt(path, text)
-    path.chmod(0o755)
-    return path
 
 
 class Project:
@@ -52,53 +42,40 @@ class Project:
         self.base, self.path, self.remote = base, base / "project", base / "remote.git"
         home = base / "home"
         home.mkdir()
-        wt(home / ".gitconfig", "")
+        (home / ".gitconfig").write_text("", encoding="utf-8")
         self.identity = home / ".config/devflow/age-identity.txt"
-        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
+        self.env = {
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+            "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+        }
         run(base, "git", "init", "-q", "--bare", self.remote, env=self.env)
         run(base, "git", "init", "-q", "-b", "main", self.path, env=self.env)
-        for a in (("config", "user.name", "Test"), ("config", "user.email", "test@example.com")):
-            self.git(*a)
-        wt(self.path / "README.md", "demo\n")
-        self.commit("README.md", msg="init")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.com")
+        (self.path / "README.md").write_text("demo\n", encoding="utf-8")
+        self.git("add", "README.md")
+        self.git("commit", "-q", "-m", "init")
         self.git("remote", "add", "origin", self.remote)
 
-    def git(self, *args, check=True, input=None):
-        return run(self.path, "git", *args, env=self.env, check=check, input=input)
+    def git(self, *args, check=True):
+        return run(self.path, "git", *args, env=self.env, check=check)
 
-    def git_out(self, *args, input=None) -> str:
-        return self.git(*args, input=input).stdout.decode().strip()
-
-    def commit(self, *paths, msg="c"):
-        self.git("add", *paths)
-        self.git("commit", "-qm", msg)
-
-    def devflow(self, *args, check=True, cwd=None, cli=CLI):
-        return run(cwd or self.path, sys.executable, cli, *args, env=self.env, check=check)
+    def devflow(self, *args, check=True):
+        return run(self.path, sys.executable, CLI, *args, env=self.env, check=check)
 
     def init(self, check=True):
         return self.devflow("init", check=check)
 
-    def status(self, cwd=None) -> str:
-        return self.devflow("status", cwd=cwd).stdout.decode()
-
-    def tip(self, ref=BRANCH) -> str:
-        return self.git_out("rev-parse", ref)
-
-    def wt_add(self, name: str, repo: Path | None = None, *extra) -> Path:
-        linked = self.base / name
-        self.git(*((("-C", repo) if repo else ()) + ("worktree", "add", "-q", "--detach", linked, *extra)))
-        return linked
+    def status(self) -> str:
+        return self.devflow("status").stdout.decode()
 
     @property
     def workflow(self) -> Path:
         return self.path / ".git/devflow/workflow"
 
-    def stage_md(self, sid="testing") -> Path:
-        return self.workflow / "stages" / sid / "STAGE.md"
-
     def entry(self) -> str:
-        return rt(self.path / ".git/devflow/AGENTS.md")
+        return (self.path / ".git/devflow/AGENTS.md").read_text(encoding="utf-8")
 
     def entry_section(self, title: str) -> str:
         for s in re.split(r"^## ", self.entry(), flags=re.MULTILINE):
@@ -106,71 +83,68 @@ class Project:
                 return s
         raise AssertionError(f"no section for {title} in:\n{self.entry()}")
 
-    def stage_doc(self, title: str) -> Path:
-        return Path(re.search(r"说明文件：`([^`]+)`", self.entry_section(title))[1])
-
     def snapshot_count(self) -> int:
-        return int(self.git_out("rev-list", "--count", BRANCH))
+        return int(self.git("rev-list", "--count", BRANCH).stdout)
 
     def decrypted_snapshot(self, rev: str = BRANCH) -> tarfile.TarFile:
         blob = self.git("cat-file", "blob", f"{rev}:workflow.tar.age").stdout
-        return tarfile.open(fileobj=io.BytesIO(run(self.path, "age", "--decrypt", "--identity", self.identity, env=self.env, input=blob).stdout))
+        plain = run(self.path, "age", "--decrypt", "--identity", self.identity, env=self.env, input=blob).stdout
+        return tarfile.open(fileobj=io.BytesIO(plain))
 
     def edit_flow(self, fn):
         path = self.workflow / "flow.json"
-        data = json.loads(rt(path))
+        data = json.loads(path.read_text(encoding="utf-8"))
         fn(data)
-        wt(path, json.dumps(data, ensure_ascii=False))
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         return data
-
-    @contextmanager
-    def lock_ref(self):
-        lock = self.path / ".git/refs/heads/_local/devflow.lock"
-        lock.touch()
-        try:
-            yield
-        finally:
-            lock.unlink(missing_ok=True)
 
 
 class Server:
     def __init__(self, project: Project):
-        self.process = subprocess.Popen([sys.executable, str(CLI), "serve", "--port", "0"], cwd=project.path, env=project.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, text=True, encoding="utf-8")
+        self.process = subprocess.Popen(
+            [sys.executable, str(CLI), "serve", "--port", "0"],
+            cwd=project.path, env=project.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=True, text=True, encoding="utf-8",
+        )
         with ThreadPoolExecutor(max_workers=1) as reader:
             try:
                 line = reader.submit(self.process.stdout.readline).result(timeout=10)
             except TimeoutError:
                 self.process.kill()
                 line = "startup timeout"
-        if not (m := re.search(r"http://127\.0\.0\.1:(\d+)(/\S+/)", line)):
+        match = re.search(r"http://127\.0\.0\.1:(\d+)(/\S+/)", line)
+        if not match:
             self.process.kill()
             raise AssertionError(f"no URL in {line!r}: {self.process.communicate(timeout=10)[1]}")
-        self.port, self.prefix = int(m[1]), m[2]
+        self.port, self.prefix = int(match[1]), match[2]
 
     def request(self, method, path, form=None, host=None, origin=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
-        hdrs = {**({"Origin": origin} if origin is not None else {}), **({"Host": host} if host is not None else {})}
+        headers = {**({"Origin": origin} if origin is not None else {}), **({"Host": host} if host is not None else {})}
         body = None
         if form is not None:
-            body, hdrs["Content-Type"] = urllib.parse.urlencode(form, doseq=True), "application/x-www-form-urlencoded"
-        conn.request(method, path, body=body, headers=hdrs)
+            body = urllib.parse.urlencode(form, doseq=True)
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        conn.request(method, path, body=body, headers=headers)
         res = conn.getresponse()
         text = res.read().decode()
         conn.close()
         return res.status, dict(res.getheaders()), text
 
     def page(self, query=""):
-        st, hdrs, text = self.request("GET", self.prefix + query)
-        if st != 200:
-            raise AssertionError(f"GET returned {st}: {text}")
-        return hdrs, text
+        status, headers, text = self.request("GET", self.prefix + query)
+        if status != 200:
+            raise AssertionError(f"GET returned {status}: {text}")
+        return headers, text
 
-    def post(self, action, form, opened=None):
-        rev = re.search(r'name="revision" value="([^"]*)"', opened or self.page()[1])[1]
-        st, hdrs, text = self.request("POST", self.prefix + action, {**form, "revision": rev})
-        if st != 303:
-            raise AssertionError(f"POST {action} returned {st}: {text}")
-        return hdrs["Location"]
+    def post(self, action, form, opened_page=None):
+        if opened_page is None:
+            _, opened_page = self.page()
+        rev = re.search(r'name="revision" value="([^"]*)"', opened_page)[1]
+        status, headers, text = self.request("POST", self.prefix + action, {**form, "revision": rev})
+        if status != 303:
+            raise AssertionError(f"POST {action} returned {status}: {text}")
+        return headers["Location"]
 
     def close(self):
         self.process.terminate()
@@ -183,552 +157,692 @@ class Server:
 
 class TestCase(unittest.TestCase):
     def setUp(self):
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        self.p = Project(Path(d.name))
-
-    def fail_df(self, *args, **kw):
-        res = self.p.devflow(*args, check=False, **kw)
-        self.assertNotEqual(res.returncode, 0)
-        return res
-
-    def fail_git(self, *args):
-        res = self.p.git(*args, check=False)
-        self.assertNotEqual(res.returncode, 0)
-        return res
-
-    def assert_ins(self, text, *needles):
-        for n in needles:
-            self.assertIn(n, text)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.project = Project(Path(directory.name))
 
 
 class InitTest(TestCase):
     def test_init_creates_encrypted_snapshot_entry_and_neutral_metadata(self):
-        self.p.env["TZ"] = "Asia/Kolkata"
-        head = self.p.git("rev-parse", "HEAD").stdout
-        self.assertIn(str(self.p.identity), self.p.init().stdout.decode())
-        self.assertEqual(self.p.git_out("ls-tree", "--name-only", BRANCH).split(), ["workflow.tar.age"])
-        blob = self.p.git("cat-file", "blob", f"{BRANCH}:workflow.tar.age").stdout
-        self.assertTrue(blob.startswith(b"age-encryption.org/v1") and "需求澄清".encode() not in blob)
-        self.assertTrue({"flow.json", "stages/development/STAGE.md"}.issubset(self.p.decrypted_snapshot().getnames()))
-        self.assertEqual((self.p.git("rev-parse", "HEAD").stdout, self.p.git("branch", "--show-current").stdout, self.p.git("status", "--porcelain").stdout), (head, b"main\n", b""))
-        self.assertRegex(self.p.git("log", "-1", "--format=%an <%ae> %cn <%ce> %ad %cd", "--date=raw", BRANCH).stdout.decode(), r"^devflow <devflow@localhost> devflow <devflow@localhost> \d+ \+0000 \d+ \+0000\n$")
+        self.project.env["TZ"] = "Asia/Kolkata"
+        head = self.project.git("rev-parse", "HEAD").stdout
+        out = self.project.init().stdout.decode()
+        self.assertIn(str(self.project.identity), out)
+        self.assertEqual(self.project.git("ls-tree", "--name-only", BRANCH).stdout.decode().split(), ["workflow.tar.age"])
+        blob = self.project.git("cat-file", "blob", f"{BRANCH}:workflow.tar.age").stdout
+        self.assertTrue(blob.startswith(b"age-encryption.org/v1"))
+        self.assertNotIn("需求澄清".encode(), blob)
+        names = self.project.decrypted_snapshot().getnames()
+        self.assertTrue({"flow.json", "stages/development/STAGE.md"}.issubset(names))
+        self.assertEqual(self.project.git("rev-parse", "HEAD").stdout, head)
+        self.assertEqual(self.project.git("branch", "--show-current").stdout, b"main\n")
+        self.assertEqual(self.project.git("status", "--porcelain").stdout, b"")
+        log = self.project.git("log", "-1", "--format=%an <%ae> %cn <%ce> %ad %cd", "--date=raw", BRANCH).stdout.decode()
+        self.assertRegex(log, r"^devflow <devflow@localhost> devflow <devflow@localhost> \d+ \+0000 \d+ \+0000\n$")
         for name in ("hooks/pre-push", "devflow/pre-push-guard"):
-            h = (self.p.path / ".git" / name).read_bytes()
-            self.assertTrue(h.startswith(b"#!/bin/sh\n") and b"\r" not in h)
-        self.fail_df("init", "--identity", self.p.identity)
-        self.assertEqual(self.p.snapshot_count(), 1)
+            hook = (self.project.path / ".git" / name).read_bytes()
+            self.assertTrue(hook.startswith(b"#!/bin/sh\n") and b"\r" not in hook)
+        self.assertNotEqual(self.project.devflow("init", "--identity", self.project.identity, check=False).returncode, 0)
+        self.assertEqual(self.project.snapshot_count(), 1)
 
     def test_init_renders_portable_entry_routes_and_delegation(self):
-        self.p.init()
-        entry = self.p.entry()
-        self.assertEqual(re.findall(r"^## \d+\. (.+)$", entry, re.MULTILINE), list(STAGES.values()))
+        self.project.init()
+        entry = self.project.entry()
+        self.assertEqual(re.findall(r"^## \d+\. (.+)$", entry, re.MULTILINE), list(TEMPLATE_STAGES.values()))
         self.assertRegex(entry, r"\| 评审并修复已有 PR \| [^|]+ \| 评审意见收集 → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 合并 → 交付 \|")
         self.assertRegex(entry, r"\| 只评审，不修改 \| [^|]+ \| 评审意见收集 → 交付 \|")
-        self.assertIn("未通过时：回到「开发」", self.p.entry_section("推送与流水线监控"))
-        self.assert_ins(entry, f"{shlex.quote(str(CLI))} edit --", f"{shlex.quote(str(CLI))} save", "已有授权", f"在委派内容中写明本文件的路径 `{self.p.path / '.git/devflow/AGENTS.md'}`", "创建子任务", "查询状态", "获取结果", "取消任务", "当前会话完成")
+        self.assertIn("未通过时：回到「开发」", self.project.entry_section("推送与流水线监控"))
+        self.assertIn(f"{shlex.quote(str(CLI))} edit --", entry)
+        self.assertIn(f"{shlex.quote(str(CLI))} save", entry)
+        self.assertIn("## flow.json", Path(re.search(r"格式和校验规则见 `([^`]+)`", entry)[1]).read_text(encoding="utf-8"))
+        self.assertIn("已有授权", entry)
         self.assertNotIn("用户已经同意", entry)
-        self.assertIn("## flow.json", rt(Path(re.search(r"格式和校验规则见 `([^`]+)`", entry)[1])))
+        self.assertIn(f"在委派内容中写明本文件的路径 `{self.project.path / '.git/devflow/AGENTS.md'}`", entry)
+        for op in ("创建子任务", "查询状态", "获取结果", "取消任务", "当前会话完成"):
+            self.assertIn(op, entry)
         for title in ("开发", "测试", "代码评审", "推送与流水线监控", "合并"):
-            self.assertNotRegex(self.p.entry_section(title) + rt(self.p.stage_doc(title)), r"noreply|提交邮箱|提交身份|每个提交|先写测试|P1|squash|GitHub")
+            sec = self.project.entry_section(title)
+            doc = Path(re.search(r"说明文件：`([^`]+)`", sec)[1]).read_text(encoding="utf-8")
+            self.assertNotRegex(sec + doc, r"noreply|提交邮箱|提交身份|每个提交|先写测试|P1|squash|GitHub")
 
     def test_init_rejects_missing_git_and_keys_inside_repositories(self):
-        self.p.git("config", "--global", "safe.bareRepository", "explicit")
-        linked = self.p.wt_add("linked")
-        for key in (self.p.remote / "secret.txt", linked / "private/key.txt"):
-            self.fail_df("init", "--identity", key)
+        self.project.git("config", "--global", "safe.bareRepository", "explicit")
+        linked = self.project.base / "linked"
+        self.project.git("worktree", "add", "-q", "--detach", linked)
+        for key in (self.project.remote / "secret.txt", linked / "private/key.txt"):
+            res = self.project.devflow("init", "--identity", key, check=False)
+            self.assertNotEqual(res.returncode, 0)
             self.assertFalse(key.exists())
-        self.assertEqual(self.p.git("branch", "--list", BRANCH).stdout, b"")
-        self.p.env["PATH"] = str(self.p.base / "empty")
-        err = self.fail_df("status").stderr.decode()
-        self.assertTrue("PATH" in err and "Traceback" not in err)
+        self.assertEqual(self.project.git("branch", "--list", BRANCH).stdout, b"")
+        self.project.env["PATH"] = str(self.project.base / "empty")
+        res = self.project.devflow("status", check=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("PATH", res.stderr.decode())
+        self.assertNotIn("Traceback", res.stderr.decode())
 
     def test_git_overrides_do_not_redirect_initialization_to_another_repository(self):
-        other = self.p.base / "other"
-        self.p.git("init", "-q", other)
+        other = self.project.base / "other"
+        self.project.git("init", "-q", other)
         foreign = other / ".git"
-        cfg = (foreign / "config").read_bytes()
-        self.p.env.update(GIT_DIR=str(foreign), GIT_WORK_TREE=str(other), GIT_COMMON_DIR=str(foreign), GIT_OBJECT_DIRECTORY=str(foreign / "objects"), GIT_INDEX_FILE=str(foreign / "index"))
-        self.p.init()
-        self.p.devflow("save")
-        self.assertTrue((foreign / "config").read_bytes() == cfg and not (foreign / "devflow").exists() and "与流程分支一致" in self.p.status())
+        config = (foreign / "config").read_bytes()
+        self.project.env.update(
+            GIT_DIR=str(foreign), GIT_WORK_TREE=str(other), GIT_COMMON_DIR=str(foreign),
+            GIT_OBJECT_DIRECTORY=str(foreign / "objects"), GIT_INDEX_FILE=str(foreign / "index"),
+        )
+        self.project.init()
+        self.project.devflow("save")
+        self.assertEqual((foreign / "config").read_bytes(), config)
+        self.assertFalse((foreign / "devflow").exists())
+        self.assertIn("与流程分支一致", self.project.status())
 
     @unittest.skipUnless(os.name == "posix", "requires byte paths")
     def test_non_utf8_worktree_and_identity_paths_survive_round_trip(self):
-        linked = self.p.wt_add(os.fsdecode(b"linked-\xff"))
-        self.assertIn(os.fsencode(linked), self.p.devflow("status", cwd=linked).stdout)
-        self.p.devflow("init", "--identity", self.p.base / os.fsdecode(b"key-\xff"))
-        self.p.devflow("save")
-        self.assertEqual(self.p.snapshot_count(), 1)
+        linked = self.project.base / os.fsdecode(b"linked-\xff")
+        self.project.git("worktree", "add", "-q", "--detach", linked)
+        self.assertIn(os.fsencode(linked), run(linked, sys.executable, CLI, "status", env=self.project.env).stdout)
+        key = self.project.base / os.fsdecode(b"key-\xff")
+        self.project.devflow("init", "--identity", key)
+        self.project.devflow("save")
+        self.assertEqual(self.project.snapshot_count(), 1)
 
     def test_initialization_can_retry_after_a_template_read_error(self):
-        inst = self.p.base / "devflow"
-        run(self.p.base, "cp", "-r", ROOT / "devflow", inst, env=self.p.env)
-        (inst / "assets/template/stages/broken.md").symlink_to(self.p.base / "missing")
-        self.fail_df("init", cli=inst / "scripts/devflow.py")
-        self.assertFalse(self.p.workflow.exists())
-        self.p.init()
-        self.assertEqual(self.p.snapshot_count(), 1)
+        installed = self.project.base / "devflow"
+        run(self.project.base, "cp", "-r", ROOT / "devflow", installed, env=self.project.env)
+        (installed / "assets/template/stages/broken.md").symlink_to(self.project.base / "missing")
+        res = run(self.project.path, sys.executable, installed / "scripts/devflow.py", "init", env=self.project.env, check=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertFalse(self.project.workflow.exists())
+        self.project.init()
+        self.assertEqual(self.project.snapshot_count(), 1)
 
 
 class PushGuardTest(TestCase):
     def setUp(self):
         super().setUp()
-        self.p.init()
+        self.project.init()
 
     def remote_refs(self) -> str:
-        return self.p.git("ls-remote", "origin").stdout.decode()
+        return self.project.git("ls-remote", "origin").stdout.decode()
 
     def test_guard_blocks_all_private_push_vectors_and_allows_project_branches(self):
-        tip = self.p.tip()
-        self.p.git("tag", "-a", "leak", "-m", "leak", BRANCH)
-        child = self.p.git_out("commit-tree", f"{BRANCH}^{{tree}}", "-p", BRANCH, "-m", "child")
-        merge = self.p.git_out("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", BRANCH, "-m", "merge")
-        self.p.git("replace", "--graft", merge, "HEAD")
+        tip = self.project.git("rev-parse", BRANCH).stdout.decode().strip()
+        self.project.git("tag", "-a", "leak", "-m", "leak", BRANCH)
+        child = self.project.git("commit-tree", f"{BRANCH}^{{tree}}", "-p", BRANCH, "-m", "child").stdout.decode().strip()
+        merge = self.project.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", BRANCH, "-m", "merge").stdout.decode().strip()
+        self.project.git("replace", "--graft", merge, "HEAD")
         for refspec in ("--all", f"{BRANCH}:refs/heads/backup", f"{tip}:refs/heads/copy", "leak", f"{child}:refs/heads/child", f"{merge}:refs/heads/merged"):
             with self.subTest(refspec=refspec):
-                self.fail_git("push", "origin", refspec)
+                self.assertNotEqual(self.project.git("push", "origin", refspec, check=False).returncode, 0)
         self.assertEqual(self.remote_refs(), "")
-        self.p.git("push", "origin", "main")
+        self.project.git("push", "origin", "main")
         self.assertIn("refs/heads/main", self.remote_refs())
 
     def test_guard_blocks_copied_ciphertext_and_damaged_private_refs(self):
-        (self.p.path / "archive.bin").write_bytes(self.p.git("show", f"{BRANCH}:workflow.tar.age").stdout)
-        self.p.commit("archive.bin", msg="Copy")
-        self.p.git("rm", "-q", "archive.bin")
-        self.p.git("commit", "-qm", "Remove")
-        self.fail_git("push", "origin", "main")
-        self.p.git("reset", "--hard", "HEAD~2")
-        self.p.git("tag", "archive", BRANCH)
-        wt(self.p.path / ".git/refs/heads/_local/devflow", "broken\n")
-        self.fail_git("push", "origin", "archive")
+        blob = self.project.git("show", f"{BRANCH}:workflow.tar.age").stdout
+        (self.project.path / "archive.bin").write_bytes(blob)
+        self.project.git("add", "archive.bin")
+        self.project.git("commit", "-qm", "Copy")
+        self.project.git("rm", "-q", "archive.bin")
+        self.project.git("commit", "-qm", "Remove")
+        self.assertNotEqual(self.project.git("push", "origin", "main", check=False).returncode, 0)
+        self.project.git("reset", "--hard", "HEAD~2")
+        self.project.git("tag", "archive", BRANCH)
+        (self.project.path / ".git/refs/heads/_local/devflow").write_text("broken\n", encoding="utf-8")
+        self.assertNotEqual(self.project.git("push", "origin", "archive", check=False).returncode, 0)
         self.assertEqual(self.remote_refs(), "")
 
     def test_unreadable_snapshot_history_blocks_normal_pushes(self):
-        tip = self.p.tip()
-        (self.p.path / ".git/objects" / tip[:2] / tip[2:]).rename(self.p.base / "missing-obj")
-        self.fail_git("push", "origin", "main")
+        tip = self.project.git("rev-parse", BRANCH).stdout.decode().strip()
+        (self.project.path / ".git/objects" / tip[:2] / tip[2:]).rename(self.project.base / "missing-obj")
+        self.assertNotEqual(self.project.git("push", "origin", "main", check=False).returncode, 0)
         self.assertEqual(self.remote_refs(), "")
 
     def test_guard_detects_tampered_nonexecutable_and_worktree_hooks(self):
-        hook = self.p.path / ".git/hooks/pre-push"
-        wt(hook, "#!/bin/sh\n# devflow pre-push guard\nexit 0\n")
-        self.assertIn("推送保护：未安装", self.p.status())
-        self.p.devflow("guard")
+        hook = self.project.path / ".git/hooks/pre-push"
+        hook.write_text("#!/bin/sh\n# devflow pre-push guard\nexit 0\n", encoding="utf-8")
+        self.assertIn("推送保护：未安装", self.project.status())
+        self.project.devflow("guard")
         hook.chmod(0o644)
-        self.assertIn("推送保护：未安装", self.p.status())
-        self.p.devflow("guard")
-        self.p.git("config", "extensions.worktreeConfig", "true")
-        linked = self.p.wt_add("linked")
-        self.p.git("-C", linked, "config", "--worktree", "core.hooksPath", ".hooks")
-        self.assertIn("推送保护：未安装", self.p.status())
-        self.p.git("-C", linked, "config", "--worktree", "--unset", "core.hooksPath")
-        self.assertIn("推送保护：已安装", self.p.status())
+        self.assertIn("推送保护：未安装", self.project.status())
+        self.project.devflow("guard")
+        self.project.git("config", "extensions.worktreeConfig", "true")
+        linked = self.project.base / "linked"
+        self.project.git("worktree", "add", "-q", "--detach", linked)
+        self.project.git("-C", linked, "config", "--worktree", "core.hooksPath", ".hooks")
+        self.assertIn("推送保护：未安装", self.project.status())
+        self.project.git("-C", linked, "config", "--worktree", "--unset", "core.hooksPath")
+        self.assertIn("推送保护：已安装", self.project.status())
 
 
 class HookIntegrationTest(TestCase):
-    def _install_external(self, orig_src, dispatch='exec "$(dirname "$0")/pre-push.original" "$@"\n'):
-        self.p.git("config", "core.hooksPath", ".hooks")
-        hook = self.p.path / ".hooks/pre-push"
-        write_exec(hook.with_name("pre-push.original"), orig_src)
-        return write_exec(hook, rt(ROOT / "devflow/assets/pre-push-wrapper") + dispatch)
+    def _install_external(self, original_script, dispatch='exec "$(dirname "$0")/pre-push.original" "$@"\n'):
+        self.project.git("config", "core.hooksPath", ".hooks")
+        hook = self.project.path / ".hooks/pre-push"
+        hook.parent.mkdir(exist_ok=True)
+        orig = hook.with_name("pre-push.original")
+        orig.write_text(original_script, encoding="utf-8")
+        orig.chmod(0o755)
+        hook.write_text((ROOT / "devflow/assets/pre-push-wrapper").read_text(encoding="utf-8") + dispatch, encoding="utf-8")
+        hook.chmod(0o755)
+        return hook
 
     def test_unprotected_external_hooks_block_init_across_worktrees_and_overrides(self):
-        self.p.git("config", "core.hooksPath", ".husky")
-        self.p.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(self.p.path / ".git/hooks"))
-        self.fail_df("init")
-        self.assertTrue(self.p.git("branch", "--list", BRANCH).stdout == b"" and (self.p.path / ".git/devflow/pre-push-guard").is_file())
-        self.assertRegex(self.p.status(), r"问题：\n(- .*\n)*- 推送保护未安装")
-        self.p.git("config", "--unset", "core.hooksPath")
-        self.p.git("push", "origin", "main")
-        self.p.git("-C", self.p.remote, "config", "core.hooksPath", ".hooks")
-        linked = self.p.wt_add("linked", self.p.remote, "main")
-        write_exec(linked / ".hooks/pre-push", rt(ROOT / "devflow/assets/pre-push-wrapper"))
-        self.fail_df("init", cwd=linked)
+        self.project.git("config", "core.hooksPath", ".husky")
+        self.project.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(self.project.path / ".git/hooks"))
+        res = self.project.init(check=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(self.project.git("branch", "--list", BRANCH).stdout, b"")
+        self.assertTrue((self.project.path / ".git/devflow/pre-push-guard").is_file())
+        self.assertRegex(self.project.status(), r"问题：\n(- .*\n)*- 推送保护未安装")
+        # Bare repo with linked worktree must also be protected.
+        self.project.git("config", "--unset", "core.hooksPath")
+        self.project.git("push", "origin", "main")
+        self.project.git("-C", self.project.remote, "config", "core.hooksPath", ".hooks")
+        linked = self.project.base / "linked"
+        self.project.git("-C", self.project.remote, "worktree", "add", "--detach", linked, "main")
+        h = linked / ".hooks/pre-push"
+        h.parent.mkdir()
+        h.write_bytes((ROOT / "devflow/assets/pre-push-wrapper").read_bytes())
+        h.chmod(0o755)
+        self.assertNotEqual(run(linked, sys.executable, CLI, "init", env=self.project.env, check=False).returncode, 0)
 
     def test_external_wrapper_allows_pre_init_pushes_preserves_stdin_and_guards_private_ref(self):
         self._install_external("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n(Path.home() / 'refs').write_bytes(sys.stdin.buffer.read())\n")
-        self.p.git("push", "origin", "main")
-        self.assertIn("refs/heads/main", rt(self.p.base / "home/refs"))
-        self.p.init()
-        self.assertIn("外部管理", self.p.status())
-        self.assertIn("devflow：已拒绝推送", self.fail_git("push", "origin", BRANCH).stderr.decode())
+        self.project.git("push", "origin", "main")
+        self.assertIn("refs/heads/main", (self.project.base / "home/refs").read_text(encoding="utf-8"))
+        self.project.init()
+        self.assertIn("外部管理", self.project.status())
+        rejected = self.project.git("push", "origin", BRANCH, check=False)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("devflow：已拒绝推送", rejected.stderr.decode())
 
     def test_external_and_chained_hooks_preserve_basename_and_refuse_unsafe_links(self):
-        dispatch = rt(ROOT / "devflow/references/hooks.md").split("```sh\n", 1)[1].split("```", 1)[0]
+        guide = (ROOT / "devflow/references/hooks.md").read_text(encoding="utf-8")
+        dispatch = guide.split("```sh\n", 1)[1].split("```", 1)[0]
         self._install_external('#!/bin/sh\n[ "$(basename "$0")" = pre-push ] || exit 0\necho dispatched >&2\nexit 1\n', dispatch)
-        self.p.init()
-        self.assertIn(b"dispatched", self.fail_git("push", "origin", "main").stderr)
+        self.project.init()
+        self.assertIn(b"dispatched", self.project.git("push", "origin", "main", check=False).stderr)
 
     def test_existing_local_hook_chaining_and_safety(self):
-        hooks = self.p.path / ".git/hooks"
+        hooks = self.project.path / ".git/hooks"
         hooks.mkdir(exist_ok=True)
-        hook, outside = hooks / "pre-push", self.p.base / "outside"
+        hook, outside = hooks / "pre-push", self.project.base / "outside"
         hook.symlink_to(outside)
-        self.fail_df("init")
+        self.assertNotEqual(self.project.init(check=False).returncode, 0)
         self.assertFalse(outside.exists())
         hook.unlink()
-        write_exec(hook, "#!/bin/sh\necho original >&2\nexit 1\n")
+        hook.write_text("#!/bin/sh\necho original >&2\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
         chained = hook.with_name("pre-push.devflow-chained")
-        chained.symlink_to(self.p.base / "missing")
-        self.fail_df("init")
+        chained.symlink_to(self.project.base / "missing")
+        self.assertNotEqual(self.project.init(check=False).returncode, 0)
         chained.unlink()
-        wt(hook.with_name("policy"), "blocked by policy")
-        write_exec(hook, '#!/bin/sh\n[ "$(basename "$0")" = pre-push ] || exit 0\ncat "$(dirname "$0")/policy" >&2\nexit 1\n')
-        self.p.init()
-        self.p.devflow("guard")
-        self.assertIn(b"blocked by policy", self.fail_git("push", "origin", "main").stderr)
+        hook.with_name("policy").write_text("blocked by policy", encoding="utf-8")
+        hook.write_text('#!/bin/sh\n[ "$(basename "$0")" = pre-push ] || exit 0\ncat "$(dirname "$0")/policy" >&2\nexit 1\n', encoding="utf-8")
+        self.project.init()
+        self.project.devflow("guard")
+        self.assertIn(b"blocked by policy", self.project.git("push", "origin", "main", check=False).stderr)
 
 
 class WorkflowLifecycleTest(TestCase):
     def setUp(self):
         super().setUp()
-        self.p.init()
+        self.project.init()
 
     def test_task_types_disambiguate_titles_and_render_recovery_paths(self):
         merge_only = {"id": "merge", "title": "只合并", "summary": "合并\nPR", "stages": ["ci", "delivery"]}
-        self.p.edit_flow(lambda d: ([s.update(title="检查") for s in d["stages"] if s["id"] in ("testing", "review")], [s.update(title="检查（testing）") for s in d["stages"] if s["id"] == "ci"], d.update(routes=[FEATURE, dict(PR_REVIEW, title=FEATURE["title"]), merge_only])))
-        self.p.devflow("save")
-        entry = self.p.entry()
-        heads = re.findall(r"^## \d+\. (.+)$", entry, re.MULTILINE)
-        self.assertEqual(len(heads), len(set(heads)))
-        self.assert_ins(entry, "| 只合并 | 合并 PR |", "回退期间按失败环节指定的路径执行")
-        self.assertIn("「新功能（pr-review）」", self.p.entry_section("检查（testing）（testing）"))
-        self.assertIn("「只合并」依次重新经过", self.p.entry_section("检查（testing）"))
-        self.p.edit_flow(lambda d: d.update(routes=[PR_REVIEW]))
-        self.assertIn("不属于任何任务类型", self.fail_df("save").stdout.decode())
+        self.project.edit_flow(lambda d: (
+            [s.update(title="检查") for s in d["stages"] if s["id"] in ("testing", "review")],
+            [s.update(title="检查（testing）") for s in d["stages"] if s["id"] == "ci"],
+            d.update(routes=[FEATURE, dict(PR_REVIEW, title=FEATURE["title"]), merge_only]),
+        ))
+        self.project.devflow("save")
+        entry = self.project.entry()
+        headings = re.findall(r"^## \d+\. (.+)$", entry, re.MULTILINE)
+        self.assertEqual(len(headings), len(set(headings)))
+        self.assertIn("| 只合并 | 合并 PR |", entry)
+        self.assertIn("「新功能（pr-review）」", self.project.entry_section("检查（testing）（testing）"))
+        self.assertIn("回退期间按失败环节指定的路径执行", entry)
+        self.assertIn("「只合并」依次重新经过", self.project.entry_section("检查（testing）"))
+        self.project.edit_flow(lambda d: d.update(routes=[PR_REVIEW]))
+        res = self.project.devflow("save", check=False)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("不属于任何任务类型", res.stdout.decode())
 
     def test_save_validation_atomicity_and_published_retirement(self):
-        old_doc, plugins = self.p.stage_doc("测试"), self.p.workflow / "stages/testing/plugins"
+        old_doc = Path(re.search(r"说明文件：`([^`]+)`", self.project.entry_section("测试"))[1])
+        plugins = self.project.workflow / "stages/testing/plugins"
         plugins.mkdir(exist_ok=True)
-        wt(plugins / "checks.md", "Intro\n\n# Later\n")
-        wt(plugins / "db.md", "# 测试数据库\n使用本地数据库。\n")
-        self.p.devflow("save")
-        self.assertTrue(not old_doc.exists() and self.p.snapshot_count() == 2)
-        self.p.devflow("save")
-        self.assertEqual(self.p.snapshot_count(), 2)
-        sec = self.p.entry_section("测试")
-        self.assertIn("checks.md`：checks", sec)
-        pub_db = Path(re.search(r"`([^`]+/db.md)`", sec)[1])
-        wt(plugins / "db.md", '# DB\n{{示例 {"k": "v"} }}\n')
-        self.fail_df("save")
-        self.assertEqual(rt(pub_db), "# 测试数据库\n使用本地数据库。\n")
+        (plugins / "checks.md").write_text("Intro\n\n# Later\n", encoding="utf-8")
+        (plugins / "db.md").write_text("# 测试数据库\n使用本地数据库。\n", encoding="utf-8")
+        self.project.devflow("save")
+        self.assertFalse(old_doc.exists())
+        self.assertEqual(self.project.snapshot_count(), 2)
+        self.project.devflow("save")
+        self.assertEqual(self.project.snapshot_count(), 2)
+        section = self.project.entry_section("测试")
+        self.assertIn("checks.md`：checks", section)
+        published_db = Path(re.search(r"`([^`]+/db.md)`", section)[1])
+
+        # Rejected placeholder / schema / failure-target edits preserve active published instructions.
+        (plugins / "db.md").write_text('# DB\n{{示例 {"k": "v"} }}\n', encoding="utf-8")
+        self.assertNotEqual(self.project.devflow("save", check=False).returncode, 0)
+        self.assertEqual(published_db.read_text(encoding="utf-8"), "# 测试数据库\n使用本地数据库。\n")
         (plugins / "db.md").unlink()
-        self.assertTrue(pub_db.is_file())
-        self.p.edit_flow(lambda d: d["stages"][0].pop("on_failure"))
-        self.assertIn("on_failure", self.fail_df("save").stdout.decode())
-        self.p.devflow("load", "--force")
-        fp = self.p.workflow / "flow.json"
-        wt(fp, rt(fp).replace('"on_failure": "development"', '"on_failure": "delivery"', 1))
-        self.fail_df("save")
+        self.assertTrue(published_db.is_file())
+        self.project.edit_flow(lambda d: d["stages"][0].pop("on_failure"))
+        self.assertIn("on_failure", self.project.devflow("save", check=False).stdout.decode())
+        self.project.devflow("load", "--force")
+        flow_path = self.project.workflow / "flow.json"
+        flow_path.write_text(flow_path.read_text(encoding="utf-8").replace('"on_failure": "development"', '"on_failure": "delivery"', 1), encoding="utf-8")
+        self.assertNotEqual(self.project.devflow("save", check=False).returncode, 0)
 
     def test_save_rolls_back_on_ref_lock_entry_error_or_mismatched_recipient(self):
-        wt(self.p.stage_md(), "# Valid\n")
-        prev_entry, orig_tip, orig_rec = self.p.entry(), self.p.git("rev-parse", BRANCH).stdout, self.p.git_out("config", "devflow.recipient")
-        other = self.p.base / "other.key"
-        run(self.p.path, "age-keygen", "-o", other, env=self.p.env)
-        self.p.git("config", "devflow.recipient", run(self.p.path, "age-keygen", "-y", other, env=self.p.env).stdout.decode().strip())
-        self.assertIn("devflow.recipient", self.fail_df("save").stderr.decode())
-        self.p.git("config", "devflow.recipient", orig_rec)
-        with self.p.lock_ref():
-            self.assertIn("update-ref", self.fail_df("save").stderr.decode())
-            self.assertEqual(self.p.entry(), prev_entry)
-        entry = self.p.workflow.parent / "AGENTS.md"
+        stage = self.project.workflow / "stages/testing/STAGE.md"
+        stage.write_text("# Valid\n", encoding="utf-8")
+        previous_entry, original_tip = self.project.entry(), self.project.git("rev-parse", BRANCH).stdout
+        # Mismatched recipient.
+        other = self.project.base / "other.key"
+        run(self.project.path, "age-keygen", "-o", other, env=self.project.env)
+        rec = run(self.project.path, "age-keygen", "-y", other, env=self.project.env).stdout.decode().strip()
+        orig_rec = self.project.git("config", "devflow.recipient").stdout.decode().strip()
+        self.project.git("config", "devflow.recipient", rec)
+        self.assertIn("devflow.recipient", self.project.devflow("save", check=False).stderr.decode())
+        self.project.git("config", "devflow.recipient", orig_rec)
+        # Locked ref.
+        lock = self.project.path / ".git/refs/heads/_local/devflow.lock"
+        lock.touch()
+        self.assertIn("update-ref", self.project.devflow("save", check=False).stderr.decode())
+        self.assertEqual(self.project.entry(), previous_entry)
+        lock.unlink()
+        # Entry publication failure rolls back the ref.
+        entry = self.project.workflow.parent / "AGENTS.md"
         entry.rename(entry.with_suffix(".bak"))
         entry.mkdir()
-        self.fail_df("save")
-        self.assertEqual(self.p.git("rev-parse", BRANCH).stdout, orig_tip)
+        self.assertNotEqual(self.project.devflow("save", check=False).returncode, 0)
+        self.assertEqual(self.project.git("rev-parse", BRANCH).stdout, original_tip)
         entry.rmdir()
-        self.p.devflow("save")
-        self.assertEqual(self.p.snapshot_count(), 2)
+        self.project.devflow("save")
+        self.assertEqual(self.project.snapshot_count(), 2)
 
     def test_status_reports_unsaved_edits_entry_drift_and_identity_errors(self):
-        wt(self.p.stage_md(), "# Unsaved\n")
-        st = self.p.status()
-        self.assertTrue("有未保存的修改" in st and "与流程目录不一致" not in st)
-        wt(self.p.path / ".git/devflow/AGENTS.md", "tampered\n")
-        self.assertIn("与流程目录不一致", self.p.status())
-        self.p.identity.rename(self.p.identity.with_name("moved.txt"))
-        self.assertIn(f"身份文件 {self.p.identity} 不存在", self.p.status())
-        self.fail_df("save")
-        run(self.p.path, "age-keygen", "-o", self.p.identity, env=self.p.env)
-        self.assert_ins(self.p.status(), "无法解密", "推送保护：已安装")
+        (self.project.workflow / "stages/testing/STAGE.md").write_text("# Unsaved\n", encoding="utf-8")
+        status = self.project.status()
+        self.assertIn("有未保存的修改", status)
+        self.assertNotIn("与流程目录不一致", status)
+        (self.project.path / ".git/devflow/AGENTS.md").write_text("tampered\n", encoding="utf-8")
+        self.assertIn("与流程目录不一致", self.project.status())
+        backup = self.project.identity.with_name("moved.txt")
+        self.project.identity.rename(backup)
+        self.assertIn(f"身份文件 {self.project.identity} 不存在", self.project.status())
+        self.assertNotEqual(self.project.devflow("save", check=False).returncode, 0)
+        run(self.project.path, "age-keygen", "-o", self.project.identity, env=self.project.env)
+        wrong = self.project.status()
+        self.assertIn("无法解密", wrong)
+        self.assertIn("推送保护：已安装", wrong)
 
     def test_load_restores_versions_protects_unsaved_files_and_recovers_from_corruption(self):
-        first, stage = self.p.tip(), self.p.stage_md()
-        wt(stage, "# 测试\n\n只运行冒烟测试。\n")
-        self.p.devflow("save")
-        notes = self.p.workflow / ".notes.md"
-        wt(notes, "keep")
-        self.assertIn(".notes.md", self.fail_df("load", "--rev", first).stderr.decode())
+        first = self.project.git("rev-parse", BRANCH).stdout.decode().strip()
+        stage = self.project.workflow / "stages/testing/STAGE.md"
+        stage.write_text("# 测试\n\n只运行冒烟测试。\n", encoding="utf-8")
+        self.project.devflow("save")
+        # Unsaved edits & dotfiles block ordinary load.
+        notes = self.project.workflow / ".notes.md"
+        notes.write_text("keep", encoding="utf-8")
+        self.assertIn(".notes.md", self.project.devflow("load", "--rev", first, check=False).stderr.decode())
         notes.unlink()
-        wt(stage, "# 未保存\n")
-        self.fail_df("load", "--rev", first)
-        self.p.devflow("load", "--force", "--rev", first)
-        self.assertTrue("冒烟" not in rt(stage) and self.p.snapshot_count() == 3)
-        rec = self.p.git_out("config", "devflow.recipient")
+        stage.write_text("# 未保存\n", encoding="utf-8")
+        self.assertNotEqual(self.project.devflow("load", "--rev", first, check=False).returncode, 0)
+        self.project.devflow("load", "--force", "--rev", first)
+        self.assertNotIn("冒烟", stage.read_text(encoding="utf-8"))
+        self.assertEqual(self.project.snapshot_count(), 3)
+
+        # Invalid & non-portable archive paths rejected without corrupting working copy.
         for member in ("flow.json", r"..\outside", "C:/outside", "doc:stream"):
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w") as tar:
                 info = tarfile.TarInfo(member)
                 info.size = 2
                 tar.addfile(info, io.BytesIO(b"{}"))
-            blob = self.p.git_out("hash-object", "-w", "--stdin", input=run(self.p.path, "age", "-r", rec, env=self.p.env, input=buf.getvalue()).stdout)
-            tree = self.p.git_out("mktree", input=f"100644 blob {blob}\tworkflow.tar.age\n".encode())
-            old = self.p.git_out("commit-tree", tree, "-p", BRANCH, "-m", "old")
-            self.p.git("update-ref", f"refs/heads/{BRANCH}", self.p.git_out("commit-tree", f"{BRANCH}^{{tree}}", "-p", old, "-m", "cur"))
-            self.fail_df("load", "--rev", old)
-        wt(stage, "# 保留\n")
-        self.p.devflow("save")
-        with self.p.lock_ref():
-            self.assertIn("update-ref", self.fail_df("load", "--rev", first).stderr.decode())
-            self.assertIn("保留", rt(stage))
-        self.p.git("update-ref", f"refs/heads/{BRANCH}", self.p.git_out("commit-tree", self.p.tip("HEAD^{tree}"), "-p", BRANCH, "-m", "bad"))
-        self.p.workflow.rename(self.p.base / "backup")
-        self.p.devflow("load", "--rev", first)
-        self.assertEqual(self.p.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read(), stage.read_bytes())
+            rec = self.project.git("config", "devflow.recipient").stdout.decode().strip()
+            enc = run(self.project.path, "age", "-r", rec, env=self.project.env, input=buf.getvalue()).stdout
+            snap = self.project.base / "snap.age"
+            snap.write_bytes(enc)
+            blob = self.project.git("hash-object", "-w", snap).stdout.decode().strip()
+            tree = run(self.project.path, "git", "mktree", env=self.project.env, input=f"100644 blob {blob}\tworkflow.tar.age\n".encode()).stdout.decode().strip()
+            old = self.project.git("commit-tree", tree, "-p", BRANCH, "-m", "old").stdout.decode().strip()
+            tip = self.project.git("commit-tree", BRANCH + "^{tree}", "-p", old, "-m", "cur").stdout.decode().strip()
+            self.project.git("update-ref", "refs/heads/" + BRANCH, tip)
+            self.assertNotEqual(self.project.devflow("load", "--rev", old, check=False).returncode, 0)
+
+        # Failed ref update during load preserves working copy; intact rev recovers from damaged tip.
+        stage.write_text("# 保留\n", encoding="utf-8")
+        self.project.devflow("save")
+        lock = self.project.path / ".git/refs/heads/_local/devflow.lock"
+        lock.touch()
+        self.assertIn("update-ref", self.project.devflow("load", "--rev", first, check=False).stderr.decode())
+        self.assertIn("保留", stage.read_text(encoding="utf-8"))
+        lock.unlink()
+        damaged = self.project.git("commit-tree", self.project.git("rev-parse", "HEAD^{tree}").stdout.decode().strip(), "-p", BRANCH, "-m", "bad").stdout.decode().strip()
+        self.project.git("update-ref", "refs/heads/" + BRANCH, damaged)
+        self.project.workflow.rename(self.project.base / "backup")
+        self.project.devflow("load", "--rev", first)
+        self.assertEqual(self.project.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read(), stage.read_bytes())
 
     @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() != 0, "needs POSIX mode enforcement")
     def test_restore_keeps_entry_and_working_copy_in_sync_if_cleanup_fails(self):
-        first = self.p.tip()
-        wt(self.p.stage_md(), "# v2\n")
-        self.p.devflow("save")
-        exp = self.p.decrypted_snapshot(first).extractfile("stages/testing/STAGE.md").read()
-        pub = self.p.stage_doc("测试").parents[2]
-        pub.chmod(0o555)
+        first = self.project.git("rev-parse", BRANCH).stdout.decode().strip()
+        (self.project.workflow / "stages/testing/STAGE.md").write_text("# v2\n", encoding="utf-8")
+        self.project.devflow("save")
+        expected = self.project.decrypted_snapshot(first).extractfile("stages/testing/STAGE.md").read()
+        published = Path(re.search(r"说明文件：`([^`]+)`", self.project.entry_section("测试"))[1]).parents[2]
+        published.chmod(0o555)
         try:
-            self.p.devflow("load", "--rev", first)
-            self.assertEqual((self.p.stage_doc("测试").read_bytes(), self.p.stage_md().read_bytes()), (exp, exp))
+            self.project.devflow("load", "--rev", first)
+            active = Path(re.search(r"说明文件：`([^`]+)`", self.project.entry_section("测试"))[1])
+            self.assertEqual(active.read_bytes(), expected)
+            self.assertEqual((self.project.workflow / "stages/testing/STAGE.md").read_bytes(), expected)
         finally:
-            if pub.exists():
-                pub.chmod(0o755)
+            if published.exists():
+                published.chmod(0o755)
 
 
 class IntegrationsTest(TestCase):
-    def _sync_cmd(self, dest, prefix=""):
-        script = rt(ROOT / "devflow/assets/plugins/development/remote-build.md").split("```bash\n", 1)[1].split("```", 1)[0]
+    def _remote_sync_cmd(self, dest, prefix=""):
+        plugin = ROOT / "devflow/assets/plugins/development/remote-build.md"
+        script = plugin.read_text(encoding="utf-8").split("```bash\n", 1)[1].split("```", 1)[0]
         return ["bash", "-c", prefix + script + 'sync_sources "$1"', "bash", dest]
 
     def test_add_plugin_readonly_install_and_numbering(self):
-        inst = self.p.base / "devflow"
-        run(self.p.base, "cp", "-r", ROOT / "devflow", inst, env=self.p.env)
-        run(self.p.base, "chmod", "-R", "a-w", inst, env=self.p.env)
-        self.addCleanup(subprocess.run, ["chmod", "-R", "u+w", str(inst)], check=False)
-        cli, plugins = inst / "scripts/devflow.py", self.p.workflow / "stages/testing/plugins"
-        for args in (("init",), ("add-plugin", "--stage", "testing", "--template", "testing/services.md")):
-            self.p.devflow(*args, cli=cli)
+        installed = self.project.base / "devflow"
+        run(self.project.base, "cp", "-r", ROOT / "devflow", installed, env=self.project.env)
+        run(self.project.base, "chmod", "-R", "a-w", installed, env=self.project.env)
+        self.addCleanup(subprocess.run, ["chmod", "-R", "u+w", str(installed)])
+        cli = installed / "scripts/devflow.py"
+        run(self.project.path, sys.executable, cli, "init", env=self.project.env)
+        run(self.project.path, sys.executable, cli, "add-plugin", "--stage", "testing", "--template", "testing/services.md", env=self.project.env)
+        plugins = self.project.workflow / "stages/testing/plugins"
         self.assertTrue((plugins / "services.md").is_file())
         for n in range(2, 100):
             (plugins / f"services-{n}.md").touch()
-        self.p.devflow("add-plugin", "--stage", "testing", "--template", "testing/services.md", cli=cli)
+        run(self.project.path, sys.executable, cli, "add-plugin", "--stage", "testing", "--template", "testing/services.md", env=self.project.env)
         self.assertTrue((plugins / "services-100.md").is_file())
-        self.assertIn("找不到环节", self.fail_df("add-plugin", "--stage", "../..", "--template", "unknown.md", cli=cli).stderr.decode())
+        bad = run(self.project.path, sys.executable, cli, "add-plugin", "--stage", "../..", "--template", "unknown.md", env=self.project.env, check=False)
+        self.assertIn("找不到环节", bad.stderr.decode())
 
     def test_sync_default_targets_explicit_files_crlf_and_worktrees(self):
-        self.p.init()
-        rules, orig, claude = self.p.path / "AGENTS.md", b"# Project\r\n\r\nRules\r\n", self.p.path / ".claude/CLAUDE.md"
-        rules.write_bytes(orig)
+        self.project.init()
+        rules = self.project.path / "AGENTS.md"
+        original = b"# Project\r\n\r\nRules\r\n"
+        rules.write_bytes(original)
+        claude = self.project.path / ".claude/CLAUDE.md"
         claude.parent.mkdir()
-        wt(claude, "项目规则\n")
-        self.p.devflow("sync")
-        self.p.devflow("sync")
-        cur = rules.read_bytes()
-        self.assertTrue(cur.startswith(orig) and b"\n" not in cur.replace(b"\r\n", b"") and cur.count(b"<!-- devflow:begin -->") == 1 and "<!-- devflow:begin -->" in rt(claude))
+        claude.write_text("项目规则\n", encoding="utf-8")
+        self.project.devflow("sync")
+        self.project.devflow("sync")
+        current = rules.read_bytes()
+        self.assertTrue(current.startswith(original) and b"\n" not in current.replace(b"\r\n", b""))
+        self.assertEqual(current.count(b"<!-- devflow:begin -->"), 1)
+        self.assertIn("<!-- devflow:begin -->", claude.read_text(encoding="utf-8"))
+        # Replacing an outdated block preserves trailing bytes; new CLAUDE.md is discovered automatically.
         suffix = b"More\nLast\r\n"
-        rules.write_bytes(orig + b"\r\n<!-- devflow:begin -->\r\nold\r\n<!-- devflow:end -->\r\n" + suffix)
-        self.assertIn("指引块已过时", self.p.status())
-        self.p.devflow("sync")
-        self.assertEqual(rules.read_bytes(), cur + suffix)
-        wt(self.p.path / "CLAUDE.md", "# Rules\n")
-        self.assertIn("缺少指引块", self.p.status())
-        self.p.devflow("sync")
-        self.assertIn(f"{self.p.path / 'CLAUDE.md'}（已写入）", self.p.status())
-        self.p.commit("AGENTS.md", msg="pointer")
-        linked = self.p.wt_add("linked " if os.name != "nt" else "linked")
-        self.assertIn(f"指引块：{linked / 'AGENTS.md'}（已写入）", self.p.status(cwd=linked))
+        rules.write_bytes(original + b"\r\n<!-- devflow:begin -->\r\nold\r\n<!-- devflow:end -->\r\n" + suffix)
+        self.assertIn("指引块已过时", self.project.status())
+        self.project.devflow("sync")
+        self.assertEqual(rules.read_bytes(), current + suffix)
+        (self.project.path / "CLAUDE.md").write_text("# Rules\n", encoding="utf-8")
+        self.assertIn("缺少指引块", self.project.status())
+        self.project.devflow("sync")
+        self.assertIn(f"{self.project.path / 'CLAUDE.md'}（已写入）", self.project.status())
+        # Worktrees track their own copy; explicit paths with newlines work.
+        self.project.git("add", "AGENTS.md")
+        self.project.git("commit", "-qm", "pointer")
+        linked = self.project.base / ("linked " if os.name != "nt" else "linked")
+        self.project.git("worktree", "add", "-q", "--detach", linked)
+        self.assertIn(f"指引块：{linked / 'AGENTS.md'}（已写入）", run(linked, sys.executable, CLI, "status", env=self.project.env).stdout.decode())
         if os.name != "nt":
-            nl = self.p.base / "two\nlines.md"
-            self.p.devflow("sync", "--file", nl)
-            self.assertIn(f"{nl}（已写入）", self.p.status())
+            nl_path = self.project.base / "two\nlines.md"
+            self.project.devflow("sync", "--file", nl_path)
+            self.assertIn(f"{nl_path}（已写入）", self.project.status())
 
     def test_sync_rejects_malformed_markers_git_paths_and_external_symlinks(self):
-        self.p.init()
-        rules, bad = self.p.path / "AGENTS.md", self.p.path / "CLAUDE.md"
-        wt(bad, "<!-- devflow:begin -->\nkeep\n")
-        self.fail_df("sync")
+        self.project.init()
+        rules = self.project.path / "AGENTS.md"
+        bad_claude = self.project.path / "CLAUDE.md"
+        bad_claude.write_text("<!-- devflow:begin -->\nkeep\n", encoding="utf-8")
+        self.assertNotEqual(self.project.devflow("sync", check=False).returncode, 0)
         self.assertFalse(rules.exists())
-        bad.unlink()
-        self.p.devflow("sync")
-        blk = rt(rules)
-        for text in ("<!-- devflow:end -->\n<!-- devflow:begin -->", "<!-- devflow:begin -->", blk * 2):
-            wt(rules, text)
-            self.assertIn("指引标记异常", self.p.status())
-            self.fail_df("sync")
+        bad_claude.unlink()
+        self.project.devflow("sync")
+        block = rules.read_text(encoding="utf-8")
+        for text in ("<!-- devflow:end -->\n<!-- devflow:begin -->", "<!-- devflow:begin -->", block * 2):
+            rules.write_text(text, encoding="utf-8")
+            self.assertIn("指引标记异常", self.project.status())
+            self.assertNotEqual(self.project.devflow("sync", check=False).returncode, 0)
         rules.unlink()
-        shared = self.p.base / "shared.md"
-        wt(shared, "shared\n")
-        bad.symlink_to(shared)
-        self.fail_df("sync")
-        self.assertIn("工作树以外", self.p.status())
-        self.p.devflow("sync", "--file", shared)
-        self.assertNotIn("工作树以外", self.p.status())
-        linked = self.p.wt_add("linked")
+        shared = self.project.base / "shared.md"
+        shared.write_text("shared\n", encoding="utf-8")
+        bad_claude.symlink_to(shared)
+        self.assertNotEqual(self.project.devflow("sync", check=False).returncode, 0)
+        self.assertIn("工作树以外", self.project.status())
+        self.project.devflow("sync", "--file", shared)
+        self.assertNotIn("工作树以外", self.project.status())
+        linked = self.project.base / "linked"
+        self.project.git("worktree", "add", "-q", "--detach", linked)
         (linked / "AGENTS.md").symlink_to(".git")
-        for args in ((), ("--file", "AGENTS.md")):
-            self.fail_df("sync", *args, cwd=linked)
+        for args in ([], ["--file", "AGENTS.md"]):
+            self.assertNotEqual(run(linked, sys.executable, CLI, "sync", *args, env=self.project.env, check=False).returncode, 0)
 
     def test_remote_build_sync_privacy_exclusions_submodules_symlinks_and_stdin(self):
-        bscript = rt(ROOT / "devflow/assets/plugins/development/remote-build.md").split("<<'REMOTE_BUILD'\n", 1)[1].split("\nREMOTE_BUILD", 1)[0]
-        for build, exp in (("cat >/dev/null", 0), ("false", 1)):
-            body = re.sub(r"\{\{测试命令.*?\}\}", "echo tested", re.sub(r"\{\{编译命令.*?\}\}", build, bscript))
-            res = run(self.p.path, "bash", "-se", input=(body + "\n").encode(), env=self.p.env, check=False)
-            self.assertEqual((res.returncode, res.stdout), (exp, b"tested\n" if exp == 0 else b""))
-        dest = self.p.base / "build"
+        plugin = ROOT / "devflow/assets/plugins/development/remote-build.md"
+        build_script = plugin.read_text(encoding="utf-8").split("<<'REMOTE_BUILD'\n", 1)[1].split("\nREMOTE_BUILD", 1)[0]
+        for build, expected in (("cat >/dev/null", 0), ("false", 1)):
+            body = re.sub(r"\{\{测试命令.*?\}\}", "echo tested", re.sub(r"\{\{编译命令.*?\}\}", build, build_script))
+            res = run(self.project.path, "bash", "-se", input=(body + "\n").encode(), env=self.project.env, check=False)
+            self.assertEqual((res.returncode, res.stdout), (expected, b"tested\n" if expected == 0 else b""))
+
+        dest = self.project.base / "build"
         dest.mkdir(mode=0o700)
-        wt(dest / "obsolete", "old")
-        wt(self.p.path / ".gitignore", "local.env\n")
+        (dest / "obsolete").write_text("old", encoding="utf-8")
+        (self.project.path / ".gitignore").write_text("local.env\n", encoding="utf-8")
         for name in ("local.env", ".env", "local.key", "new source.c"):
-            wt(self.p.path / name, name)
-        self.p.git("add", ".gitignore", "new source.c")
-        run(self.p.path, *self._sync_cmd(dest, "umask 022\n"), env=self.p.env)
-        self.assertEqual((dest.stat().st_mode & 0o777, sorted(p.name for p in dest.iterdir())), (0o700, [".gitignore", "README.md", "new source.c"]))
-        (self.p.path / "README.md").write_bytes(b"next\n")
-        run(self.p.path, *self._sync_cmd(dest), env=self.p.env)
+            (self.project.path / name).write_text(name, encoding="utf-8")
+        self.project.git("add", ".gitignore", "new source.c")
+        run(self.project.path, *self._remote_sync_cmd(dest, "umask 022\n"), env=self.project.env)
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), [".gitignore", "README.md", "new source.c"])
+        (self.project.path / "README.md").write_bytes(b"next\n")
+        run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env)
         self.assertEqual((dest / "README.md").read_bytes(), b"next\n")
-        self.p.git("push", "origin", "main")
-        self.p.git("-C", self.p.remote, "symbolic-ref", "HEAD", "refs/heads/main")
-        self.p.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", self.p.remote, "vendor/lib")
-        (self.p.path / "vendor/lib/README.md").write_bytes(b"sub")
-        (self.p.path / "vendor/lib/.env").write_bytes(b"secret")
-        run(self.p.path, *self._sync_cmd(dest), env=self.p.env)
-        self.assertTrue((dest / "vendor/lib/README.md").read_bytes() == b"sub" and not (dest / "vendor/lib/.env").exists())
-        self.p.git("submodule", "deinit", "-f", "--", "vendor/lib")
-        self.assertNotEqual(run(self.p.path, *self._sync_cmd(dest), env=self.p.env, check=False).returncode, 0)
-        src_dir, priv = self.p.path / "config", self.p.base / "priv"
+
+        # Submodule sources included; uninitialized submodule fails without wiping dest.
+        self.project.git("push", "origin", "main")
+        self.project.git("-C", self.project.remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.project.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", self.project.remote, "vendor/lib")
+        (self.project.path / "vendor/lib/README.md").write_bytes(b"sub")
+        (self.project.path / "vendor/lib/.env").write_bytes(b"secret")
+        run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env)
+        self.assertEqual((dest / "vendor/lib/README.md").read_bytes(), b"sub")
+        self.assertFalse((dest / "vendor/lib/.env").exists())
+        self.project.git("submodule", "deinit", "-f", "--", "vendor/lib")
+        self.assertNotEqual(run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False).returncode, 0)
+
+        # Replaced symlink directory is refused.
+        src_dir = self.project.path / "config"
         src_dir.mkdir()
         (src_dir / "s.json").write_bytes(b"ok")
-        self.p.git("add", "config/s.json")
-        src_dir.rename(self.p.base / "orig")
+        self.project.git("add", "config/s.json")
+        src_dir.rename(self.project.base / "orig")
+        priv = self.project.base / "priv"
         priv.mkdir()
         (priv / "s.json").write_bytes(b"secret")
         src_dir.symlink_to(priv, target_is_directory=True)
-        self.assertNotEqual(run(self.p.path, *self._sync_cmd(dest), env=self.p.env, check=False).returncode, 0)
+        self.assertNotEqual(run(self.project.path, *self._remote_sync_cmd(dest), env=self.project.env, check=False).returncode, 0)
         self.assertFalse((dest / "config/s.json").exists())
 
 
 class EditorTest(TestCase):
     def setUp(self):
         super().setUp()
-        self.p.init()
-        self.srv = Server(self.p)
-        self.addCleanup(self.srv.close)
+        self.project.init()
+        self.server = Server(self.project)
+        self.addCleanup(self.server.close)
 
-    def stage_form(self, stage, **chg):
-        return {k: v for k, v in {"stage": stage, "title": STAGES[stage], "summary": "摘要", "enabled": "on", "on_failure": "", **chg}.items() if v is not None}
-
-    @contextmanager
-    def _hold(self, tag, fn, *args, hook_phase=None, payload=b"go\n", timeout=10):
-        entered, release = self.p.base / f"e-{tag}", self.p.base / f"r-{tag}"
-        os.mkfifo(entered)
-        os.mkfifo(release)
-        hook = write_exec(self.p.path / ".git/hooks/reference-transaction", f'#!/bin/sh\n[ "$1" = {hook_phase} ] || exit 0\necho ok > {shlex.quote(str(entered))}\nread -r _ < {shlex.quote(str(release))}\n') if hook_phase else None
-        with ThreadPoolExecutor(max_workers=1) as pool, entered.open("r+b", buffering=0) as s, release.open("r+b", buffering=0) as r:
-            fut = pool.submit(fn, *(args if hook_phase else (*args, entered, release)))
-            try:
-                self.assertTrue(select.select([s], [], [], timeout)[0])
-                yield fut, hook
-            finally:
-                r.write(payload)
-            fut.result()
+    def stage_form(self, stage, **changes):
+        form = {"stage": stage, "title": TEMPLATE_STAGES[stage], "summary": "摘要", "enabled": "on", "on_failure": "", **changes}
+        return {k: v for k, v in form.items() if v is not None}
 
     def test_editor_renders_no_js_preview_and_edits_stages_docs_plugins_and_routes(self):
-        hdrs, page = self.srv.page()
-        self.assertTrue(hdrs["Referrer-Policy"] == "origin" and "default-src 'none'" in hdrs["Content-Security-Policy"] and "<script" not in page.lower())
-        self.assertEqual(re.findall(r'<article class="node [^"]+">.*?<h3><a [^>]+>([^<]+)</a></h3>', page), list(STAGES.values()))
-        self.assert_ins(page, "「推送与流水线监控」未通过，回到「开发」", "@keyframes")
-        self.srv.post("stage", self.stage_form("ci", on_failure="testing"))
-        self.assertIn("未通过时：回到「测试」", self.p.entry_section("推送与流水线监控"))
-        self.srv.post("stage", self.stage_form("testing", confirm="on", on_failure="development"))
-        self.assertIn("等用户确认后再进入「代码评审」", self.p.entry_section("测试"))
-        self.srv.post("stage", self.stage_form("design", enabled=None))
-        self.assertNotIn("方案设计", self.p.entry())
-        (self.p.workflow / "stages/testing").rename(self.p.base / "bak")
-        self.srv.post("doc", {"stage": "testing", "body": "# 测试\n\n只运行 `make check`。\n"})
-        self.assertIn("make check", self.p.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read().decode())
-        self.srv.post("plugin", {"stage": "development", "op": "template", "template": "development/remote-build.md"})
-        self.assertTrue("待填写" in self.srv.page("?stage=development")[1] and "remote-build.md" not in self.p.entry())
-        plug = self.p.workflow / "stages/development/plugins/remote-build.md"
-        self.srv.post("plugin", {"stage": "development", "op": "update", "name": "remote-build.md", "body": re.sub(r"\{\{[^}]*\}\}", "build-box", rt(plug))})
-        self.assertIn("remote-build.md", self.p.entry_section("开发"))
-        self.srv.post("plugin", {"stage": "development", "op": "delete", "name": "remote-build.md"})
-        self.assertNotIn("remote-build.md", self.p.entry())
+        headers, page = self.server.page()
+        self.assertEqual(headers["Referrer-Policy"], "origin")
+        self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
+        self.assertNotIn("<script", page.lower())
+        self.assertEqual(re.findall(r'<article class="node [^"]+">.*?<h3><a [^>]+>([^<]+)</a></h3>', page), list(TEMPLATE_STAGES.values()))
+        self.assertIn("「推送与流水线监控」未通过，回到「开发」", page)
+        self.assertIn("@keyframes", page)
+
+        # Edit stage properties, doc (including missing stage dir), plugins, and routes.
+        self.server.post("stage", self.stage_form("ci", on_failure="testing"))
+        self.assertIn("未通过时：回到「测试」", self.project.entry_section("推送与流水线监控"))
+        self.server.post("stage", self.stage_form("testing", confirm="on", on_failure="development"))
+        self.assertIn("等用户确认后再进入「代码评审」", self.project.entry_section("测试"))
+        self.server.post("stage", self.stage_form("design", enabled=None))
+        self.assertNotIn("方案设计", self.project.entry())
+
+        (self.project.workflow / "stages/testing").rename(self.project.base / "bak")
+        self.server.post("doc", {"stage": "testing", "body": "# 测试\n\n只运行 `make check`。\n"})
+        self.assertIn("make check", self.project.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read().decode())
+
+        self.server.post("plugin", {"stage": "development", "op": "template", "template": "development/remote-build.md"})
+        self.assertIn("待填写", self.server.page("?stage=development")[1])
+        self.assertNotIn("remote-build.md", self.project.entry())
+        plugin = self.project.workflow / "stages/development/plugins/remote-build.md"
+        self.server.post("plugin", {"stage": "development", "op": "update", "name": "remote-build.md", "body": re.sub(r"\{\{[^}]*\}\}", "build-box", plugin.read_text(encoding="utf-8"))})
+        self.assertIn("remote-build.md", self.project.entry_section("开发"))
+        self.server.post("plugin", {"stage": "development", "op": "delete", "name": "remote-build.md"})
+        self.assertNotIn("remote-build.md", self.project.entry())
+
+        # Task types and preview of skipped-stage failure returns.
         push_only = {"id": "push", "title": "只推送", "summary": "推送", "stages": ["ci", "delivery"]}
-        self.p.edit_flow(lambda d: ([s.update(enabled=True) for s in d["stages"] if s["id"] == "design"], [s.update(on_failure="development") for s in d["stages"] if s["id"] == "ci"], d.update(routes=[FEATURE, PR_REVIEW, push_only])))
-        self.p.devflow("save")
-        self.assertIn("演示路径：推送与流水线监控（未通过） → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 → 完成", self.srv.page("?route=push&fail=ci")[1])
-        self.assertIn("tesing", unq(self.srv.post("route", {"op": "update", "route": "feature", "title": "功能", "stages": ["development", "tesing"]})))
-        self.srv.post("route", {"route": "pr-review", "op": "update", "title": "评审已有 PR", "summary": "修复 PR", "stages": ["review", "development", "testing", "ci", "delivery"]})
-        self.assertIn("| 评审已有 PR | 修复 PR | 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 |", self.p.entry())
+        self.project.edit_flow(lambda d: (
+            [s.update(enabled=True) for s in d["stages"] if s["id"] == "design"],
+            [s.update(on_failure="development") for s in d["stages"] if s["id"] == "ci"],
+            d.update(routes=[FEATURE, PR_REVIEW, push_only]),
+        ))
+        self.project.devflow("save")
+        self.assertIn("演示路径：推送与流水线监控（未通过） → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 → 完成", self.server.page("?route=push&fail=ci")[1])
+        self.assertIn("tesing", urllib.parse.unquote_plus(self.server.post("route", {"op": "update", "route": "feature", "title": "功能", "stages": ["development", "tesing"]})))
+        self.server.post("route", {"route": "pr-review", "op": "update", "title": "评审已有 PR", "summary": "修复 PR", "stages": ["review", "development", "testing", "ci", "delivery"]})
+        self.assertIn("| 评审已有 PR | 修复 PR | 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 |", self.project.entry())
 
     def test_editor_security_boundaries_ports_and_malformed_requests(self):
-        for port in ("-1", "65536", str(self.srv.port)):
-            self.assertIn("端口", self.fail_df("serve", "--port", port).stderr.decode())
-        self.assertEqual(self.srv.request("GET", "/")[0], 404)
-        for kw in ({"origin": "http://attacker.example"}, {"host": "attacker.example"}):
-            self.assertEqual(self.srv.request("POST", self.srv.prefix + "stage", self.stage_form("design", enabled=None), **kw)[0], 403)
-        rev = re.search(r'name="revision" value="([^"]*)"', self.srv.page()[1])[1]
+        for port in ("-1", "65536", str(self.server.port)):
+            res = self.project.devflow("serve", "--port", port, check=False)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("端口", res.stderr.decode())
+        self.assertEqual(self.server.request("GET", "/")[0], 404)
+        self.assertEqual(self.server.request("POST", self.server.prefix + "stage", self.stage_form("design", enabled=None), origin="http://attacker.example")[0], 403)
+        self.assertEqual(self.server.request("POST", self.server.prefix + "stage", self.stage_form("design", enabled=None), host="attacker.example")[0], 403)
+        # Truncated body & negative Content-Length & idle connection.
+        _, page = self.server.page()
+        rev = re.search(r'name="revision" value="([^"]*)"', page)[1]
         body = urllib.parse.urlencode({**self.stage_form("design", enabled=None), "revision": rev}).encode()
-        for send_fn in (lambda c: (c.request("POST", self.srv.prefix + "stage", body, {"Content-Length": str(len(body) + 1)}), c.sock.shutdown(1)), lambda c: (c.putrequest("POST", self.srv.prefix + "stage"), c.putheader("Content-Length", "-1"), c.endheaders())):
-            c = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=5)
-            send_fn(c)
-            self.assertEqual(c.getresponse().status, 400)
-            c.close()
-        idle = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=3)
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        conn.request("POST", self.server.prefix + "stage", body, {"Content-Length": str(len(body) + 1)})
+        conn.sock.shutdown(1)
+        self.assertEqual(conn.getresponse().status, 400)
+        conn.close()
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        conn.putrequest("POST", self.server.prefix + "stage")
+        conn.putheader("Content-Length", "-1")
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 400)
+        conn.close()
+        idle = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=3)
         self.addCleanup(idle.close)
         idle.connect()
-        self.assertEqual(self.srv.request("GET", self.srv.prefix)[0], 200)
-        outside = self.p.path / ".git/devflow/leak"
+        self.assertEqual(self.server.request("GET", self.server.prefix)[0], 200)
+        # Path traversal in stage id is never followed.
+        outside = self.project.path / ".git/devflow/leak"
         outside.mkdir()
-        wt(outside / "STAGE.md", "outside secret\n")
-        self.p.edit_flow(lambda d: d["stages"][0].update(id="../../leak"))
-        self.assertNotIn("outside secret", self.srv.page("?stage=../../leak")[1])
+        (outside / "STAGE.md").write_text("outside secret\n", encoding="utf-8")
+        self.project.edit_flow(lambda d: d["stages"][0].update(id="../../leak"))
+        self.assertNotIn("outside secret", self.server.page("?stage=../../leak")[1])
 
     def test_stale_page_cannot_overwrite_concurrent_edits(self):
-        _, opened = self.srv.page()
-        data = self.p.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "design").update(enabled=False))
-        self.p.devflow("save")
-        self.assertIn("页面打开之后", unq(self.srv.post("stage", self.stage_form("design"), opened)))
-        self.assertEqual(json.loads(rt(self.p.workflow / "flow.json")), data)
+        _, opened = self.server.page()
+        data = self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "design").update(enabled=False))
+        self.project.devflow("save")
+        loc = self.server.post("stage", self.stage_form("design"), opened)
+        self.assertIn("页面打开之后", urllib.parse.unquote_plus(loc))
+        self.assertEqual(json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8")), data)
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFOs")
     def test_edit_lock_and_graceful_shutdown_across_cli_and_editors(self):
-        _, page = self.srv.page()
+        # Agent `edit --` holds the same lock as browser POST.
+        _, page = self.server.page()
+        entered, release = self.project.base / "e1", self.project.base / "r1"
+        os.mkfifo(entered)
+        os.mkfifo(release)
         script = "from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b'x'); open(sys.argv[2], 'rb').read(1); Path('stages/testing/STAGE.md').write_bytes(b'# Agent')"
-        with self._hold("1", self.p.devflow, "edit", "--", sys.executable, "-I", "-c", script, payload=b"x", timeout=5):
-            self.assertIn("其他会话", unq(self.srv.post("doc", {"stage": "testing", "body": "# Browser"}, page)))
-        self.assertEqual(self.p.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read(), b"# Agent")
-        other = Server(self.p)
+        with ThreadPoolExecutor(max_workers=1) as pool, entered.open("r+b", buffering=0) as s, release.open("r+b", buffering=0) as r:
+            editing = pool.submit(self.project.devflow, "edit", "--", sys.executable, "-I", "-c", script, entered, release)
+            try:
+                self.assertTrue(select.select([s], [], [], 5)[0])
+                self.assertIn("其他会话", urllib.parse.unquote_plus(self.server.post("doc", {"stage": "testing", "body": "# Browser"}, page)))
+            finally:
+                r.write(b"x")
+            editing.result()
+        self.assertEqual(self.project.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read(), b"# Agent")
+
+        # Second editor & CLI blocked during pending ref transaction; SIGINT waits for save.
+        other = Server(self.project)
         self.addCleanup(other.close)
         _, opened = other.page()
-        with self._hold("2", self.srv.post, "doc", {"stage": "testing", "body": "# First"}, hook_phase="prepared") as (first, hook):
-            self.assertIn("其他会话", self.fail_df("save").stderr.decode())
-            self.assertEqual(other.request("GET", other.prefix)[0], 503)
-            second = other.post("doc", {"stage": "testing", "body": "# Second"}, opened)
-            self.srv.process.send_signal(signal.SIGINT)
-            with self.assertRaises(subprocess.TimeoutExpired):
-                self.srv.process.wait(timeout=1)
-        self.assertIn("msg=saved", first.result())
+        e2, r2 = self.project.base / "e2", self.project.base / "r2"
+        os.mkfifo(e2)
+        os.mkfifo(r2)
+        hook = self.project.path / ".git/hooks/reference-transaction"
+        hook.write_text(f'#!/bin/sh\n[ "$1" = prepared ] || exit 0\necho ok > {shlex.quote(str(e2))}\nread -r _ < {shlex.quote(str(r2))}\n', encoding="utf-8")
+        hook.chmod(0o755)
+        with ThreadPoolExecutor(max_workers=1) as pool, e2.open("r+b", buffering=0) as s, r2.open("r+b", buffering=0) as r:
+            first = pool.submit(self.server.post, "doc", {"stage": "testing", "body": "# First"})
+            try:
+                self.assertTrue(select.select([s], [], [], 10)[0])
+                self.assertIn("其他会话", self.project.devflow("save", check=False).stderr.decode())
+                self.assertEqual(other.request("GET", other.prefix)[0], 503)
+                second = other.post("doc", {"stage": "testing", "body": "# Second"}, opened)
+                self.server.process.send_signal(signal.SIGINT)
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    self.server.process.wait(timeout=1)
+            finally:
+                r.write(b"go\n")
+            self.assertIn("msg=saved", first.result())
         hook.unlink()
-        self.assertTrue("其他会话" in unq(second) and rt(self.p.stage_md()) == "# First\n")
+        self.assertIn("其他会话", urllib.parse.unquote_plus(second))
+        self.assertEqual((self.project.workflow / "stages/testing/STAGE.md").read_text(encoding="utf-8"), "# First\n")
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFOs")
     def test_interrupt_after_ref_update_rolls_back_snapshot(self):
-        before, orig = self.p.git("rev-parse", BRANCH).stdout, self.p.entry()
-        with self._hold("3", self.srv.post, "doc", {"stage": "testing", "body": "# Interrupted"}, hook_phase="committed") as (_, hook):
-            hook.unlink()
-            os.killpg(self.srv.process.pid, signal.SIGINT)
-            self.srv.process.wait(timeout=5)
-        self.assertEqual((self.p.git("rev-parse", BRANCH).stdout, self.p.entry()), (before, orig))
+        before, original = self.project.git("rev-parse", BRANCH).stdout, self.project.entry()
+        ready, release = self.project.base / "e3", self.project.base / "r3"
+        os.mkfifo(ready)
+        os.mkfifo(release)
+        hook = self.project.path / ".git/hooks/reference-transaction"
+        hook.write_text(f'#!/bin/sh\n[ "$1" = committed ] || exit 0\necho ok > {shlex.quote(str(ready))}\nread -r _ < {shlex.quote(str(release))}\n', encoding="utf-8")
+        hook.chmod(0o755)
+        with ThreadPoolExecutor(max_workers=1) as pool, ready.open("r+b", buffering=0) as s, release.open("r+b", buffering=0) as r:
+            pending = pool.submit(self.server.post, "doc", {"stage": "testing", "body": "# Interrupted"})
+            try:
+                self.assertTrue(select.select([s], [], [], 10)[0])
+                hook.unlink()
+                os.killpg(self.server.process.pid, signal.SIGINT)
+                self.server.process.wait(timeout=5)
+            finally:
+                r.write(b"go\n")
+            pending.result()
+        self.assertEqual(self.project.git("rev-parse", BRANCH).stdout, before)
+        self.assertEqual(self.project.entry(), original)
 
 
 if __name__ == "__main__":

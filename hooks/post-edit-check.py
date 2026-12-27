@@ -7,21 +7,27 @@ from pathlib import Path
 
 from _hook_common import run
 
-LINTERS = {".py": ["ruff", "check"], ".ts": ["oxlint"], ".tsx": ["oxlint"], ".js": ["oxlint"], ".jsx": ["oxlint"], ".rs": ["rustfmt", "--check"], ".go": ["gofmt", "-d"]}
+LINTERS = {
+    ".py": ["ruff", "check"],
+    ".ts": ["oxlint"], ".tsx": ["oxlint"], ".js": ["oxlint"], ".jsx": ["oxlint"],
+    ".rs": ["rustfmt", "--check"],
+    ".go": ["gofmt", "-d"],
+}
 
 
 def post_edit(payload):
-    f = Path(payload.get("tool_input", {}).get("file_path", ""))
-    if not (pfx := LINTERS.get(f.suffix)) or not f.is_file():
+    file = Path(payload.get("tool_input", {}).get("file_path", ""))
+    prefix = LINTERS.get(file.suffix)
+    if not prefix or not file.is_file():
         return {}
-    cmd = [*pfx, str(f)]
+    cmd = [*prefix, str(file)]
     if not shutil.which(cmd[0]):
-        msg = f"Post-edit check skipped: install {cmd[0]} locally."
+        msg = f"Post-edit check skipped: install {cmd[0]} locally; no package was downloaded."
     else:
         try:
             res = subprocess.run(cmd, cwd=payload["cwd"], env=os.environ, capture_output=True, text=True, timeout=20, check=False)
         except subprocess.TimeoutExpired:
-            msg = f"Post-edit {cmd[0]} timed out after 20s."
+            msg = f"Post-edit {cmd[0]} timed out after 20 seconds. Run the project check explicitly."
         else:
             if res.returncode == 0 and not (cmd[0] == "gofmt" and res.stdout):
                 return {}

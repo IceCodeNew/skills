@@ -7,30 +7,42 @@ import sys
 import tempfile
 from pathlib import Path
 
-CTX = r"mcp__.*__ctx_(?:execute(?:_file)?|batch(?:_execute)?)"
-ROLES = {"block-rm": ("PreToolUse", f"Bash|{CTX}"), "require-tmux": ("PreToolUse", f"Bash|{CTX}"), "protected-branches": ("PreToolUse", f"Bash|mcp__.*__merge_pull_request|{CTX}"), "post-edit-check": ("PostToolUse", "Write|Edit")}
+ROLES = {
+    "block-rm": ("PreToolUse", "Bash|mcp__.*__ctx_(?:execute(?:_file)?|batch(?:_execute)?)"),
+    "require-tmux": ("PreToolUse", "Bash|mcp__.*__ctx_(?:execute(?:_file)?|batch(?:_execute)?)"),
+    "protected-branches": (
+        "PreToolUse",
+        "Bash|mcp__.*__merge_pull_request|mcp__.*__ctx_(?:execute(?:_file)?|batch(?:_execute)?)",
+    ),
+    "post-edit-check": ("PostToolUse", "Write|Edit"),
+}
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--enable", nargs="+", choices=ROLES)
-    p.add_argument("--disable", nargs="+", choices=ROLES)
-    p.add_argument("--uninstall", action="store_true")
-    args = p.parse_args()
-    d = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
-    path = d / "settings.json"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--enable", nargs="+", choices=ROLES)
+    parser.add_argument("--disable", nargs="+", choices=ROLES)
+    parser.add_argument("--uninstall", action="store_true")
+    args = parser.parse_args()
+    directory = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    path = directory / "settings.json"
     if args.uninstall and not path.exists():
         return
-    d.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(parents=True, exist_ok=True)
     data = json.loads(path.read_text()) if path.exists() else {}
-    orig, hooks, env = json.dumps(data, sort_keys=True), data.setdefault("hooks", {}), data.setdefault("env", {})
+    original = json.dumps(data, sort_keys=True)
+    hooks, env = data.setdefault("hooks", {}), data.setdefault("env", {})
     root = Path(__file__).resolve().parents[2] / "hooks"
-    scripts = {str(root / (n + ext)) for n in ROLES for ext in (".py", ".sh")}
+    scripts = {str(root / (name + ext)) for name in ROLES for ext in (".py", ".sh")}
     for entries in hooks.values():
         for entry in entries:
-            entry["hooks"] = [h for h in entry.get("hooks", []) if not (h.get("args", [])[:2] == ["-E", "-s"] and h.get("args", [""])[-1] in scripts) and not (h.get("command") == "sh" and h.get("args", [])[:1] and h["args"][0] in scripts)]
-        entries[:] = [e for e in entries if e.get("hooks")]
-    for role, (ev, mat) in ROLES.items():
+            entry["hooks"] = [
+                h for h in entry.get("hooks", [])
+                if not (h.get("args", [])[:2] == ["-E", "-s"] and h.get("args", [""])[-1] in scripts)
+                and not (h.get("command") == "sh" and h.get("args", [])[:1] and h["args"][0] in scripts)
+            ]
+        entries[:] = [entry for entry in entries if entry.get("hooks")]
+    for role, (event, matcher) in ROLES.items():
         key = "CLAUDE_DEV_HOOK_" + role.upper().replace("-", "_")
         if args.uninstall:
             env.pop(key, None)
@@ -41,22 +53,27 @@ def main():
             env[key] = "1"
         if env.get(key, os.environ.get(key)) == "0":
             continue
-        for target_ev, m in [(ev, mat), *(("UserPromptSubmit", None) for _ in (0,) if role == "protected-branches")]:
-            grp = {"hooks": [{"type": "command", "command": sys.executable, "args": ["-E", "-s", str(root / f"{role}.py")], "timeout": 30, "onFailure": "block"}]}
-            if m is not None:
-                grp["matcher"] = m
-            hooks.setdefault(target_ev, []).append(grp)
+        targets: list[tuple[str, str | None]] = [(event, matcher)]
+        if role == "protected-branches":
+            targets.append(("UserPromptSubmit", None))
+        for ev, match in targets:
+            group = {
+                "hooks": [{"type": "command", "command": sys.executable, "args": ["-E", "-s", str(root / f"{role}.py")], "timeout": 30, "onFailure": "block"}]
+            }
+            if match is not None:
+                group["matcher"] = match
+            hooks.setdefault(ev, []).append(group)
     if args.uninstall:
-        data["hooks"] = {ev: es for ev, es in hooks.items() if es}
-        for sec in ("hooks", "env"):
-            if not data[sec]:
-                del data[sec]
-    if json.dumps(data, sort_keys=True) == orig:
+        data["hooks"] = {ev: entries for ev, entries in hooks.items() if entries}
+        for section in ("hooks", "env"):
+            if not data[section]:
+                del data[section]
+    if json.dumps(data, sort_keys=True) == original:
         return
-    with tempfile.NamedTemporaryFile(mode="w", dir=d, delete=False) as tmp:
-        json.dump(data, tmp, indent=2)
-        tmp.write("\n")
-    os.replace(tmp.name, path)
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as temp:
+        json.dump(data, temp, indent=2)
+        temp.write("\n")
+    os.replace(temp.name, path)
 
 
 if __name__ == "__main__":

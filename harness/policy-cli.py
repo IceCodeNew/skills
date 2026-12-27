@@ -15,32 +15,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 from _hook_common import PolicyError
 
 
-def _text(val, field):
-    if not isinstance(val, str) or not val:
+def _text(value, field):
+    if not isinstance(value, str) or not value:
         raise PolicyError(f"{field} must be a non-empty string")
-    return val
+    return value
 
 
-def evaluate(ev):
-    if not isinstance(ev, dict) or not isinstance(ev.get("input"), dict):
-        raise PolicyError("Expected event with input object")
-    tool, cwd, args = _text(ev.get("tool"), "tool"), Path(_text(ev.get("cwd"), "cwd")), ev["input"]
-    pl = {"tool_name": tool, "tool_input": args, "cwd": str(cwd)}
-    if ev.get("event") == "post_edit" and tool.lower() in {"edit", "write"}:
-        pl["tool_input"] = {"file_path": str(cwd / _text(args.get("path", args.get("file_path")), "input.path"))}
-        res = import_module("post-edit-check").post_edit(pl)
+def evaluate(event):
+    if not isinstance(event, dict) or not isinstance(event.get("input"), dict):
+        raise PolicyError("Expected a JSON event with an input object")
+    tool, cwd, args = _text(event.get("tool"), "tool"), Path(_text(event.get("cwd"), "cwd")), event["input"]
+    payload = {"tool_name": tool, "tool_input": args, "cwd": str(cwd)}
+    if event.get("event") == "post_edit" and tool.lower() in {"edit", "write"}:
+        payload["tool_input"] = {"file_path": str(cwd / _text(args.get("path", args.get("file_path")), "input.path"))}
+        res = import_module("post-edit-check").post_edit(payload)
         return {"decision": "diagnostic", "message": res["hookSpecificOutput"]["additionalContext"]} if res else {"decision": "allow"}
-    if ev.get("event") != "pre_tool":
-        raise PolicyError("Expected pre_tool or post_edit")
+    if event.get("event") != "pre_tool":
+        raise PolicyError("Expected pre_tool or post_edit for an edit or write")
     if tool.lower() == "bash":
         _text(args.get("command"), "input.command")
-        pl["tool_name"] = "Bash"
+        payload["tool_name"] = "Bash"
     if not tool.endswith("__merge_pull_request"):
         for name in ("block-rm", "require-tmux"):
-            if res := import_module(name).check(pl):
+            if res := import_module(name).check(payload):
                 return {"decision": "deny", "reason": res["hookSpecificOutput"]["permissionDecisionReason"]}
-        br = import_module("protected-branches")
-        if not any(br.merge_target(w, cwd) for _, entries in br.check_pushes(pl) for w in entries):
+        branches = import_module("protected-branches")
+        parsed = branches.check_pushes(payload)
+        if not any(branches.merge_target(w, cwd) for _, entries in parsed for w in entries):
             return {"decision": "allow"}
     return {"decision": "deny", "reason": "此处不能合并 PR，请用户自行合并。"}
 
@@ -52,7 +53,7 @@ def _eval_host(kind, tool, args, cwd):
     if res["decision"] == "diagnostic" and kind == "post_edit":
         return res["message"]
     if res["decision"] != "allow":
-        raise ValueError("Unexpected policy response")
+        raise ValueError("Unexpected safety policy response")
     return None
 
 
@@ -60,33 +61,37 @@ def _alma_api(path):
     conn = HTTPConnection("127.0.0.1", int(os.getenv("ALMA_PORT", "23001")), timeout=2)
     try:
         conn.request("GET", "/api/" + path)
-        if (resp := conn.getresponse()).status != 200:
-            raise ValueError("Alma workspace lookup failed")
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise ValueError("Alma could not resolve the current workspace")
         return json.load(resp)
     finally:
         conn.close()
 
 
-def _alma(ev):
-    call = ev["input"]
+def _handle_alma(event):
+    call = event["input"]
     tool, args, ctx = call["tool"], call["args"], call.get("context") or {}
-    if tid := ctx.get("threadId"):
-        cur = next((t for t in _alma_api("threads") if t["id"] == tid), None) or _alma_api("threads/" + quote(tid, safe=""))
+    if thread := ctx.get("threadId"):
+        # The single-thread endpoint also returns the full conversation.
+        cur = next((t for t in _alma_api("threads") if t["id"] == thread), None) or _alma_api("threads/" + quote(thread, safe=""))
         cwd = _alma_api("workspaces/" + quote(cur["workspaceId"], safe=""))["path"]
     else:
         cwd = ctx.get("cwd") or Path.cwd()
-    if ev["hook"] == "tool.willExecute":
+    if event["hook"] == "tool.willExecute":
         _eval_host("pre_tool", tool, args, cwd)
         return {"decision": "allow"}
     if not (msg := _eval_host("post_edit", tool, args, cwd)):
         return {}
     res = call["result"]
-    return {"updatedInput": {"result": {**res, "postEditDiagnostic": msg}}} if isinstance(res, dict) else {"updatedInput": {"result": f"{res}\n{msg}"}} if isinstance(res, str) else {}
+    if isinstance(res, dict):
+        return {"updatedInput": {"result": {**res, "postEditDiagnostic": msg}}}
+    return {"updatedInput": {"result": f"{res}\n{msg}"}} if isinstance(res, str) else {}
 
 
-def _dsh(ev):
-    tool, args, cwd = ev["tool_name"], ev["tool_input"], Path(ev["cwd"])
-    if ev["hook_event_name"] == "PreToolUse":
+def _handle_dsh(event):
+    tool, args, cwd = event["tool_name"], event["tool_input"], Path(event["cwd"])
+    if event["hook_event_name"] == "PreToolUse":
         _eval_host("pre_tool", tool, args, cwd / (args.get("workdir") or ".") if tool == "bash" else cwd)
         return {}
     paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE) if tool == "apply_patch" else [args["file_path"]]
@@ -97,10 +102,11 @@ def _dsh(ev):
 if __name__ == "__main__":
     host = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--host" else None
     try:
-        out = {"alma": _alma, "dsh": _dsh}[host](json.load(sys.stdin)) if host else evaluate(json.load(sys.stdin))
-    except (PolicyError, OSError, ValueError, KeyError, TypeError, HTTPException, subprocess.SubprocessError) as err:
+        data = json.load(sys.stdin)
+        output = {"alma": _handle_alma, "dsh": _handle_dsh}[host](data) if host else evaluate(data)
+    except (PolicyError, OSError, ValueError, KeyError, TypeError, HTTPException, subprocess.SubprocessError) as error:
         if host == "dsh":
-            print(err, file=sys.stderr)
+            print(error, file=sys.stderr)
             sys.exit(2)
-        out = {"decision": "block" if host == "alma" else "deny", "reason": str(err)}
-    print(json.dumps(out, ensure_ascii=False))
+        output = {"decision": "block" if host == "alma" else "deny", "reason": str(error)}
+    print(json.dumps(output, ensure_ascii=False))

@@ -7,9 +7,10 @@ from _hook_common import commands, deny, run, shell_texts
 
 
 def check(payload):
-    if any(Path(ws[0]).name == "rm" for text in shell_texts(payload) for ws in commands(text)):
-        trash = "trash-put --" if shutil.which("trash-put") else "trash"
-        return deny(f"禁止执行 rm；请改用 {trash} <path>，不要通过包装命令绕过。")
+    for text in shell_texts(payload):
+        if any(Path(words[0]).name == "rm" for words in commands(text)):
+            trash = "trash-put --" if shutil.which("trash-put") else "trash"
+            return deny(f"禁止执行 rm；请改用 {trash} <path>，不要通过包装命令绕过。")
     return {}
 
 
