@@ -13,7 +13,7 @@ Personal skills, subagents, global system prompt, and safety hooks for LLM codin
 | [`testing-discipline/`](testing-discipline/SKILL.md) | Intent, oracle, mutant-verified testing, real deps, eval hygiene, ablation. |
 
 - **Safety hooks** ([`hooks/`](hooks/), not a sandbox): `block-rm` (`trash-put`/`trash`), `protected-branches` (protected pushes & unauthorized merges; Claude Code accepts `允许合并 PR #12`), `require-tmux`, `post-edit-check` (`ruff`/`oxlint`/`rustfmt`/`gofmt`). Install from checkout (`--uninstall`, `--config-dir DIR`; needs Python 3, `uv`, plus `git`/`gh` for branch checks and `@deepseek-ai/dsh-hooks-claude-code` for `dsh`): `python3 harness/install.py <claude|pi|alma|dsh>`.
-- **Subagents** ([`agents/`](agents/), [Apache-2.0](agents/LICENSE)): copy [`code-explorer`](agents/code-explorer.md), [`code-architect`](agents/code-architect.md), [`code-reviewer`](agents/code-reviewer.md) into `.claude/agents/`.
+- **Subagents** ([`agents/`](agents/), [Apache-2.0](agents/LICENSE), adapted from Anthropic's [`feature-dev/agents`](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents)): copy [`code-explorer`](agents/code-explorer.md), [`code-architect`](agents/code-architect.md), [`code-reviewer`](agents/code-reviewer.md) into `.claude/agents/` or `~/.claude/agents/`.
 - **System prompt**: [`system-prompt.md`](system-prompt.md) (project rules override it; it overrides skills).
 
 ## Tests and license

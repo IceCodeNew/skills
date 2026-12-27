@@ -692,7 +692,7 @@ def _dispatch(repo, args):
     cmd = args.command
     if cmd == "init":
         if missing := [t for t in ("age", "age-keygen") if shutil.which(t) is None]:
-            raise DevflowError(f"找不到 {'、'.join(missing)}。")
+            raise DevflowError(f"找不到 {'、'.join(missing)}。请安装 age（如 brew install age / sudo apt install age，https://github.com/FiloSottile/age）。")
         if repo.tip() is not None or repo.workflow_dir.exists():
             raise DevflowError(f"分支或 {repo.workflow_dir} 已存在。")
         ok_g, hook, rsn = guard_install(repo)
