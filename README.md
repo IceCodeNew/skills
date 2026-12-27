@@ -40,6 +40,7 @@ These hooks are guardrails, not a sandbox. Prerequisites: Python 3 and `uv`, plu
 
 ```bash
 uv run --script scripts/check_skill_frontmatter.py
+uv run --no-project --python 3.13 --with pyyaml python -B -m unittest discover -s tests/skills
 python3 -m unittest discover -s tests/devflow
 uv run --no-project --python 3.13 --with bashlex==0.18 --with pyyaml --with ruff --with trash-cli python -B -m unittest discover -s tests/hooks
 ```
