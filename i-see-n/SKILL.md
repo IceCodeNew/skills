@@ -9,7 +9,7 @@ dispatch_intent: "Route read-only code review or fast-profile development and fi
 
 Route tasks by mode, profile, and language; read only matching files relative to this directory so unrelated rules stay out of context.
 
-- **Review** (default, fail-closed read-only): applies to any diff, branch, PR, stack, or mixed review request. Keep diffs, measurements, and scratch outside the checkout; do not run patch commands or install dependencies so review stays side-effect-free.
+- **Review** (default, fail-closed read-only): applies to any diff, branch, PR, stack, standalone file review, or mixed review request. Runs Phase 1 (`profiles/review.md`) then Phase 2 (`profiles/deep.md`) by default; stop after Phase 1 when the user explicitly requests a fast-only review. Keep diffs, measurements, and scratch outside the checkout, and do not run patch commands or install dependencies. When strictly read-only (no network fetch, worktree creation, or temp-file writes), inspect existing local objects in memory, report static coverage and skipped checks, and do not cross read-only boundaries to satisfy a checklist.
 - **Development (`fast` only)**: applies only when designing, writing, fixing, or refactoring with no review requested. Stay read-only when designing; skip `profiles/review.md` and `profiles/deep.md`.
 
 ## Profiles and languages
@@ -19,7 +19,7 @@ Route tasks by mode, profile, and language; read only matching files relative to
   - [`profiles/code.md`](profiles/code.md): development code, tests, scripts, schemas, CI, build, or design changes only (skip on docs-only edits and in review, where `profiles/review.md` covers code checks).
   - [`profiles/review.md`](profiles/review.md): review Phase 1 (targets, risk checks, verification checklist, `Fast pass`).
   - [`profiles/deep.md`](profiles/deep.md): review Phase 2 (deep suite, `Deep pass and ablation`, report).
-- **Languages** (match from changed paths, manifests, shebangs, or explicit language request; skip all on docs-only edits or diffs):
+- **Languages** (match from actually changed files, traced call paths, shebangs, or explicit language request rather than unrelated root manifests; skip all on docs-only edits or diffs; for languages without a module below, rely on profiles and matching installed skills):
   - [`languages/c-cpp.md`](languages/c-cpp.md): C/C++, C/C++ build or sanitizer configs, Safe C/C++.
   - [`languages/go.md`](languages/go.md): `*.go`, `go.mod`.
   - [`languages/python.md`](languages/python.md): `*.py`, `pyproject.toml`, `uv`.
