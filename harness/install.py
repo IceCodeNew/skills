@@ -25,108 +25,96 @@ TARGETS = {
 def replace(path, content):
     if path.exists() and path.read_text() == content:
         return
-    # Dotfile managers link these files, so write through the link.
-    path = path.resolve()
+    path = path.resolve()  # Write through symlinks managed by dotfile tools.
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temp:
-        temp.write(content)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+        tmp.write(content)
     if path.exists():
-        shutil.copymode(path, temp.name)
-    Path(temp.name).replace(path)
+        shutil.copymode(path, tmp.name)
+    Path(tmp.name).replace(path)
 
 
-def _configure_alma(directory, python, uninstall):
-    path = directory / "hooks.json"
+def _alma(d, py, uninstall):
+    path, cmd = d / "hooks.json", shlex.join([str(py), "-E", "-s", str(POLICY), "--host", "alma"])
     data = json.loads(path.read_text()) if path.exists() else {}
-    hooks, run = data.setdefault("hooks", {}), shlex.join([str(python), "-E", "-s", str(POLICY), "--host", "alma"])
-    for event, matcher in (("tool.willExecute", f"^(?:Bash|{MCP})$"), ("tool.didExecute", "^(?:Write|Edit)$")):
-        groups = []
-        for g in hooks.get(event, []):
-            rem = [i for i in g.get("hooks", []) if i.get("command") != run]
-            if rem:
-                groups.append({**g, "hooks": rem} if len(rem) != len(g.get("hooks", [])) else g)
+    hooks = data.setdefault("hooks", {})
+    for ev, mat in (("tool.willExecute", f"^(?:Bash|{MCP})$"), ("tool.didExecute", "^(?:Write|Edit)$")):
+        grps = [{**g, "hooks": rem} if len(rem) != len(g.get("hooks", [])) else g for g in hooks.get(ev, []) if (rem := [i for i in g.get("hooks", []) if i.get("command") != cmd])]
         if not uninstall:
-            groups.append({"matcher": matcher, "hooks": [{"command": run, "timeout": 35000, "enabled": True}]})
-        if groups:
-            hooks[event] = groups
+            grps.append({"matcher": mat, "hooks": [{"command": cmd, "timeout": 35000, "enabled": True}]})
+        if grps:
+            hooks[ev] = grps
         else:
-            hooks.pop(event, None)
+            hooks.pop(ev, None)
     if not hooks:
         data.pop("hooks")
     if data or path.exists():
         replace(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
-def _configure_dsh(directory, python, uninstall):
-    config = directory / "safety-hooks.json"
-    hook = {"type": "command", "command": shlex.join([str(python), "-E", "-s", str(POLICY), "--host", "dsh"]), "timeout": 35}
+def _dsh(d, py, uninstall):
+    cfg = d / "safety-hooks.json"
+    hook = {"type": "command", "command": shlex.join([str(py), "-E", "-s", str(POLICY), "--host", "dsh"]), "timeout": 35}
     content = json.dumps({"PreToolUse": [{"matcher": f"^(?:bash|mcp__{MCP})$", "hooks": [hook]}], "PostToolUse": [{"matcher": "edit|write|apply_patch", "hooks": [hook]}]}, indent=2) + "\n"
-    if config.exists() and config.read_text() != content:
-        raise SystemExit(f"Refusing to overwrite unrelated hooks in {config}")
-    # Re-serializing the whole profile can discard comments or change !!js values.
-    block = f'- insert:\n    - id: safety-hooks\n      name: "@deepseek-ai/dsh-hooks-claude-code"\n      config:\n        configPath: {json.dumps(str(config))}\n'
+    if cfg.exists() and cfg.read_text() != content:
+        raise SystemExit(f"Refusing to overwrite unrelated hooks in {cfg}")
+    block = f'- insert:\n    - id: safety-hooks\n      name: "@deepseek-ai/dsh-hooks-claude-code"\n      config:\n        configPath: {json.dumps(str(cfg))}\n'
     changes = {}
-    for profile in ("desktop", "headless"):
-        path = directory / "profiles" / profile / "cordis.patch.yml"
-        original = path.read_text() if path.exists() else ""
-        rem = original.replace(block, "")
+    for prof in ("desktop", "headless"):
+        p = d / "profiles" / prof / "cordis.patch.yml"
+        orig = p.read_text() if p.exists() else ""
+        rem = orig.replace(block, "")
         if re.search(r"(?m)^\s*- id: safety-hooks\s*$", rem):
-            raise SystemExit(f"A different safety-hooks entry already exists in {path}")
-        entries = [line.rstrip() for line in rem.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+            raise SystemExit(f"A different safety-hooks entry already exists in {p}")
+        entries = [ln.rstrip() for ln in rem.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
         if uninstall:
-            # dsh refuses to load a patch file that is not a YAML list.
-            if rem != original and not entries:
-                rem += "[]\n"
+            if rem != orig and not entries:
+                rem += "[]\n"  # dsh refuses a non-list patch file.
         else:
             if entries == ["[]"]:
                 rem = re.sub(r"(?m)^\[\][ \t]*\n?", "", rem)
             elif entries and not entries[0].startswith("- "):
-                raise SystemExit(f"Rewrite {path} as an unindented block list first")
+                raise SystemExit(f"Rewrite {p} as an unindented block list first")
             rem += ("\n" if rem and not rem.endswith("\n") else "") + block
-        if rem != original:
-            changes[path] = rem
+        if rem != orig:
+            changes[p] = rem
     if not uninstall:
-        replace(config, content)
-    for path, updated in changes.items():
-        replace(path, updated)
+        replace(cfg, content)
+    for p, upd in changes.items():
+        replace(p, upd)
     if uninstall:
-        config.unlink(missing_ok=True)
+        cfg.unlink(missing_ok=True)
 
 
-def _configure_pi(directory, python, uninstall):
-    entry = directory / "extensions/pi-safety.ts"
-    content = (
-        f"import {{ safetyHooks }} from {json.dumps(str((HERE / 'pi/pi-safety.ts').resolve()))};\n"
-        f"export const hooks = safetyHooks({json.dumps(str(python))}, {json.dumps(str(POLICY))});\n"
-        "export default hooks.register;\n"
-    )
+def _pi(d, py, uninstall):
+    entry = d / "extensions/pi-safety.ts"
+    content = f"import {{ safetyHooks }} from {json.dumps(str((HERE / 'pi/pi-safety.ts').resolve()))};\nexport const hooks = safetyHooks({json.dumps(str(py))}, {json.dumps(str(POLICY))});\nexport default hooks.register;\n"
     if entry.exists() and entry.read_text() != content:
         raise SystemExit(f"Refusing to replace an unrelated extension at {entry}")
     entry.unlink(missing_ok=True) if uninstall else replace(entry, content)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host", choices=TARGETS)
-    parser.add_argument("--config-dir", type=Path)
-    parser.add_argument("--uninstall", action="store_true")
-    args = parser.parse_args()
-    directory = (args.config_dir or TARGETS[args.host]).expanduser().resolve()
-    venv = directory / "safety-hooks-venv"
-    marker, python = venv / ".managed-by-safety-hooks", venv / "bin/python"
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("host", choices=TARGETS)
+    p.add_argument("--config-dir", type=Path)
+    p.add_argument("--uninstall", action="store_true")
+    args = p.parse_args()
+    d = (args.config_dir or TARGETS[args.host]).expanduser().resolve()
+    venv = d / "safety-hooks-venv"
+    marker, py = venv / ".managed-by-safety-hooks", venv / "bin/python"
     if not args.uninstall:
         if not venv.exists():
             subprocess.run(["uv", "venv", "--python", "3.13", venv], check=True)
             marker.touch()
         if not marker.is_file():
             raise SystemExit(f"Refusing to modify an unrelated environment at {venv}")
-        subprocess.run(["uv", "pip", "install", "--python", python, "bashlex==0.18"], check=True)
+        subprocess.run(["uv", "pip", "install", "--python", py, "bashlex==0.18"], check=True)
     if args.host == "claude":
         script = HERE / "claude/configure-claude.py"
-        cmd = [sys.executable, script, "--uninstall"] if args.uninstall else [python, "-E", "-s", script]
-        subprocess.run(cmd, env={**os.environ, "CLAUDE_CONFIG_DIR": str(directory)}, check=True)
+        subprocess.run([sys.executable, script, "--uninstall"] if args.uninstall else [py, "-E", "-s", script], env={**os.environ, "CLAUDE_CONFIG_DIR": str(d)}, check=True)
     else:
-        {"alma": _configure_alma, "dsh": _configure_dsh, "pi": _configure_pi}[args.host](directory, python, args.uninstall)
+        {"alma": _alma, "dsh": _dsh, "pi": _pi}[args.host](d, py, args.uninstall)
     if args.uninstall and marker.is_file():
         shutil.rmtree(venv)
 

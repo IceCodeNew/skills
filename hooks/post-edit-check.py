@@ -7,20 +7,14 @@ from pathlib import Path
 
 from _hook_common import run
 
-LINTERS = {
-    ".py": ["ruff", "check"],
-    ".ts": ["oxlint"], ".tsx": ["oxlint"], ".js": ["oxlint"], ".jsx": ["oxlint"],
-    ".rs": ["rustfmt", "--check"],
-    ".go": ["gofmt", "-d"],
-}
+LINTERS = {".py": ["ruff", "check"], ".ts": ["oxlint"], ".tsx": ["oxlint"], ".js": ["oxlint"], ".jsx": ["oxlint"], ".rs": ["rustfmt", "--check"], ".go": ["gofmt", "-d"]}
 
 
 def post_edit(payload):
-    file = Path(payload.get("tool_input", {}).get("file_path", ""))
-    prefix = LINTERS.get(file.suffix)
-    if not prefix or not file.is_file():
+    f = Path(payload.get("tool_input", {}).get("file_path", ""))
+    if not (prefix := LINTERS.get(f.suffix)) or not f.is_file():
         return {}
-    cmd = [*prefix, str(file)]
+    cmd = [*prefix, str(f)]
     if not shutil.which(cmd[0]):
         msg = f"Post-edit check skipped: install {cmd[0]} locally; no package was downloaded."
     else:
