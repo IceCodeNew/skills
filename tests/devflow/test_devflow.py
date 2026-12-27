@@ -40,6 +40,13 @@ def run(cwd, *args, env, check=True, input=None):
     return res
 
 
+def write_exec(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wt(path, text)
+    path.chmod(0o755)
+    return path
+
+
 class Project:
     def __init__(self, base: Path):
         self.base, self.path, self.remote = base, base / "project", base / "remote.git"
@@ -50,11 +57,11 @@ class Project:
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
         run(base, "git", "init", "-q", "--bare", self.remote, env=self.env)
         run(base, "git", "init", "-q", "-b", "main", self.path, env=self.env)
-        for args in (("config", "user.name", "Test"), ("config", "user.email", "test@example.com")):
-            self.git(*args)
+        for a in (("config", "user.name", "Test"), ("config", "user.email", "test@example.com")):
+            self.git(*a)
         wt(self.path / "README.md", "demo\n")
-        for args in (("add", "README.md"), ("commit", "-q", "-m", "init"), ("remote", "add", "origin", self.remote)):
-            self.git(*args)
+        self.commit("README.md", msg="init")
+        self.git("remote", "add", "origin", self.remote)
 
     def git(self, *args, check=True, input=None):
         return run(self.path, "git", *args, env=self.env, check=check, input=input)
@@ -62,14 +69,18 @@ class Project:
     def git_out(self, *args, input=None) -> str:
         return self.git(*args, input=input).stdout.decode().strip()
 
-    def devflow(self, *args, check=True):
-        return run(self.path, sys.executable, CLI, *args, env=self.env, check=check)
+    def commit(self, *paths, msg="c"):
+        self.git("add", *paths)
+        self.git("commit", "-qm", msg)
+
+    def devflow(self, *args, check=True, cwd=None, cli=CLI):
+        return run(cwd or self.path, sys.executable, cli, *args, env=self.env, check=check)
 
     def init(self, check=True):
         return self.devflow("init", check=check)
 
-    def status(self) -> str:
-        return self.devflow("status").stdout.decode()
+    def status(self, cwd=None) -> str:
+        return self.devflow("status", cwd=cwd).stdout.decode()
 
     def tip(self, ref=BRANCH) -> str:
         return self.git_out("rev-parse", ref)
@@ -176,8 +187,8 @@ class TestCase(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.p = Project(Path(d.name))
 
-    def fail_df(self, *args):
-        res = self.p.devflow(*args, check=False)
+    def fail_df(self, *args, **kw):
+        res = self.p.devflow(*args, check=False, **kw)
         self.assertNotEqual(res.returncode, 0)
         return res
 
@@ -245,7 +256,7 @@ class InitTest(TestCase):
     @unittest.skipUnless(os.name == "posix", "requires byte paths")
     def test_non_utf8_worktree_and_identity_paths_survive_round_trip(self):
         linked = self.p.wt_add(os.fsdecode(b"linked-\xff"))
-        self.assertIn(os.fsencode(linked), run(linked, sys.executable, CLI, "status", env=self.p.env).stdout)
+        self.assertIn(os.fsencode(linked), self.p.devflow("status", cwd=linked).stdout)
         self.p.devflow("init", "--identity", self.p.base / os.fsdecode(b"key-\xff"))
         self.p.devflow("save")
         self.assertEqual(self.p.snapshot_count(), 1)
@@ -254,7 +265,7 @@ class InitTest(TestCase):
         inst = self.p.base / "devflow"
         run(self.p.base, "cp", "-r", ROOT / "devflow", inst, env=self.p.env)
         (inst / "assets/template/stages/broken.md").symlink_to(self.p.base / "missing")
-        self.assertNotEqual(run(self.p.path, sys.executable, inst / "scripts/devflow.py", "init", env=self.p.env, check=False).returncode, 0)
+        self.fail_df("init", cli=inst / "scripts/devflow.py")
         self.assertFalse(self.p.workflow.exists())
         self.p.init()
         self.assertEqual(self.p.snapshot_count(), 1)
@@ -283,8 +294,9 @@ class PushGuardTest(TestCase):
 
     def test_guard_blocks_copied_ciphertext_and_damaged_private_refs(self):
         (self.p.path / "archive.bin").write_bytes(self.p.git("show", f"{BRANCH}:workflow.tar.age").stdout)
-        for args in (("add", "archive.bin"), ("commit", "-qm", "Copy"), ("rm", "-q", "archive.bin"), ("commit", "-qm", "Remove")):
-            self.p.git(*args)
+        self.p.commit("archive.bin", msg="Copy")
+        self.p.git("rm", "-q", "archive.bin")
+        self.p.git("commit", "-qm", "Remove")
         self.fail_git("push", "origin", "main")
         self.p.git("reset", "--hard", "HEAD~2")
         self.p.git("tag", "archive", BRANCH)
@@ -318,11 +330,8 @@ class HookIntegrationTest(TestCase):
     def _install_external(self, orig_src, dispatch='exec "$(dirname "$0")/pre-push.original" "$@"\n'):
         self.p.git("config", "core.hooksPath", ".hooks")
         hook = self.p.path / ".hooks/pre-push"
-        hook.parent.mkdir(exist_ok=True)
-        for p, s in ((hook.with_name("pre-push.original"), orig_src), (hook, rt(ROOT / "devflow/assets/pre-push-wrapper") + dispatch)):
-            wt(p, s)
-            p.chmod(0o755)
-        return hook
+        write_exec(hook.with_name("pre-push.original"), orig_src)
+        return write_exec(hook, rt(ROOT / "devflow/assets/pre-push-wrapper") + dispatch)
 
     def test_unprotected_external_hooks_block_init_across_worktrees_and_overrides(self):
         self.p.git("config", "core.hooksPath", ".husky")
@@ -334,11 +343,8 @@ class HookIntegrationTest(TestCase):
         self.p.git("push", "origin", "main")
         self.p.git("-C", self.p.remote, "config", "core.hooksPath", ".hooks")
         linked = self.p.wt_add("linked", self.p.remote, "main")
-        h = linked / ".hooks/pre-push"
-        h.parent.mkdir()
-        h.write_bytes((ROOT / "devflow/assets/pre-push-wrapper").read_bytes())
-        h.chmod(0o755)
-        self.assertNotEqual(run(linked, sys.executable, CLI, "init", env=self.p.env, check=False).returncode, 0)
+        write_exec(linked / ".hooks/pre-push", rt(ROOT / "devflow/assets/pre-push-wrapper"))
+        self.fail_df("init", cwd=linked)
 
     def test_external_wrapper_allows_pre_init_pushes_preserves_stdin_and_guards_private_ref(self):
         self._install_external("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n(Path.home() / 'refs').write_bytes(sys.stdin.buffer.read())\n")
@@ -362,14 +368,13 @@ class HookIntegrationTest(TestCase):
         self.fail_df("init")
         self.assertFalse(outside.exists())
         hook.unlink()
-        wt(hook, "#!/bin/sh\necho original >&2\nexit 1\n")
-        hook.chmod(0o755)
+        write_exec(hook, "#!/bin/sh\necho original >&2\nexit 1\n")
         chained = hook.with_name("pre-push.devflow-chained")
         chained.symlink_to(self.p.base / "missing")
         self.fail_df("init")
         chained.unlink()
         wt(hook.with_name("policy"), "blocked by policy")
-        wt(hook, '#!/bin/sh\n[ "$(basename "$0")" = pre-push ] || exit 0\ncat "$(dirname "$0")/policy" >&2\nexit 1\n')
+        write_exec(hook, '#!/bin/sh\n[ "$(basename "$0")" = pre-push ] || exit 0\ncat "$(dirname "$0")/policy" >&2\nexit 1\n')
         self.p.init()
         self.p.devflow("guard")
         self.assertIn(b"blocked by policy", self.fail_git("push", "origin", "main").stderr)
@@ -468,9 +473,8 @@ class WorkflowLifecycleTest(TestCase):
                 info = tarfile.TarInfo(member)
                 info.size = 2
                 tar.addfile(info, io.BytesIO(b"{}"))
-            snap = self.p.base / "snap.age"
-            snap.write_bytes(run(self.p.path, "age", "-r", rec, env=self.p.env, input=buf.getvalue()).stdout)
-            tree = self.p.git_out("mktree", input=f"100644 blob {self.p.git_out('hash-object', '-w', snap)}\tworkflow.tar.age\n".encode())
+            blob = self.p.git_out("hash-object", "-w", "--stdin", input=run(self.p.path, "age", "-r", rec, env=self.p.env, input=buf.getvalue()).stdout)
+            tree = self.p.git_out("mktree", input=f"100644 blob {blob}\tworkflow.tar.age\n".encode())
             old = self.p.git_out("commit-tree", tree, "-p", BRANCH, "-m", "old")
             self.p.git("update-ref", f"refs/heads/{BRANCH}", self.p.git_out("commit-tree", f"{BRANCH}^{{tree}}", "-p", old, "-m", "cur"))
             self.fail_df("load", "--rev", old)
@@ -510,16 +514,15 @@ class IntegrationsTest(TestCase):
         run(self.p.base, "cp", "-r", ROOT / "devflow", inst, env=self.p.env)
         run(self.p.base, "chmod", "-R", "a-w", inst, env=self.p.env)
         self.addCleanup(subprocess.run, ["chmod", "-R", "u+w", str(inst)], check=False)
-        cli = inst / "scripts/devflow.py"
+        cli, plugins = inst / "scripts/devflow.py", self.p.workflow / "stages/testing/plugins"
         for args in (("init",), ("add-plugin", "--stage", "testing", "--template", "testing/services.md")):
-            run(self.p.path, sys.executable, cli, *args, env=self.p.env)
-        plugins = self.p.workflow / "stages/testing/plugins"
+            self.p.devflow(*args, cli=cli)
         self.assertTrue((plugins / "services.md").is_file())
         for n in range(2, 100):
             (plugins / f"services-{n}.md").touch()
-        run(self.p.path, sys.executable, cli, "add-plugin", "--stage", "testing", "--template", "testing/services.md", env=self.p.env)
+        self.p.devflow("add-plugin", "--stage", "testing", "--template", "testing/services.md", cli=cli)
         self.assertTrue((plugins / "services-100.md").is_file())
-        self.assertIn("找不到环节", run(self.p.path, sys.executable, cli, "add-plugin", "--stage", "../..", "--template", "unknown.md", env=self.p.env, check=False).stderr.decode())
+        self.assertIn("找不到环节", self.fail_df("add-plugin", "--stage", "../..", "--template", "unknown.md", cli=cli).stderr.decode())
 
     def test_sync_default_targets_explicit_files_crlf_and_worktrees(self):
         self.p.init()
@@ -540,10 +543,9 @@ class IntegrationsTest(TestCase):
         self.assertIn("缺少指引块", self.p.status())
         self.p.devflow("sync")
         self.assertIn(f"{self.p.path / 'CLAUDE.md'}（已写入）", self.p.status())
-        self.p.git("add", "AGENTS.md")
-        self.p.git("commit", "-qm", "pointer")
+        self.p.commit("AGENTS.md", msg="pointer")
         linked = self.p.wt_add("linked " if os.name != "nt" else "linked")
-        self.assertIn(f"指引块：{linked / 'AGENTS.md'}（已写入）", run(linked, sys.executable, CLI, "status", env=self.p.env).stdout.decode())
+        self.assertIn(f"指引块：{linked / 'AGENTS.md'}（已写入）", self.p.status(cwd=linked))
         if os.name != "nt":
             nl = self.p.base / "two\nlines.md"
             self.p.devflow("sync", "--file", nl)
@@ -572,8 +574,8 @@ class IntegrationsTest(TestCase):
         self.assertNotIn("工作树以外", self.p.status())
         linked = self.p.wt_add("linked")
         (linked / "AGENTS.md").symlink_to(".git")
-        for args in ([], ["--file", "AGENTS.md"]):
-            self.assertNotEqual(run(linked, sys.executable, CLI, "sync", *args, env=self.p.env, check=False).returncode, 0)
+        for args in ((), ("--file", "AGENTS.md")):
+            self.fail_df("sync", *args, cwd=linked)
 
     def test_remote_build_sync_privacy_exclusions_submodules_symlinks_and_stdin(self):
         bscript = rt(ROOT / "devflow/assets/plugins/development/remote-build.md").split("<<'REMOTE_BUILD'\n", 1)[1].split("\nREMOTE_BUILD", 1)[0]
@@ -629,11 +631,7 @@ class EditorTest(TestCase):
         entered, release = self.p.base / f"e-{tag}", self.p.base / f"r-{tag}"
         os.mkfifo(entered)
         os.mkfifo(release)
-        hook = None
-        if hook_phase:
-            hook = self.p.path / ".git/hooks/reference-transaction"
-            wt(hook, f'#!/bin/sh\n[ "$1" = {hook_phase} ] || exit 0\necho ok > {shlex.quote(str(entered))}\nread -r _ < {shlex.quote(str(release))}\n')
-            hook.chmod(0o755)
+        hook = write_exec(self.p.path / ".git/hooks/reference-transaction", f'#!/bin/sh\n[ "$1" = {hook_phase} ] || exit 0\necho ok > {shlex.quote(str(entered))}\nread -r _ < {shlex.quote(str(release))}\n') if hook_phase else None
         with ThreadPoolExecutor(max_workers=1) as pool, entered.open("r+b", buffering=0) as s, release.open("r+b", buffering=0) as r:
             fut = pool.submit(fn, *(args if hook_phase else (*args, entered, release)))
             try:
