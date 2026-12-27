@@ -7,16 +7,27 @@ from pathlib import Path
 
 from _hook_common import run
 
+MAX_DIAGNOSTIC_CHARS = 8000
 LINTERS = {
     ".py": ["ruff", "check"],
-    ".ts": ["oxlint"], ".tsx": ["oxlint"], ".js": ["oxlint"], ".jsx": ["oxlint"],
+    ".ts": ["oxlint"],
+    ".tsx": ["oxlint"],
+    ".js": ["oxlint"],
+    ".jsx": ["oxlint"],
     ".rs": ["rustfmt", "--check"],
     ".go": ["gofmt", "-d"],
 }
 
 
 def post_edit(payload):
-    file = Path(payload.get("tool_input", {}).get("file_path", ""))
+    tool_input = payload.get("tool_input") or {}
+    raw_path = tool_input.get("file_path") or ""
+    if not raw_path:
+        return {}
+    file = Path(raw_path)
+    if not file.is_absolute():
+        file = Path(payload["cwd"]) / file
+    file = file.resolve()
     prefix = LINTERS.get(file.suffix)
     if not prefix or not file.is_file():
         return {}
@@ -31,7 +42,10 @@ def post_edit(payload):
         else:
             if res.returncode == 0 and not (cmd[0] == "gofmt" and res.stdout):
                 return {}
-            msg = f"Post-edit {cmd[0]} exit {res.returncode}:\n{res.stdout}{res.stderr}"
+            body = f"{res.stdout}{res.stderr}"
+            if len(body) > MAX_DIAGNOSTIC_CHARS:
+                body = body[:MAX_DIAGNOSTIC_CHARS] + "\n...(truncated)"
+            msg = f"Post-edit {cmd[0]} exit {res.returncode}:\n{body}"
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}
 
 

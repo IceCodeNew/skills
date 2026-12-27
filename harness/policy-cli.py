@@ -24,10 +24,13 @@ def _text(value, field):
 def evaluate(event):
     if not isinstance(event, dict) or not isinstance(event.get("input"), dict):
         raise PolicyError("Expected a JSON event with an input object")
-    tool, cwd, args = _text(event.get("tool"), "tool"), Path(_text(event.get("cwd"), "cwd")), event["input"]
+    tool = _text(event.get("tool"), "tool")
+    cwd = Path(_text(event.get("cwd"), "cwd"))
+    args = event["input"]
     payload = {"tool_name": tool, "tool_input": args, "cwd": str(cwd)}
     if event.get("event") == "post_edit" and tool.lower() in {"edit", "write"}:
-        payload["tool_input"] = {"file_path": str(cwd / _text(args.get("path", args.get("file_path")), "input.path"))}
+        raw_path = args.get("path") or args.get("file_path")
+        payload["tool_input"] = {"file_path": str(cwd / _text(raw_path, "input.path"))}
         res = import_module("post-edit-check").post_edit(payload)
         return {"decision": "diagnostic", "message": res["hookSpecificOutput"]["additionalContext"]} if res else {"decision": "allow"}
     if event.get("event") != "pre_tool":
@@ -41,7 +44,7 @@ def evaluate(event):
                 return {"decision": "deny", "reason": res["hookSpecificOutput"]["permissionDecisionReason"]}
         branches = import_module("protected-branches")
         parsed = branches.check_pushes(payload)
-        if not any(branches.merge_target(w, cwd) for _, entries in parsed for w in entries):
+        if not any(branches.merge_target(words, cwd) for _, entries in parsed for words in entries):
             return {"decision": "allow"}
     return {"decision": "deny", "reason": "此处不能合并 PR，请用户自行合并。"}
 
@@ -58,7 +61,8 @@ def _eval_host(kind, tool, args, cwd):
 
 
 def _alma_api(path):
-    conn = HTTPConnection("127.0.0.1", int(os.getenv("ALMA_PORT", "23001")), timeout=2)
+    port = int(os.getenv("ALMA_PORT") or "23001")
+    conn = HTTPConnection("127.0.0.1", port, timeout=2)
     try:
         conn.request("GET", "/api/" + path)
         resp = conn.getresponse()
@@ -75,7 +79,8 @@ def _handle_alma(event):
     if thread := ctx.get("threadId"):
         # The single-thread endpoint also returns the full conversation.
         cur = next((t for t in _alma_api("threads") if t["id"] == thread), None) or _alma_api("threads/" + quote(thread, safe=""))
-        cwd = _alma_api("workspaces/" + quote(cur["workspaceId"], safe=""))["path"]
+        workspace_id = cur.get("workspaceId")
+        cwd = _alma_api("workspaces/" + quote(workspace_id, safe=""))["path"] if workspace_id else (ctx.get("cwd") or Path.cwd())
     else:
         cwd = ctx.get("cwd") or Path.cwd()
     if event["hook"] == "tool.willExecute":
@@ -95,7 +100,7 @@ def _handle_dsh(event):
         _eval_host("pre_tool", tool, args, cwd / (args.get("workdir") or ".") if tool == "bash" else cwd)
         return {}
     paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE) if tool == "apply_patch" else [args["file_path"]]
-    msgs = [m for p in dict.fromkeys(paths) if (m := _eval_host("post_edit", "edit", {"path": p}, cwd))]
+    msgs = [m for path in dict.fromkeys(paths) if (m := _eval_host("post_edit", "edit", {"path": path}, cwd))]
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(msgs)}} if msgs else {}
 
 
