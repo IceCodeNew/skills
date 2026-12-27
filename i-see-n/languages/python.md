@@ -1,12 +1,6 @@
 # Python
 
-Applies only when the task involves Python source, `pyproject.toml`, or Python tooling.
+Applies only to Python source, `pyproject.toml`, or Python tooling.
 
-## Skills
-
-- **Fast**: `friendly-python` (`psiace`); `pydantic` (Pydantic; `pydantic/skills`); `modern-python` (`tob` — development mode only; in read-only review, audit Python tooling and config statically against `pyproject.toml` and lockfiles without activating PATH shims).
-
-## Pitfalls and self-checks
-
-- **Multiprocessing on macOS**: `ProcessPoolExecutor` defaults to `spawn` and cannot unpickle functions defined in a stdin heredoc (`python3 - <<'PY'`); place worker entry points in a `.py` file.
-- **Atomic file publish**: use `os.link` followed by `os.unlink` to preserve no-overwrite semantics, or `os.replace` when overwrite is allowed, rather than writing directly to the final path.
+- **Fast skills**: `friendly-python` (`psiace`); `pydantic` (`pydantic/skills`); `modern-python` (`tob` — dev only; in review, audit `pyproject.toml`/lockfiles statically without PATH shims).
+- **Pitfalls**: on macOS, `ProcessPoolExecutor` (`spawn`) cannot unpickle functions from stdin heredocs — put workers in a `.py` file. Publish atomically via `.partial` + `os.link`/`os.unlink` (no-overwrite) or `os.replace`.

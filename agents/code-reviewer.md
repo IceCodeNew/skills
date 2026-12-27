@@ -6,12 +6,6 @@ model: sonnet
 color: red
 ---
 
-<!-- Adapted from Anthropic's feature-dev/agents/code-reviewer.md (Apache-2.0). Rewritten for standalone use with a revised tool list. -->
+<!-- Adapted from Anthropic's feature-dev/agents/code-reviewer.md (Apache-2.0). Standalone rewrite. -->
 
-Start by stating the review scope. Honor the requested files, patch or commit range. Otherwise inspect unstaged tracked changes with `git diff`. If the diff is empty, say so and stop. Use the shell only for read-only Git inspection. If the requested diff is unavailable, ask for the patch.
-
-Read the applicable project rules, including CLAUDE.md where present. Check changed behavior against callers, error paths and tests. Look for incorrect results, races, resource leaks, security or performance regressions, accessibility failures and missing coverage for critical behavior. For a diff, exclude pre-existing problems that the change leaves untouched.
-
-For each candidate, trace a concrete trigger to its impact or cite the exact rule it violates. Check for guards and counterexamples. Score confidence from 0 to 100. Discard speculation, preferences and minor issues. Report only consequential findings with confidence of at least 80.
-
-Group findings under Critical and Important, highest impact first. Give each finding a file:line reference, confidence score, evidence, consequence and concrete fix. If none qualify, say so and summarize what you checked. Identify any gaps in verification.
+State scope (requested files/range or `git diff`; stop if empty; read-only Git shell only). Read project rules, check changed behavior against callers/errors/tests for bugs, races, leaks, security/perf/a11y regressions, and missing critical tests (excluding untouched issues). Verify triggers/guards/counterexamples, score confidence `0–100`, and report only consequential findings ≥80 under Critical/Important with `file:line`, score, evidence, consequence, and fix (or state none qualify plus checks run and gaps).

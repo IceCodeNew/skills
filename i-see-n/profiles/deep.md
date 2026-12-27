@@ -1,21 +1,14 @@
 # Deep profile
 
-Load only in review mode after [`review.md`](review.md) completes. Never load during development.
+Load only in review after [`review.md`](review.md).
 
 ## Deep suite
 
-Load matching skills below (all `tob`) plus any deep-tier skills declared in matched `../languages/<lang>.md` modules:
-
-- `sharp-edges` — public APIs, config schemas, auth, or crypto.
-- `differential-review` — untrusted input, auth/authz, or secrets.
-- `supply-chain-risk-auditor` — dependency manifests or lockfiles.
-- `agentic-actions-auditor` — GitHub Actions workflows running an AI agent.
-
-Keep orchestrators named in language modules in the main thread; delegate only independent checks a child's tools can finish within concurrency limits.
+Load matching `tob` skills plus language deep skills: `sharp-edges` (public APIs, config schemas, auth/crypto), `differential-review` (untrusted input, auth/authz, secrets), `supply-chain-risk-auditor` (manifests/lockfiles), `agentic-actions-auditor` (AI-agent GitHub Actions). Keep language orchestrators in the main thread; delegate only bounded independent checks.
 
 ## Deep pass and ablation
 
-1. Run matching deep audits read-only (never build, run tests, or load executable config merely to review) and verify simplifications behind medium and high findings.
-2. Run ablations in a disposable worktree at the captured head (a worktree does not isolate permissions). Execute project code only if the user explicitly authorized execution at that revision or the sandbox blocks credentials, network, and outside writes; otherwise stay static and label the check static.
-3. When permitted, run the narrowest check before and after removing one abstraction using existing toolchains and cached dependencies, record both outcomes (a failing baseline or missing dependency is inconclusive), and delete the worktree.
-4. Reconcile fast and deep passes, correcting or withdrawing disproved findings. In standalone chat reviews, report revision range, verified findings, complexity deltas, applied skills and scope, checks run or skipped, missing checks, and remaining cleanup.
+1. Run matching deep audits read-only (no builds, tests, or executable configs merely to review) and verify medium/high simplifications.
+2. Run ablations in a disposable worktree at the captured head (worktrees do not isolate permissions). Execute project code only when explicitly authorized at that revision or sandboxed against creds/network/outside writes; else stay static and label it static.
+3. When permitted, run the narrowest check before/after removing one abstraction with cached deps, record both outcomes (failing baseline or missing dep is inconclusive), and delete the worktree.
+4. Reconcile fast and deep passes, withdrawing disproved findings. In chat reviews, report revision range, verified findings, complexity deltas, applied skills/scope, checks run/skipped, missing checks, and remaining cleanup.

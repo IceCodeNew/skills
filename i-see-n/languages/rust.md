@@ -1,12 +1,6 @@
 # Rust
 
-Applies only when the task involves Rust source or `Cargo.toml`.
-
-## Skills
+Applies only to Rust source or `Cargo.toml`.
 
 - **Fast**: `fast-rust` (`psiace`).
-- **Deep (review only)**: `rust-review` (`tob` — Rust `unsafe`, FFI, concurrency, or untrusted panics).
-
-## Execution notes
-
-- Keep `rust-review` in the main thread as the orchestrator; delegate only independent checks a child's tools can finish within concurrency limits.
+- **Deep (review only)**: `rust-review` (`tob` — `unsafe`, FFI, concurrency, untrusted panics); keep in main thread as orchestrator and delegate only bounded independent checks.
