@@ -395,22 +395,33 @@ class UserSafety(unittest.TestCase):
             self.assertEqual(self.invoke("pre", heredoc), {})
             self.assert_denied("pre", heredoc + "\nrm x")
 
-    def test_round1_security_and_boundary_regressions(self):
-        # 1. Non-dash << heredoc must not treat tab-indented delimiter as closing delimiter.
-        smuggled = "echo \"$(cat <<'EOF'\n\tEOF\n)\" '\nEOF\n)\" ; rm -rf / # '"
-        self.assert_denied("pre", smuggled)
-        self.assertEqual(self.portable(smuggled)["decision"], "deny")
+    def test_round1_and_round2_security_and_boundary_regressions(self):
+        # 1. Heredoc smuggling: non-dash << tab delimiter and single-quoted decoy.
+        smuggled_tab = "echo \"$(cat <<'EOF'\n\tEOF\n)\" '\nEOF\n)\" ; rm -rf / # '"
+        smuggled_single = "echo '$(cat <<\"EOF\"\n' ; rm -rf / ; echo '\nEOF\n)'"
+        for cmd in (smuggled_tab, smuggled_single):
+            self.assert_denied("pre", cmd)
+            self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
         valid_tab_heredoc = "git commit -m \"$(cat <<-'EOF'\n\tfix: body\n\tEOF\n)\""
         self.assertEqual(self.invoke("pre", valid_tab_heredoc), {})
 
-        # 2. Attached/bundled env -S, shell -c with intervening options/--, ksh -c, and wrapper flags.
+        # 2. Wrappers, env -- VAR=VAL, xargs dynamic targets, and shell -c/-O/-co/-/fish flags.
         bypass_commands = (
             "env -S'rm -rf work'",
             "env -iS 'rm -rf work'",
             "env -S'git push origin main'",
+            "env -- FOO=bar rm -rf /",
+            "printf 'rm -rf /\\n' | xargs env",
+            "printf 'rm -rf /\\n' | xargs nice",
+            "printf 'rm -rf /\\n' | xargs sh",
             "bash -c -- 'rm -rf work'",
             "sh -c -e 'git push origin main'",
+            "bash -O extglob -c 'rm -rf /'",
+            "bash -co pipefail 'rm -rf /'",
+            "bash -c - 'rm -rf /'",
             "ksh -c 'rm -rf work'",
+            "fish -C 'rm -rf /'",
+            "fish --command='rm -rf /'",
             "printf x | xargs -L 1 rm",
             "sudo -D /tmp rm f",
             "sudo --unknown-flag rm f",
@@ -421,24 +432,41 @@ class UserSafety(unittest.TestCase):
         # Script's own -c flag after filename must not be parsed as bash -c.
         self.assertEqual(self.invoke("pre", "bash scripts/build.sh -c '[[ config ]]'"), {})
 
-        # 3. PR merge target spoofing via unrelated flag values and gh api URL/query bypasses.
-        self.assert_denied("merge", 'gh pr merge 12 -b "-Rother/unprotected-repo"')
-        self.assert_denied("merge", 'gh pr merge 12 -R owner/repo -b "-Rother/repo"')
+        # 3. Non-vacuous PR merge flag spoofing, bundled short flags, and gh api bypasses.
+        self.prompt("允许合并 PR #12")
+        self.assert_allowed("merge", 'gh pr merge 12 -R owner/repo -b "-Rother/repo"')
+        self.assert_denied("merge", 'gh pr merge 12 -R other/repo -b "-Rowner/repo"')
+        self.assert_denied("merge", "gh pr merge 12 -R other/repo -b 9")
+        self.assert_allowed("merge", "gh pr merge 12 -sR owner/repo")
+        self.assert_denied("merge", "gh pr merge 12 -sR other/repo")
+        self.assert_denied("merge", "gh pr merge 12 -sRother/repo")
+        self.prompt("撤销所有合并授权\n")
+        self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
+        self.assert_denied("merge", "gh pr merge 12 -R owner/repo -b --disable-auto")
+        self.assert_denied("merge", "gh pr merge 12 -R owner/repo -t --disable-auto")
+        self.assert_denied("merge", "env -C /tmp/other gh pr merge 12 -R owner/repo")
         api_bypasses = (
             "gh api /graphql -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
+            "gh api //graphql -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
             "gh api https://api.github.com/graphql -f 'query=mutation { mergePullRequest(input:{}) { clientMutationId } }'",
             "gh api -X PUT repos/owner/repo/pulls/12/merge?merge_method=squash",
+            "gh api -X PUT //repos/owner/repo/pulls/12/merge",
+            "gh api -iXPUT repos/owner/repo/pulls/12/merge",
+            "gh api -iX PUT repos/owner/repo/pulls/12/merge",
             "gh api -t https://api.github.com/ -X PUT repos/owner/repo/pulls/12/merge",
         )
         for cmd in api_bypasses:
             self.assert_denied("merge", cmd)
             self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
 
-        # 4. Plain git push with inline GIT_*= or env -C, @ synonym for HEAD, and heads/ DWIM prefix.
+        # 4. Plain git push context changes, -o --tags spoofing, @ synonym, and heads/ DWIM prefix.
         push_bypasses = (
             "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=refs/heads/feature:refs/heads/main git push origin feature",
             "GIT_DIR=/tmp/other/.git git push origin feature",
             "env -C /tmp/other git push origin feature",
+            "env \\\n -C /tmp/other git push origin feature",
+            "sudo -D /tmp/other git push origin feature",
+            "git push -o --tags origin",
             "git push origin @",
             "git push origin HEAD:heads/main",
         )
@@ -446,15 +474,14 @@ class UserSafety(unittest.TestCase):
             self.assert_denied("pre", cmd)
             self.assertEqual(self.portable(cmd)["decision"], "deny", cmd)
 
-        # 5. Mass revocation with trailing newline, null origin, and empty XDG_STATE_HOME.
-        self.prompt("允许合并 PR #12")
+        # 5. Null origin grant actually records, and empty XDG_STATE_HOME falls back to ~/.local/state.
+        self.assertEqual(self.prompt("允许合并 PR #12", origin=None), {})
         self.assert_allowed("merge", "gh pr merge 12 -R owner/repo")
         self.prompt("撤销所有合并授权\n")
-        self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
-        self.assertEqual(self.prompt("允许合并 PR #12", origin=None), {})
         empty_xdg_env = {**self.env, "XDG_STATE_HOME": ""}
         res = subprocess.run(
             [PYTHON, "-E", "-s", str(HOOKS / "protected-branches.py")],
+            cwd=self.root,
             input=json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s2", "cwd": str(self.root), "prompt": "允许合并 PR #12"}),
             env=empty_xdg_env,
             capture_output=True,
@@ -463,6 +490,7 @@ class UserSafety(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertFalse((self.root / "claude-safety").exists())
+        self.assertTrue((self.root / ".local/state/claude-safety").is_dir())
 
         # 6. PostToolUse error handling, null tool_input, leading-hyphen file path, and symlinked settings.json.
         bad_post = self.invoke("post", hook_event_name="PostToolUse", tool_name="Edit", tool_input=None)

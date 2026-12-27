@@ -20,7 +20,7 @@ API_VALUE_OPTS = {
     "-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field",
     "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "--preview", "-p",
 }
-PUSH_VALUE_OPTS = {"--receive-pack", "--exec", "-o", "--push-option"}
+PUSH_VALUE_OPTS = {"--receive-pack", "--exec", "-o", "--push-option", "--repo"}
 CONTEXT_COMMANDS = {"cd", "pushd", "export"}
 GRAPHQL_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b")
 
@@ -39,9 +39,10 @@ def _repository(cwd):
 
 
 def _parse_options(args, value_opts):
-    """Single-pass option parser that skips known option values and stops at --."""
-    values = {}
-    positionals = []
+    """Single-pass option parser returning (values, positionals, flags); unpacks short clusters."""
+    values: dict[str, list[str]] = {}
+    positionals: list[str] = []
+    flags: set[str] = set()
     short_value_opts = {opt for opt in value_opts if len(opt) == 2 and opt.startswith("-")}
     index = 0
     while index < len(args):
@@ -52,23 +53,38 @@ def _parse_options(args, value_opts):
         if token in value_opts:
             if index + 1 >= len(args):
                 raise PolicyError(f"Missing {token} value")
+            flags.add(token)
             values.setdefault(token, []).append(args[index + 1])
             index += 2
             continue
         matched_eq = next((opt for opt in value_opts if token.startswith(opt + "=")), None)
         if matched_eq is not None:
+            flags.add(matched_eq)
             values.setdefault(matched_eq, []).append(token.split("=", 1)[1])
             index += 1
             continue
-        matched_short = next((opt for opt in short_value_opts if token.startswith(opt) and len(token) > 2), None)
-        if matched_short is not None:
-            values.setdefault(matched_short, []).append(token[2:])
+        if token.startswith("-") and not token.startswith("--") and len(token) > 2:
+            for pos, ch in enumerate(token[1:]):
+                short_opt = f"-{ch}"
+                flags.add(short_opt)
+                if short_opt in short_value_opts:
+                    remainder = token[pos + 2 :]
+                    if remainder:
+                        values.setdefault(short_opt, []).append(remainder)
+                    else:
+                        if index + 1 >= len(args):
+                            raise PolicyError(f"Missing {short_opt} value")
+                        values.setdefault(short_opt, []).append(args[index + 1])
+                        index += 1
+                    break
             index += 1
             continue
-        if not token.startswith("-"):
+        if token.startswith("-"):
+            flags.add(token.split("=", 1)[0])
+        else:
             positionals.append(token)
         index += 1
-    return values, positionals
+    return values, positionals, flags
 
 
 def _collected(values, names):
@@ -76,9 +92,9 @@ def _collected(values, names):
 
 
 def _pr_merge_target(args, cwd):
-    if "--disable-auto" in args and "--auto" not in args:
+    opt_map, positionals, flags = _parse_options(args[2:], MERGE_VALUE_OPTS)
+    if "--disable-auto" in flags and "--auto" not in flags:
         return None
-    opt_map, positionals = _parse_options(args[2:], MERGE_VALUE_OPTS)
     repo_values = _collected(opt_map, ("-R", "--repo"))
     selected = repo_values[-1] if repo_values else os.environ.get("GH_REPO")
     host = os.environ.get("GH_HOST") or "github.com"
@@ -104,7 +120,7 @@ def _pr_merge_target(args, cwd):
 
 
 def _api_merge_target(args):
-    opt_map, positionals = _parse_options(args[1:], API_VALUE_OPTS)
+    opt_map, positionals, _ = _parse_options(args[1:], API_VALUE_OPTS)
     endpoint = positionals[0] if positionals else ""
     field_values = _collected(opt_map, ("-f", "-F", "--field", "--raw-field"))
     opaque = bool(opt_map.get("--input")) or any("@" in value for value in field_values)
@@ -114,7 +130,10 @@ def _api_merge_target(args):
             raise PolicyError("Use an explicit gh API hostname and repository endpoint")
         path = parsed.path.lstrip("/")
     else:
-        path = urlsplit(endpoint).path.lstrip("/")
+        if urlsplit(endpoint).scheme:
+            raise PolicyError("Use an explicit gh API hostname and repository endpoint")
+        # Strip leading slashes before urlsplit so //repos/... is not parsed as a netloc.
+        path = urlsplit(endpoint.lstrip("/")).path.lstrip("/")
     if path == "graphql":
         if opaque or GRAPHQL_MERGE.search(" ".join(args)):
             raise PolicyError("Use an explicit gh pr merge <number> -R owner/repo; opaque GraphQL merges are blocked")
@@ -146,7 +165,14 @@ def merge_target(words, cwd):
         # gh also accepts the repository between pr and its subcommand.
         i = 1
         while i < len(args) and args[i].startswith("-"):
-            i += 2 if args[i] in {"-R", "--repo"} else 1
+            if args[i] in {"-R", "--repo"}:
+                i += 2
+            elif args[i].startswith(("--repo=", "-R")):
+                i += 1
+            elif "merge" in args[i:]:
+                raise PolicyError("Put gh pr options after merge")
+            else:
+                i += 1
         args = ["pr", *args[i : i + 1], *args[1:i], *args[i + 1 :]]
     if args[:2] == ["pr", "merge"]:
         return _pr_merge_target(args, cwd)
@@ -230,7 +256,7 @@ def _check_merge(payload, parsed):
     else:
         for text, entries in parsed:
             has_gh_env = bool(re.search(r"\b(?:GH_REPO|GH_HOST)=", text))
-            if has_gh_env and re.search(r"\bgh\b.*\b(?:merge|api)\b", text):
+            if has_gh_env and re.search(r"\bgh\b.*\b(?:merge|api)\b", text, re.DOTALL):
                 raise PolicyError("Run merge commands without inline GitHub environment changes")
             cmd_targets = [target for words in entries if (target := merge_target(words, cwd))]
             has_context_change = any(
@@ -339,15 +365,15 @@ def _check_push(words, cwd, text):
     args = words[push_index + 1 :]
     if any("$" in arg or "`" in arg for arg in args):
         raise PolicyError("Use literal push remotes and refspecs instead of shell expansions")
-    if any(arg in {"--all", "--branches", "--mirror"} for arg in args):
+    _, positional, flags = _parse_options(args, PUSH_VALUE_OPTS)
+    if flags & {"--all", "--branches", "--mirror"}:
         raise PolicyError("明确指定 push 目标分支，避免批量写入受保护分支。")
-    if any(arg == "--repo" or arg.startswith("--repo=") for arg in args):
+    if "--repo" in flags:
         raise PolicyError("Specify the push remote positionally instead of --repo")
-    _, positional = _parse_options(args, PUSH_VALUE_OPTS)
     remote = positional[0] if positional else "origin"
     destinations = _resolve_push_destinations(remote, cwd)
     refs = positional[1:]
-    if not refs and "--tags" in args:
+    if not refs and "--tags" in flags:
         return
     if not refs:
         raise PolicyError("明确指定 push 目标分支，避免 Git upstream/refspec 配置改变实际目标。")
@@ -372,7 +398,6 @@ def check_pushes(payload):
         has_context_change = (
             any(Path(words[0]).name in CONTEXT_COMMANDS for words in entries)
             or bool(re.search(r"\bGIT_[A-Z0-9_]+=", text))
-            or bool(re.search(r"\benv\b.*(?:-C|--chdir)", text))
         )
         if has_context_change:
             raise PolicyError("Run push as a separate command from its target repository without Git environment overrides")
