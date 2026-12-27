@@ -444,6 +444,10 @@ class UserSafety(unittest.TestCase):
             "echo \"$(cat <<'EOF'\ndon't (\n' )\" ; rm -rf work ; : \"\nEOF\n)\"",
             "echo \"$(cat <<'EOF'\n# (\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
             "echo \"$(cat <<'EOF'\n`(` )\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo $(cat <<'EOF'\n \\\n#(\n) ; rm -rf work ; true || (\nEOF\n)",
+            "echo \"$(cat <<'EOF'\n$'\\'('\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n\"${x:-\"(\"}\"\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
+            "echo \"$(cat <<'EOF'\n\"`echo \"(\"`\"\n)\" ; rm -rf work ; : \"\nEOF\n)\"",
             "echo \r",
             "cat <<'H' \r\nbody\nH\nrm -rf work",
         )
@@ -520,11 +524,49 @@ class UserSafety(unittest.TestCase):
             "p=push; git \"$p\" origin main",
             "git subtree $'push' origin main",
             "gh pr $'merge' 12 -R owner/repo",
+            "gh --repo owner/repo pr $'merge' 12",
+            "gh pr merge 12 \"$FLAG\" -R owner/repo",
             "gh $'api' -X PUT repos/owner/repo/pulls/12/merge",
             "gh api $'-X' PUT repos/owner/repo/pulls/12/merge",
+            'ARGS="-X PUT repos/owner/repo/pulls/12/merge"; gh api ""$ARGS""',
+            'gh api "${a[@]}"',
+            'env -u "$@"',
+            'find . -maxdepth 0 -exec echo "$@" \\;',
             "npm run $'dev'",
+            "npm run -- $'dev'",
             "npm $(echo)run dev",
             "npx $'vite'",
+            "vite $'dev'",
+            "git subtree --prefix=dist $'push' origin main",
+            "git subtree -P dist $'push' origin main",
+            "git -c alias.p=push p origin main",
+            "git -calias.p=push p origin main",
+            "git --config-env=alias.p=X p origin main",
+            "git -c alias.x='!rm -rf work' x",
+            'U="FOO rm -rf work"; env -u $U',
+            'N="0 rm -rf work"; nice -n $N',
+            'S="9 5 rm -rf work"; timeout -s $S',
+            'N="1 rm"; printf work | xargs -n $N echo',
+            'Y="1 rm -rf work"; env X=$Y',
+            'Y="1 rm -rf work"; env -- X=$Y',
+            'Y="1 rm -rf work"; sudo X=$Y',
+            'O="errexit -c"; bash -o $O "rm -rf work"',
+            'RC="/dev/null -c"; bash --rcfile $RC "rm -rf work"',
+            'O="1 -c"; fish -d $O "rm -rf work"',
+            'PAT=". -exec rm -rf work ;"; find . -maxdepth 0 -name $PAT',
+            'A="; -exec rm -rf work"; find . -maxdepth 0 -exec echo ""$A"" \\;',
+            "find . -maxdepth 0 -exec echo $A \\;",
+            "find . -maxdepth 0 -exec echo -exec rm {} \\;",
+            'V=". push origin main"; git -C $V',
+            'R="owner/repo merge 12"; gh pr -R $R',
+            'D=". run dev"; npm --prefix $D',
+            'P="vite vite"; npx -p $P',
+            "sudo -s F=-exec find . -maxdepth 0 '$F' rm -rf work ';'",
+            "sudo -i rm -rf work",
+            "sudo --login rm -rf work",
+            "env G'IT_DIR'=/tmp/other/.git git push origin feature",
+            "env G'IT_CONFIG_COUNT'=1 G'IT_CONFIG_KEY_0'=remote.origin.push G'IT_CONFIG_VALUE_0'=refs/heads/feature:refs/heads/main git push origin feature",
+            "GIT_\\\nDIR=/tmp/other/.git git push origin feature",
         )
         for cmd in bypass_commands:
             self.assert_denied("pre", cmd)
@@ -533,8 +575,20 @@ class UserSafety(unittest.TestCase):
         self.assert_denied("merge", "gh pr $'merge' 12 -R owner/repo")
         saved_tmux = self.env.pop("TMUX", None)
         try:
-            self.assert_denied("pre", "npm ru\\\nn dev")
-            self.assertEqual(self.portable("npm ru\\\nn dev")["decision"], "deny")
+            for dev_cmd in (
+                "npm ru\\\nn dev",
+                "npm --prefix app run dev",
+                "npm run -- dev",
+                "pnpm -C app dev",
+                "npx -y vite",
+                "bunx --bun next dev",
+                "vite --port 3000",
+            ):
+                self.assert_denied("pre", dev_cmd)
+                self.assertEqual(self.portable(dev_cmd)["decision"], "deny", dev_cmd)
+            for non_dev_cmd in ("vite build", "npx -y vite build", "npm --prefix app test"):
+                self.assertEqual(self.invoke("pre", non_dev_cmd), {}, non_dev_cmd)
+                self.assertEqual(self.portable(non_dev_cmd), {"decision": "allow"}, non_dev_cmd)
         finally:
             if saved_tmux is not None:
                 self.env["TMUX"] = saved_tmux
@@ -544,6 +598,11 @@ class UserSafety(unittest.TestCase):
             'bash scripts/build.sh "$ARG"',
             'find . -name "$PAT"',
             'git commit -m "$MSG"',
+            'git -C "$DIR" status',
+            'git -c user.name="$USER" status',
+            "GIT_PAGER=cat git status",
+            'env FOO="$BAR" python3 x.py',
+            'gh pr -R "$REPO" view 12',
             'gh pr create --title "$T" --body "$B"',
             'gh api "repos/$REPO/issues"',
             'npm test "$FILE"',
@@ -563,6 +622,8 @@ class UserSafety(unittest.TestCase):
         self.assert_denied("merge", "gh pr merge 12 --repo owner/repo -R other/repo")
         self.assertIn("env -C", self.assert_denied("merge", "env -C /tmp/other gh pr merge 12 -R owner/repo"))
         self.assertIn("env -C", self.assert_denied("merge", "env -C /tmp/other bash -c 'gh pr merge 12 -R owner/repo'"))
+        self.assert_denied("merge", "env G'H_REPO'=other/repo gh pr merge 12")
+        self.assert_denied("merge", "GH_\\\nREPO=other/repo gh pr merge 12")
         self.prompt("撤销所有合并授权\n")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo -b --disable-auto")

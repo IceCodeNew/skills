@@ -3,24 +3,53 @@
 import os
 from pathlib import Path
 
-from _hook_common import commands, deny, run, shell_texts
+from _hook_common import (
+    NPX_VALUE_FLAGS,
+    PKG_VALUE_FLAGS,
+    commands,
+    deny,
+    run,
+    shell_texts,
+)
 
 DEV_ACTIONS = {"dev", "start", "serve"}
 NPX_SERVERS = {"vite", "serve", "http-server", "next", "nuxt", "astro"}
 HELP_FLAGS = {"--help", "--version"}
+VITE_NON_SERVER = {"build", "optimize", *HELP_FLAGS}
+
+
+def _skip_flags(args, value_flags):
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        flag = args[index]
+        if flag == "--":
+            return args[index + 1 :]
+        index += 2 if flag in value_flags else 1
+    return args[index:]
 
 
 def _is_dev_server(words):
     exe, args = Path(words[0]).name, words[1:]
     if exe in {"npm", "pnpm", "bun", "yarn"}:
-        return bool(args and (args[0] in DEV_ACTIONS or (args[0] == "run" and len(args) > 1 and args[1] in DEV_ACTIONS)))
+        rest = _skip_flags(args, PKG_VALUE_FLAGS)
+        if not rest:
+            return False
+        if rest[0] in DEV_ACTIONS:
+            return True
+        if rest[0] == "run":
+            script = _skip_flags(rest[1:], set())
+            return bool(script and script[0] in DEV_ACTIONS)
+        return False
     if exe == "vite":
-        return not args or args[0] in {"dev", "serve", "preview"} or args[0].startswith("--host")
+        return not any(arg in VITE_NON_SERVER for arg in args)
     if exe == "uvicorn":
-        return not any(a in HELP_FLAGS for a in args)
+        return not any(arg in HELP_FLAGS for arg in args)
     if exe in {"npx", "bunx"}:
-        return bool(args and Path(args[0]).name in NPX_SERVERS and not any(a in {"build", *HELP_FLAGS} for a in args))
-    return exe in {"next", "nuxt", "astro", "fastapi"} and args[:1] in (["dev"], ["run"])
+        rest = _skip_flags(args, NPX_VALUE_FLAGS)
+        return bool(rest and Path(rest[0]).name in NPX_SERVERS and not any(arg in {"build", *HELP_FLAGS} for arg in rest[1:]))
+    if exe in {"next", "nuxt", "astro", "fastapi"}:
+        return _skip_flags(args, set())[:1] in (["dev"], ["run"])
+    return False
 
 
 def check(payload):
