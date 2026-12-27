@@ -413,6 +413,14 @@ class UserSafety(unittest.TestCase):
             "X=\"$(echo \"'\")\" ; echo '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)'",
             "X=\"${y:-\"'\"}\" ; echo '$(cat <<\"EOF\"\n' ; git push origin main ; echo '\nEOF\n)'",
             "X=\"`echo \"'\"`\" ; echo '$(cat <<\"EOF\"\n' ; npm run dev ; echo '\nEOF\n)'",
+            "true \\\n#'\necho '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)' # '",
+            "X=\"$\\\n{y:-\"'\"}\" ; echo '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)' # '",
+            "cat <\\\n<'H'\n'\nH\necho '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)' # '",
+            "echo ${x:-<<H}\necho '\nH}\n' ; echo '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)' # '",
+            "echo ${x:- #'\n'} ; echo '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)' # '",
+            "cat <<$'H'\nH\nrm -rf work\n$H",
+            'cat <<$"H"\nH\nrm -rf work\n$H',
+            "(( 1 << true ))\nrm -rf work\ntrue",
         )
         for cmd in smuggled_cases:
             self.assert_denied("pre", cmd)

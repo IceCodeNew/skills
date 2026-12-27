@@ -46,7 +46,8 @@ XARGS_BLOCKED_TARGETS = {
 SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 FISH_VALUE_OPTIONS = {"-f", "--features", "-d", "--debug", "-o", "--debug-output", "-p", "--profile", "--profile-startup"}
 ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-HEREDOC_START = re.compile(r"""<<(-?)[ \t]*((?:\\.|'[^'\n]*'|"(?:\\.|[^"\\\n])*"|[^\s;&|()<>"'\\])+)""")
+HEREDOC_START = re.compile(r"<<(-?)[ \t]*([^\s;&|()<>]+)")
+SIMPLE_HEREDOC_DELIM = re.compile(r"""^(?:[A-Za-z_][A-Za-z0-9_-]*|'[A-Za-z_][A-Za-z0-9_-]*'|"[A-Za-z_][A-Za-z0-9_-]*")$""")
 # Keep << and <<- separate so tabs cannot prematurely close a non-dash << heredoc.
 HEREDOC_MESSAGE = re.compile(
     r"\$\(\s*cat\s+<<\s*(['\"])(\w+)\1[ \t]*\n(?:(?!\2(?:\n|[ \t]*\))).*\n)*\2\n\s*\)"
@@ -99,16 +100,10 @@ def deny(reason):
 
 
 def _parse_heredoc_delimiter(raw_word):
-    """Parse a heredoc delimiter and fail closed on backslashes where shlex diverges from POSIX bash."""
-    if "\\" in raw_word:
+    """Accept only simple unescaped heredoc delimiters so shlex never diverges from bash/sh/zsh."""
+    if not SIMPLE_HEREDOC_DELIM.fullmatch(raw_word):
         raise PolicyError(f"Unsupported heredoc delimiter: {raw_word}")
-    try:
-        tokens = shlex.split(raw_word)
-    except ValueError as error:
-        raise PolicyError(f"Unsupported heredoc delimiter: {raw_word}") from error
-    if len(tokens) != 1:
-        raise PolicyError(f"Unsupported heredoc delimiter: {raw_word}")
-    return tokens[0]
+    return raw_word[1:-1] if raw_word[0] in {"'", '"'} else raw_word
 
 
 def _skip_outer_heredocs(text, index, pending_heredocs):
@@ -131,7 +126,7 @@ def _skip_outer_heredocs(text, index, pending_heredocs):
 
 
 def _replace_command_sub_heredocs(text):
-    """Replace $(cat <<'EOF' ...) only outside single quotes, comments, and outer heredoc bodies."""
+    """Replace $(cat <<'EOF' ...) outside single quotes, comments, and outer heredocs; fail closed on complex expansions."""
     if "<<" not in text or "$(" not in text:
         return text
     out = []
@@ -151,6 +146,9 @@ def _replace_command_sub_heredocs(text):
             at_word_start = False
             continue
         if ch == "\\" and index + 1 < length:
+            if text[index + 1] == "\n":
+                # Line continuations can split multi-char tokens (<<, $(, ${, $') and desync scanning.
+                raise PolicyError("Unsupported line continuation with heredoc")
             out.append(text[index : index + 2])
             index += 2
             at_word_start = False
@@ -161,27 +159,8 @@ def _replace_command_sub_heredocs(text):
             out.append(text[index:end])
             index = end
             continue
-        if not in_double and text[index : index + 2] == "$'":
-            # Parse ANSI-C $'...' with backslash escapes so $'\'' cannot desync single-quote state.
-            start_pos = index
-            index += 2
-            closed = False
-            while index < length:
-                if text[index] == "\\" and index + 1 < length:
-                    index += 2
-                    continue
-                if text[index] == "'":
-                    index += 1
-                    closed = True
-                    break
-                index += 1
-            if not closed:
-                raise PolicyError("Unterminated ANSI-C string")
-            out.append(text[start_pos:index])
-            at_word_start = False
-            continue
-        if not in_double and (ch == "`" or text[index : index + 2] == '$"'):
-            raise PolicyError("Unsupported shell quoting with heredoc")
+        if text[index : index + 2] in {"${", "$'", '$"'} or ch == "`":
+            raise PolicyError("Unsupported shell expansion or quoting with heredoc")
         if not in_double and ch == "'":
             in_single = True
             out.append(ch)
@@ -196,16 +175,13 @@ def _replace_command_sub_heredocs(text):
             continue
         if text[index : index + 2] == "$(":
             match = HEREDOC_MESSAGE.match(text, index) or HEREDOC_TAB_MESSAGE.match(text, index)
-            if match is not None:
-                out.append("$(cat < /dev/null)")
-                index = match.end()
-                at_word_start = False
-                continue
-            if in_double:
-                # Nested $(...) inside double quotes opens a new quoting context; fail closed.
-                raise PolicyError("Unsupported nested expansion in double-quoted command with heredoc")
-        if in_double and (text[index : index + 2] == "${" or ch == "`"):
-            raise PolicyError("Unsupported nested expansion in double-quoted command with heredoc")
+            if match is None:
+                # Non-heredoc $(...) opens a nested quoting/case context; fail closed when << is present.
+                raise PolicyError("Unsupported command substitution with heredoc")
+            out.append("$(cat < /dev/null)")
+            index = match.end()
+            at_word_start = False
+            continue
         if not in_double and text[index : index + 2] == "<<" and text[index : index + 3] != "<<<":
             hd_match = HEREDOC_START.match(text, index)
             if hd_match is None:
@@ -239,9 +215,13 @@ def parse_shell(text):
         text = _replace_command_sub_heredocs(text)
         edits, has_command, start = [], False, 0
         while start is not None:
-            offset, start, redirect, heredocs = start, None, None, []
+            offset, start, redirect, heredocs, prev_token = start, None, None, [], None
             for token in bashlex.tokenizer.tokenizer(text[offset:], bashlex.state.parserstate()):
                 kind, begin = token.ttype.name, offset + token.lexpos
+                if kind == "LEFT_PAREN" and prev_token is not None and prev_token.ttype.name == "LEFT_PAREN" and prev_token.endlexpos == token.lexpos:
+                    # bashlex has no arithmetic-command grammar and misparses `(( 1 << x ))` as a heredoc.
+                    raise PolicyError("Unsupported arithmetic command")
+                prev_token = token
                 if kind in {"TIME", "TIMEOPT"}:
                     # bashlex cannot parse the time keyword; blanks keep positions valid.
                     edits.append((begin, begin + len(token.value), " " * len(token.value)))
