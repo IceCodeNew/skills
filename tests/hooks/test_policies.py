@@ -409,6 +409,10 @@ class UserSafety(unittest.TestCase):
             'cat <<"\\$EOF"\n$EOF\nrm -rf work\n\\$EOF',
             'cat <<"\\`EOF"\n`EOF\nrm -rf work\n\\`EOF',
             "cat <<\\\n'EOF'\n'\nEOF\necho '$(cat <<\"X\"\n' ; rm -rf work ; echo '\nX\n)'",
+            "X=$'\\'' ; echo '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)'",
+            "X=\"$(echo \"'\")\" ; echo '$(cat <<\"EOF\"\n' ; rm -rf work ; echo '\nEOF\n)'",
+            "X=\"${y:-\"'\"}\" ; echo '$(cat <<\"EOF\"\n' ; git push origin main ; echo '\nEOF\n)'",
+            "X=\"`echo \"'\"`\" ; echo '$(cat <<\"EOF\"\n' ; npm run dev ; echo '\nEOF\n)'",
         )
         for cmd in smuggled_cases:
             self.assert_denied("pre", cmd)

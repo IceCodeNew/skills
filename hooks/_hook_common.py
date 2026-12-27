@@ -132,6 +132,8 @@ def _skip_outer_heredocs(text, index, pending_heredocs):
 
 def _replace_command_sub_heredocs(text):
     """Replace $(cat <<'EOF' ...) only outside single quotes, comments, and outer heredoc bodies."""
+    if "<<" not in text or "$(" not in text:
+        return text
     out = []
     index = 0
     in_single = False
@@ -159,6 +161,27 @@ def _replace_command_sub_heredocs(text):
             out.append(text[index:end])
             index = end
             continue
+        if not in_double and text[index : index + 2] == "$'":
+            # Parse ANSI-C $'...' with backslash escapes so $'\'' cannot desync single-quote state.
+            start_pos = index
+            index += 2
+            closed = False
+            while index < length:
+                if text[index] == "\\" and index + 1 < length:
+                    index += 2
+                    continue
+                if text[index] == "'":
+                    index += 1
+                    closed = True
+                    break
+                index += 1
+            if not closed:
+                raise PolicyError("Unterminated ANSI-C string")
+            out.append(text[start_pos:index])
+            at_word_start = False
+            continue
+        if not in_double and (ch == "`" or text[index : index + 2] == '$"'):
+            raise PolicyError("Unsupported shell quoting with heredoc")
         if not in_double and ch == "'":
             in_single = True
             out.append(ch)
@@ -178,6 +201,11 @@ def _replace_command_sub_heredocs(text):
                 index = match.end()
                 at_word_start = False
                 continue
+            if in_double:
+                # Nested $(...) inside double quotes opens a new quoting context; fail closed.
+                raise PolicyError("Unsupported nested expansion in double-quoted command with heredoc")
+        if in_double and (text[index : index + 2] == "${" or ch == "`"):
+            raise PolicyError("Unsupported nested expansion in double-quoted command with heredoc")
         if not in_double and text[index : index + 2] == "<<" and text[index : index + 3] != "<<<":
             hd_match = HEREDOC_START.match(text, index)
             if hd_match is None:
@@ -199,6 +227,8 @@ def _replace_command_sub_heredocs(text):
             at_word_start = ch in " \t\n;|&()<>"
         else:
             at_word_start = False
+    if in_single or in_double:
+        raise PolicyError("Unterminated quote")
     return "".join(out)
 
 
