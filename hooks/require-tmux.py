@@ -98,7 +98,7 @@ def _is_pkg_dev_server(args):
                 return _is_npx_dev_server(tail[pos + 1 :])
             if tok in PKG_RUN_SUBCOMMANDS:
                 return _is_pkg_run_dev_server(tail[pos + 1 :])
-        return any(tok in DEV_ACTIONS for tok in tail[:2])
+        return any(tok in DEV_ACTIONS for tok in tail if not tok.startswith("-"))
     rest = args[index:]
     if not rest:
         return False

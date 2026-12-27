@@ -557,6 +557,17 @@ class UserSafety(unittest.TestCase):
             "npm --call 'rm -rf work' exec",
             "npm --cache /tmp/c run $'dev'",
             "npm --cache /tmp/c exec -- $'vite'",
+            "npm --offline $'start'",
+            "npm run --offline $'dev'",
+            "pnpm --offline $'dev'",
+            "bun --no-install $'dev'",
+            "npm exec --cache /tmp/npmc -- $'vite'",
+            "npm x --cache /tmp/npmc -- $'vite'",
+            "pnpm exec --reporter silent $'vite'",
+            "npm_config_call='rm -f work' npx",
+            "NPM_CONFIG_CALL='rm -f work' npm exec",
+            "npm_config_call='rm -f work' npm x",
+            "npm_config_call='vite' npx",
             "vite $'dev'",
             "git subtree --prefix=dist $'push' origin main",
             "git subtree -P dist $'push' origin main",
@@ -580,6 +591,10 @@ class UserSafety(unittest.TestCase):
             "git -c gpg.format=ssh -c gpg.ssh.defaultKeyCommand='rm -f work' commit -S -m t",
             "git -c uploadpack.packObjectsHook='rm -f work' status",
             "git -c http.https://example.com.proxy=http://127.0.0.1:1 fetch",
+            "git -c hook.x.event=pre-commit -c hook.x.command='rm -f work' hook run pre-commit",
+            "git -c submodule.subm.update='!rm -f work' submodule update",
+            "git -c gc.recentObjectsHook='rm -f work' gc --prune=now",
+            "git -c sendemail.toCmd='rm -f work' send-email --dry-run -1",
             "git -c credential.https://github.com.helper='!rm -rf work' credential fill",
             "git -c pager.log='rm -rf work' log",
             'git -c "$KV" status',
@@ -595,10 +610,25 @@ class UserSafety(unittest.TestCase):
             "command export GIT_CONFIG_PARAMETERS=\"'alias.x=!rm -f work'\"; git x",
             "builtin set -a; GIT_CONFIG_PARAMETERS=\"'alias.x=!rm -f work'\"; git x",
             "builtin declare -x GIT_CONFIG_PARAMETERS=\"'alias.x=!rm -f work'\"; git x",
+            "bash -a -c \"GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "bash -o allexport -c \"GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "zsh +o noallexport -c \"GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "bash -k -c \"git x GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"\"",
+            "set -k; git x GIT_CONFIG_PARAMETERS=\"'alias.x=!rm -f work'\"",
+            "bash -c \"shopt -os allexport; GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "zsh -c \"set +o noallexport; GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "zsh -c \"readonly -x GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
+            "zsh -c \"local -x GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
             "zsh -c \"setopt allexport; GIT_CONFIG_PARAMETERS=\\\"'alias.x=!rm -f work'\\\"; git x\"",
             "zsh -c \"set -o ALL_EXPORT; read GIT_CONFIG_PARAMETERS <<< \\\"'alias.x=!rm -f work'\\\"; git x\"",
             "zsh -c \"unsetopt noallexport; read GIT_CONFIG_PARAMETERS <<< \\\"'alias.x=!rm -f work'\\\"; git x\"",
             "zsh -c 'setopt allexport; read GIT_DIR <<< /other/.git; git push origin feature'",
+            "bash -a -c 'read GIT_DIR <<< /other/.git; git push origin feature'",
+            "zsh -c 'chdir /tmp && git push origin feature'",
+            "trap 'rm -f work' EXIT",
+            "zsh -c 'repeat 1 rm -f work'",
+            "zsh -c 'repeat 1 git push origin main'",
+            "shopt -s expand_aliases\nalias x=rm\nx -f work",
             "zsh -c 'noglob rm -f work'",
             "zsh -c 'nocorrect rm -f work'",
             "zsh -c -- '- rm -f work'",
@@ -673,6 +703,9 @@ class UserSafety(unittest.TestCase):
                 "npm --prefix app run dev",
                 "npm --cache /tmp/c run dev",
                 "npm --cache /tmp/c start",
+                "npm --cache /tmp/npmc -s start",
+                "npm --cache /tmp/npmc --loglevel silent start",
+                "npm --cache /tmp/npmc --prefix . start",
                 "npm --registry http://127.0.0.1:1 run dev",
                 "npm --userconfig /dev/null run dev",
                 "npm --loglevel silent run dev",
@@ -688,9 +721,11 @@ class UserSafety(unittest.TestCase):
                 "pnpm -C app dev",
                 "pnpm run -C app dev",
                 "pnpm --reporter silent run dev",
+                "pnpm --reporter silent --dir . dev",
                 "pnpm exec vite",
                 "bun run --cwd app dev",
                 "bun --env-file /dev/null run dev",
+                "bun --env-file /dev/null --smol dev",
                 "bun x vite",
                 "npx -y vite",
                 "npx --cache /tmp/c vite",
@@ -705,6 +740,7 @@ class UserSafety(unittest.TestCase):
                 "vite --mode build",
                 "next --experimental-https dev",
                 "zsh -c 'noglob vite'",
+                "zsh -c 'repeat 1 vite'",
             ):
                 self.assert_denied("pre", dev_cmd)
                 self.assertEqual(self.portable(dev_cmd)["decision"], "deny", dev_cmd)
@@ -720,6 +756,7 @@ class UserSafety(unittest.TestCase):
                 "npm exec -- next lint",
                 "npm --prefix app test",
                 "npm --cache /tmp/c test",
+                'npm --cache /tmp/c test "$FILE"',
                 "npm run --cache /tmp/c build",
                 "npm run-script build",
             ):
@@ -773,6 +810,8 @@ class UserSafety(unittest.TestCase):
         self.assert_denied("merge", 'env -i PATH="$PATH" gh pr merge 12')
         self.assert_denied("merge", "unset GH_REPO; gh pr merge 12")
         self.assert_denied("merge", "zsh -c 'setopt allexport; read GH_REPO <<< other/repo; gh pr merge 12'")
+        self.assert_denied("merge", "bash -a -c 'read GH_REPO <<< other/repo; gh pr merge 12'")
+        self.assert_denied("merge", "zsh -c 'chdir /tmp && gh pr merge 12'")
         self.prompt("撤销所有合并授权\n")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
         self.assert_denied("merge", "gh pr merge 12 -R owner/repo -b --disable-auto")

@@ -22,7 +22,10 @@ API_VALUE_OPTS = {
     "--input", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "--preview", "-p",
 }
 PUSH_VALUE_OPTS = {"--receive-pack", "--exec", "-o", "--push-option", "--repo"}
-CONTEXT_COMMANDS = {"cd", "pushd", "export", "declare", "typeset", "set", "setopt", "unsetopt", "unset"}
+CONTEXT_COMMANDS = {
+    "cd", "pushd", "popd", "chdir", "export", "declare", "typeset",
+    "readonly", "local", "set", "setopt", "unsetopt", "shopt", "unset",
+}
 GRAPHQL_MERGE = re.compile(r"\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b")
 
 
