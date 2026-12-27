@@ -47,22 +47,20 @@ class Project:
         home.mkdir()
         wt(home / ".gitconfig", "")
         self.identity = home / ".config/devflow/age-identity.txt"
-        self.env = {
-            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-            "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
-            "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-        }
+        self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "GIT_CONFIG_GLOBAL": str(home / ".gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
         run(base, "git", "init", "-q", "--bare", self.remote, env=self.env)
         run(base, "git", "init", "-q", "-b", "main", self.path, env=self.env)
-        self.git("config", "user.name", "Test")
-        self.git("config", "user.email", "test@example.com")
+        for args in (("config", "user.name", "Test"), ("config", "user.email", "test@example.com")):
+            self.git(*args)
         wt(self.path / "README.md", "demo\n")
-        self.git("add", "README.md")
-        self.git("commit", "-q", "-m", "init")
-        self.git("remote", "add", "origin", self.remote)
+        for args in (("add", "README.md"), ("commit", "-q", "-m", "init"), ("remote", "add", "origin", self.remote)):
+            self.git(*args)
 
     def git(self, *args, check=True, input=None):
         return run(self.path, "git", *args, env=self.env, check=check, input=input)
+
+    def git_out(self, *args, input=None) -> str:
+        return self.git(*args, input=input).stdout.decode().strip()
 
     def devflow(self, *args, check=True):
         return run(self.path, sys.executable, CLI, *args, env=self.env, check=check)
@@ -74,11 +72,19 @@ class Project:
         return self.devflow("status").stdout.decode()
 
     def tip(self, ref=BRANCH) -> str:
-        return self.git("rev-parse", ref).stdout.decode().strip()
+        return self.git_out("rev-parse", ref)
+
+    def wt_add(self, name: str, repo: Path | None = None, *extra) -> Path:
+        linked = self.base / name
+        self.git(*((("-C", repo) if repo else ()) + ("worktree", "add", "-q", "--detach", linked, *extra)))
+        return linked
 
     @property
     def workflow(self) -> Path:
         return self.path / ".git/devflow/workflow"
+
+    def stage_md(self, sid="testing") -> Path:
+        return self.workflow / "stages" / sid / "STAGE.md"
 
     def entry(self) -> str:
         return rt(self.path / ".git/devflow/AGENTS.md")
@@ -93,12 +99,11 @@ class Project:
         return Path(re.search(r"说明文件：`([^`]+)`", self.entry_section(title))[1])
 
     def snapshot_count(self) -> int:
-        return int(self.git("rev-list", "--count", BRANCH).stdout)
+        return int(self.git_out("rev-list", "--count", BRANCH))
 
     def decrypted_snapshot(self, rev: str = BRANCH) -> tarfile.TarFile:
         blob = self.git("cat-file", "blob", f"{rev}:workflow.tar.age").stdout
-        plain = run(self.path, "age", "--decrypt", "--identity", self.identity, env=self.env, input=blob).stdout
-        return tarfile.open(fileobj=io.BytesIO(plain))
+        return tarfile.open(fileobj=io.BytesIO(run(self.path, "age", "--decrypt", "--identity", self.identity, env=self.env, input=blob).stdout))
 
     def edit_flow(self, fn):
         path = self.workflow / "flow.json"
@@ -107,14 +112,19 @@ class Project:
         wt(path, json.dumps(data, ensure_ascii=False))
         return data
 
+    @contextmanager
+    def lock_ref(self):
+        lock = self.path / ".git/refs/heads/_local/devflow.lock"
+        lock.touch()
+        try:
+            yield
+        finally:
+            lock.unlink(missing_ok=True)
+
 
 class Server:
     def __init__(self, project: Project):
-        self.process = subprocess.Popen(
-            [sys.executable, str(CLI), "serve", "--port", "0"],
-            cwd=project.path, env=project.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True, text=True, encoding="utf-8",
-        )
+        self.process = subprocess.Popen([sys.executable, str(CLI), "serve", "--port", "0"], cwd=project.path, env=project.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, text=True, encoding="utf-8")
         with ThreadPoolExecutor(max_workers=1) as reader:
             try:
                 line = reader.submit(self.process.stdout.readline).result(timeout=10)
@@ -176,13 +186,17 @@ class TestCase(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         return res
 
+    def assert_ins(self, text, *needles):
+        for n in needles:
+            self.assertIn(n, text)
+
 
 class InitTest(TestCase):
     def test_init_creates_encrypted_snapshot_entry_and_neutral_metadata(self):
         self.p.env["TZ"] = "Asia/Kolkata"
         head = self.p.git("rev-parse", "HEAD").stdout
         self.assertIn(str(self.p.identity), self.p.init().stdout.decode())
-        self.assertEqual(self.p.git("ls-tree", "--name-only", BRANCH).stdout.decode().split(), ["workflow.tar.age"])
+        self.assertEqual(self.p.git_out("ls-tree", "--name-only", BRANCH).split(), ["workflow.tar.age"])
         blob = self.p.git("cat-file", "blob", f"{BRANCH}:workflow.tar.age").stdout
         self.assertTrue(blob.startswith(b"age-encryption.org/v1") and "需求澄清".encode() not in blob)
         self.assertTrue({"flow.json", "stages/development/STAGE.md"}.issubset(self.p.decrypted_snapshot().getnames()))
@@ -201,8 +215,7 @@ class InitTest(TestCase):
         self.assertRegex(entry, r"\| 评审并修复已有 PR \| [^|]+ \| 评审意见收集 → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 合并 → 交付 \|")
         self.assertRegex(entry, r"\| 只评审，不修改 \| [^|]+ \| 评审意见收集 → 交付 \|")
         self.assertIn("未通过时：回到「开发」", self.p.entry_section("推送与流水线监控"))
-        for needle in (f"{shlex.quote(str(CLI))} edit --", f"{shlex.quote(str(CLI))} save", "已有授权", f"在委派内容中写明本文件的路径 `{self.p.path / '.git/devflow/AGENTS.md'}`", "创建子任务", "查询状态", "获取结果", "取消任务", "当前会话完成"):
-            self.assertIn(needle, entry)
+        self.assert_ins(entry, f"{shlex.quote(str(CLI))} edit --", f"{shlex.quote(str(CLI))} save", "已有授权", f"在委派内容中写明本文件的路径 `{self.p.path / '.git/devflow/AGENTS.md'}`", "创建子任务", "查询状态", "获取结果", "取消任务", "当前会话完成")
         self.assertNotIn("用户已经同意", entry)
         self.assertIn("## flow.json", rt(Path(re.search(r"格式和校验规则见 `([^`]+)`", entry)[1])))
         for title in ("开发", "测试", "代码评审", "推送与流水线监控", "合并"):
@@ -210,16 +223,14 @@ class InitTest(TestCase):
 
     def test_init_rejects_missing_git_and_keys_inside_repositories(self):
         self.p.git("config", "--global", "safe.bareRepository", "explicit")
-        linked = self.p.base / "linked"
-        self.p.git("worktree", "add", "-q", "--detach", linked)
+        linked = self.p.wt_add("linked")
         for key in (self.p.remote / "secret.txt", linked / "private/key.txt"):
             self.fail_df("init", "--identity", key)
             self.assertFalse(key.exists())
         self.assertEqual(self.p.git("branch", "--list", BRANCH).stdout, b"")
         self.p.env["PATH"] = str(self.p.base / "empty")
         err = self.fail_df("status").stderr.decode()
-        self.assertIn("PATH", err)
-        self.assertNotIn("Traceback", err)
+        self.assertTrue("PATH" in err and "Traceback" not in err)
 
     def test_git_overrides_do_not_redirect_initialization_to_another_repository(self):
         other = self.p.base / "other"
@@ -229,14 +240,11 @@ class InitTest(TestCase):
         self.p.env.update(GIT_DIR=str(foreign), GIT_WORK_TREE=str(other), GIT_COMMON_DIR=str(foreign), GIT_OBJECT_DIRECTORY=str(foreign / "objects"), GIT_INDEX_FILE=str(foreign / "index"))
         self.p.init()
         self.p.devflow("save")
-        self.assertEqual((foreign / "config").read_bytes(), cfg)
-        self.assertFalse((foreign / "devflow").exists())
-        self.assertIn("与流程分支一致", self.p.status())
+        self.assertTrue((foreign / "config").read_bytes() == cfg and not (foreign / "devflow").exists() and "与流程分支一致" in self.p.status())
 
     @unittest.skipUnless(os.name == "posix", "requires byte paths")
     def test_non_utf8_worktree_and_identity_paths_survive_round_trip(self):
-        linked = self.p.base / os.fsdecode(b"linked-\xff")
-        self.p.git("worktree", "add", "-q", "--detach", linked)
+        linked = self.p.wt_add(os.fsdecode(b"linked-\xff"))
         self.assertIn(os.fsencode(linked), run(linked, sys.executable, CLI, "status", env=self.p.env).stdout)
         self.p.devflow("init", "--identity", self.p.base / os.fsdecode(b"key-\xff"))
         self.p.devflow("save")
@@ -263,8 +271,8 @@ class PushGuardTest(TestCase):
     def test_guard_blocks_all_private_push_vectors_and_allows_project_branches(self):
         tip = self.p.tip()
         self.p.git("tag", "-a", "leak", "-m", "leak", BRANCH)
-        child = self.p.git("commit-tree", f"{BRANCH}^{{tree}}", "-p", BRANCH, "-m", "child").stdout.decode().strip()
-        merge = self.p.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", BRANCH, "-m", "merge").stdout.decode().strip()
+        child = self.p.git_out("commit-tree", f"{BRANCH}^{{tree}}", "-p", BRANCH, "-m", "child")
+        merge = self.p.git_out("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", BRANCH, "-m", "merge")
         self.p.git("replace", "--graft", merge, "HEAD")
         for refspec in ("--all", f"{BRANCH}:refs/heads/backup", f"{tip}:refs/heads/copy", "leak", f"{child}:refs/heads/child", f"{merge}:refs/heads/merged"):
             with self.subTest(refspec=refspec):
@@ -299,8 +307,7 @@ class PushGuardTest(TestCase):
         self.assertIn("推送保护：未安装", self.p.status())
         self.p.devflow("guard")
         self.p.git("config", "extensions.worktreeConfig", "true")
-        linked = self.p.base / "linked"
-        self.p.git("worktree", "add", "-q", "--detach", linked)
+        linked = self.p.wt_add("linked")
         self.p.git("-C", linked, "config", "--worktree", "core.hooksPath", ".hooks")
         self.assertIn("推送保护：未安装", self.p.status())
         self.p.git("-C", linked, "config", "--worktree", "--unset", "core.hooksPath")
@@ -321,15 +328,12 @@ class HookIntegrationTest(TestCase):
         self.p.git("config", "core.hooksPath", ".husky")
         self.p.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(self.p.path / ".git/hooks"))
         self.fail_df("init")
-        self.assertEqual(self.p.git("branch", "--list", BRANCH).stdout, b"")
-        self.assertTrue((self.p.path / ".git/devflow/pre-push-guard").is_file())
+        self.assertTrue(self.p.git("branch", "--list", BRANCH).stdout == b"" and (self.p.path / ".git/devflow/pre-push-guard").is_file())
         self.assertRegex(self.p.status(), r"问题：\n(- .*\n)*- 推送保护未安装")
-        # Bare repo with linked worktree must also be protected.
         self.p.git("config", "--unset", "core.hooksPath")
         self.p.git("push", "origin", "main")
         self.p.git("-C", self.p.remote, "config", "core.hooksPath", ".hooks")
-        linked = self.p.base / "linked"
-        self.p.git("-C", self.p.remote, "worktree", "add", "--detach", linked, "main")
+        linked = self.p.wt_add("linked", self.p.remote, "main")
         h = linked / ".hooks/pre-push"
         h.parent.mkdir()
         h.write_bytes((ROOT / "devflow/assets/pre-push-wrapper").read_bytes())
@@ -378,37 +382,29 @@ class WorkflowLifecycleTest(TestCase):
 
     def test_task_types_disambiguate_titles_and_render_recovery_paths(self):
         merge_only = {"id": "merge", "title": "只合并", "summary": "合并\nPR", "stages": ["ci", "delivery"]}
-        self.p.edit_flow(lambda d: (
-            [s.update(title="检查") for s in d["stages"] if s["id"] in ("testing", "review")],
-            [s.update(title="检查（testing）") for s in d["stages"] if s["id"] == "ci"],
-            d.update(routes=[FEATURE, dict(PR_REVIEW, title=FEATURE["title"]), merge_only]),
-        ))
+        self.p.edit_flow(lambda d: ([s.update(title="检查") for s in d["stages"] if s["id"] in ("testing", "review")], [s.update(title="检查（testing）") for s in d["stages"] if s["id"] == "ci"], d.update(routes=[FEATURE, dict(PR_REVIEW, title=FEATURE["title"]), merge_only])))
         self.p.devflow("save")
         entry = self.p.entry()
         heads = re.findall(r"^## \d+\. (.+)$", entry, re.MULTILINE)
         self.assertEqual(len(heads), len(set(heads)))
-        self.assertIn("| 只合并 | 合并 PR |", entry)
+        self.assert_ins(entry, "| 只合并 | 合并 PR |", "回退期间按失败环节指定的路径执行")
         self.assertIn("「新功能（pr-review）」", self.p.entry_section("检查（testing）（testing）"))
-        self.assertIn("回退期间按失败环节指定的路径执行", entry)
         self.assertIn("「只合并」依次重新经过", self.p.entry_section("检查（testing）"))
         self.p.edit_flow(lambda d: d.update(routes=[PR_REVIEW]))
         self.assertIn("不属于任何任务类型", self.fail_df("save").stdout.decode())
 
     def test_save_validation_atomicity_and_published_retirement(self):
-        old_doc = self.p.stage_doc("测试")
-        plugins = self.p.workflow / "stages/testing/plugins"
+        old_doc, plugins = self.p.stage_doc("测试"), self.p.workflow / "stages/testing/plugins"
         plugins.mkdir(exist_ok=True)
         wt(plugins / "checks.md", "Intro\n\n# Later\n")
         wt(plugins / "db.md", "# 测试数据库\n使用本地数据库。\n")
         self.p.devflow("save")
-        self.assertFalse(old_doc.exists())
-        self.assertEqual(self.p.snapshot_count(), 2)
+        self.assertTrue(not old_doc.exists() and self.p.snapshot_count() == 2)
         self.p.devflow("save")
         self.assertEqual(self.p.snapshot_count(), 2)
         sec = self.p.entry_section("测试")
         self.assertIn("checks.md`：checks", sec)
         pub_db = Path(re.search(r"`([^`]+/db.md)`", sec)[1])
-        # Rejected placeholder / schema / failure-target edits preserve active published instructions.
         wt(plugins / "db.md", '# DB\n{{示例 {"k": "v"} }}\n')
         self.fail_df("save")
         self.assertEqual(rt(pub_db), "# 测试数据库\n使用本地数据库。\n")
@@ -422,19 +418,16 @@ class WorkflowLifecycleTest(TestCase):
         self.fail_df("save")
 
     def test_save_rolls_back_on_ref_lock_entry_error_or_mismatched_recipient(self):
-        wt(self.p.workflow / "stages/testing/STAGE.md", "# Valid\n")
-        prev_entry, orig_tip = self.p.entry(), self.p.git("rev-parse", BRANCH).stdout
+        wt(self.p.stage_md(), "# Valid\n")
+        prev_entry, orig_tip, orig_rec = self.p.entry(), self.p.git("rev-parse", BRANCH).stdout, self.p.git_out("config", "devflow.recipient")
         other = self.p.base / "other.key"
         run(self.p.path, "age-keygen", "-o", other, env=self.p.env)
-        orig_rec = self.p.git("config", "devflow.recipient").stdout.decode().strip()
         self.p.git("config", "devflow.recipient", run(self.p.path, "age-keygen", "-y", other, env=self.p.env).stdout.decode().strip())
         self.assertIn("devflow.recipient", self.fail_df("save").stderr.decode())
         self.p.git("config", "devflow.recipient", orig_rec)
-        lock = self.p.path / ".git/refs/heads/_local/devflow.lock"
-        lock.touch()
-        self.assertIn("update-ref", self.fail_df("save").stderr.decode())
-        self.assertEqual(self.p.entry(), prev_entry)
-        lock.unlink()
+        with self.p.lock_ref():
+            self.assertIn("update-ref", self.fail_df("save").stderr.decode())
+            self.assertEqual(self.p.entry(), prev_entry)
         entry = self.p.workflow.parent / "AGENTS.md"
         entry.rename(entry.with_suffix(".bak"))
         entry.mkdir()
@@ -445,21 +438,19 @@ class WorkflowLifecycleTest(TestCase):
         self.assertEqual(self.p.snapshot_count(), 2)
 
     def test_status_reports_unsaved_edits_entry_drift_and_identity_errors(self):
-        wt(self.p.workflow / "stages/testing/STAGE.md", "# Unsaved\n")
+        wt(self.p.stage_md(), "# Unsaved\n")
         st = self.p.status()
-        self.assertIn("有未保存的修改", st)
-        self.assertNotIn("与流程目录不一致", st)
+        self.assertTrue("有未保存的修改" in st and "与流程目录不一致" not in st)
         wt(self.p.path / ".git/devflow/AGENTS.md", "tampered\n")
         self.assertIn("与流程目录不一致", self.p.status())
         self.p.identity.rename(self.p.identity.with_name("moved.txt"))
         self.assertIn(f"身份文件 {self.p.identity} 不存在", self.p.status())
         self.fail_df("save")
         run(self.p.path, "age-keygen", "-o", self.p.identity, env=self.p.env)
-        wrong = self.p.status()
-        self.assertTrue("无法解密" in wrong and "推送保护：已安装" in wrong)
+        self.assert_ins(self.p.status(), "无法解密", "推送保护：已安装")
 
     def test_load_restores_versions_protects_unsaved_files_and_recovers_from_corruption(self):
-        first, stage = self.p.tip(), self.p.workflow / "stages/testing/STAGE.md"
+        first, stage = self.p.tip(), self.p.stage_md()
         wt(stage, "# 测试\n\n只运行冒烟测试。\n")
         self.p.devflow("save")
         notes = self.p.workflow / ".notes.md"
@@ -469,10 +460,8 @@ class WorkflowLifecycleTest(TestCase):
         wt(stage, "# 未保存\n")
         self.fail_df("load", "--rev", first)
         self.p.devflow("load", "--force", "--rev", first)
-        self.assertNotIn("冒烟", rt(stage))
-        self.assertEqual(self.p.snapshot_count(), 3)
-        # Invalid & non-portable archive paths rejected without corrupting working copy.
-        rec = self.p.git("config", "devflow.recipient").stdout.decode().strip()
+        self.assertTrue("冒烟" not in rt(stage) and self.p.snapshot_count() == 3)
+        rec = self.p.git_out("config", "devflow.recipient")
         for member in ("flow.json", r"..\outside", "C:/outside", "doc:stream"):
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w") as tar:
@@ -481,22 +470,16 @@ class WorkflowLifecycleTest(TestCase):
                 tar.addfile(info, io.BytesIO(b"{}"))
             snap = self.p.base / "snap.age"
             snap.write_bytes(run(self.p.path, "age", "-r", rec, env=self.p.env, input=buf.getvalue()).stdout)
-            blob = self.p.git("hash-object", "-w", snap).stdout.decode().strip()
-            tree = self.p.git("mktree", input=f"100644 blob {blob}\tworkflow.tar.age\n".encode()).stdout.decode().strip()
-            old = self.p.git("commit-tree", tree, "-p", BRANCH, "-m", "old").stdout.decode().strip()
-            tip = self.p.git("commit-tree", f"{BRANCH}^{{tree}}", "-p", old, "-m", "cur").stdout.decode().strip()
-            self.p.git("update-ref", f"refs/heads/{BRANCH}", tip)
+            tree = self.p.git_out("mktree", input=f"100644 blob {self.p.git_out('hash-object', '-w', snap)}\tworkflow.tar.age\n".encode())
+            old = self.p.git_out("commit-tree", tree, "-p", BRANCH, "-m", "old")
+            self.p.git("update-ref", f"refs/heads/{BRANCH}", self.p.git_out("commit-tree", f"{BRANCH}^{{tree}}", "-p", old, "-m", "cur"))
             self.fail_df("load", "--rev", old)
-        # Failed ref update preserves working copy; intact rev recovers from damaged tip.
         wt(stage, "# 保留\n")
         self.p.devflow("save")
-        lock = self.p.path / ".git/refs/heads/_local/devflow.lock"
-        lock.touch()
-        self.assertIn("update-ref", self.fail_df("load", "--rev", first).stderr.decode())
-        self.assertIn("保留", rt(stage))
-        lock.unlink()
-        damaged = self.p.git("commit-tree", self.p.tip("HEAD^{tree}"), "-p", BRANCH, "-m", "bad").stdout.decode().strip()
-        self.p.git("update-ref", f"refs/heads/{BRANCH}", damaged)
+        with self.p.lock_ref():
+            self.assertIn("update-ref", self.fail_df("load", "--rev", first).stderr.decode())
+            self.assertIn("保留", rt(stage))
+        self.p.git("update-ref", f"refs/heads/{BRANCH}", self.p.git_out("commit-tree", self.p.tip("HEAD^{tree}"), "-p", BRANCH, "-m", "bad"))
         self.p.workflow.rename(self.p.base / "backup")
         self.p.devflow("load", "--rev", first)
         self.assertEqual(self.p.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read(), stage.read_bytes())
@@ -504,15 +487,14 @@ class WorkflowLifecycleTest(TestCase):
     @unittest.skipUnless(hasattr(os, "geteuid") and os.geteuid() != 0, "needs POSIX mode enforcement")
     def test_restore_keeps_entry_and_working_copy_in_sync_if_cleanup_fails(self):
         first = self.p.tip()
-        wt(self.p.workflow / "stages/testing/STAGE.md", "# v2\n")
+        wt(self.p.stage_md(), "# v2\n")
         self.p.devflow("save")
-        expected = self.p.decrypted_snapshot(first).extractfile("stages/testing/STAGE.md").read()
+        exp = self.p.decrypted_snapshot(first).extractfile("stages/testing/STAGE.md").read()
         pub = self.p.stage_doc("测试").parents[2]
         pub.chmod(0o555)
         try:
             self.p.devflow("load", "--rev", first)
-            self.assertEqual(self.p.stage_doc("测试").read_bytes(), expected)
-            self.assertEqual((self.p.workflow / "stages/testing/STAGE.md").read_bytes(), expected)
+            self.assertEqual((self.p.stage_doc("测试").read_bytes(), self.p.stage_md().read_bytes()), (exp, exp))
         finally:
             if pub.exists():
                 pub.chmod(0o755)
@@ -529,8 +511,8 @@ class IntegrationsTest(TestCase):
         run(self.p.base, "chmod", "-R", "a-w", inst, env=self.p.env)
         self.addCleanup(subprocess.run, ["chmod", "-R", "u+w", str(inst)], check=False)
         cli = inst / "scripts/devflow.py"
-        run(self.p.path, sys.executable, cli, "init", env=self.p.env)
-        run(self.p.path, sys.executable, cli, "add-plugin", "--stage", "testing", "--template", "testing/services.md", env=self.p.env)
+        for args in (("init",), ("add-plugin", "--stage", "testing", "--template", "testing/services.md")):
+            run(self.p.path, sys.executable, cli, *args, env=self.p.env)
         plugins = self.p.workflow / "stages/testing/plugins"
         self.assertTrue((plugins / "services.md").is_file())
         for n in range(2, 100):
@@ -541,16 +523,14 @@ class IntegrationsTest(TestCase):
 
     def test_sync_default_targets_explicit_files_crlf_and_worktrees(self):
         self.p.init()
-        rules, orig = self.p.path / "AGENTS.md", b"# Project\r\n\r\nRules\r\n"
+        rules, orig, claude = self.p.path / "AGENTS.md", b"# Project\r\n\r\nRules\r\n", self.p.path / ".claude/CLAUDE.md"
         rules.write_bytes(orig)
-        claude = self.p.path / ".claude/CLAUDE.md"
         claude.parent.mkdir()
         wt(claude, "项目规则\n")
         self.p.devflow("sync")
         self.p.devflow("sync")
         cur = rules.read_bytes()
-        self.assertTrue(cur.startswith(orig) and b"\n" not in cur.replace(b"\r\n", b"") and cur.count(b"<!-- devflow:begin -->") == 1)
-        self.assertIn("<!-- devflow:begin -->", rt(claude))
+        self.assertTrue(cur.startswith(orig) and b"\n" not in cur.replace(b"\r\n", b"") and cur.count(b"<!-- devflow:begin -->") == 1 and "<!-- devflow:begin -->" in rt(claude))
         suffix = b"More\nLast\r\n"
         rules.write_bytes(orig + b"\r\n<!-- devflow:begin -->\r\nold\r\n<!-- devflow:end -->\r\n" + suffix)
         self.assertIn("指引块已过时", self.p.status())
@@ -562,8 +542,7 @@ class IntegrationsTest(TestCase):
         self.assertIn(f"{self.p.path / 'CLAUDE.md'}（已写入）", self.p.status())
         self.p.git("add", "AGENTS.md")
         self.p.git("commit", "-qm", "pointer")
-        linked = self.p.base / ("linked " if os.name != "nt" else "linked")
-        self.p.git("worktree", "add", "-q", "--detach", linked)
+        linked = self.p.wt_add("linked " if os.name != "nt" else "linked")
         self.assertIn(f"指引块：{linked / 'AGENTS.md'}（已写入）", run(linked, sys.executable, CLI, "status", env=self.p.env).stdout.decode())
         if os.name != "nt":
             nl = self.p.base / "two\nlines.md"
@@ -591,8 +570,7 @@ class IntegrationsTest(TestCase):
         self.assertIn("工作树以外", self.p.status())
         self.p.devflow("sync", "--file", shared)
         self.assertNotIn("工作树以外", self.p.status())
-        linked = self.p.base / "linked"
-        self.p.git("worktree", "add", "-q", "--detach", linked)
+        linked = self.p.wt_add("linked")
         (linked / "AGENTS.md").symlink_to(".git")
         for args in ([], ["--file", "AGENTS.md"]):
             self.assertNotEqual(run(linked, sys.executable, CLI, "sync", *args, env=self.p.env, check=False).returncode, 0)
@@ -621,8 +599,7 @@ class IntegrationsTest(TestCase):
         (self.p.path / "vendor/lib/README.md").write_bytes(b"sub")
         (self.p.path / "vendor/lib/.env").write_bytes(b"secret")
         run(self.p.path, *self._sync_cmd(dest), env=self.p.env)
-        self.assertEqual((dest / "vendor/lib/README.md").read_bytes(), b"sub")
-        self.assertFalse((dest / "vendor/lib/.env").exists())
+        self.assertTrue((dest / "vendor/lib/README.md").read_bytes() == b"sub" and not (dest / "vendor/lib/.env").exists())
         self.p.git("submodule", "deinit", "-f", "--", "vendor/lib")
         self.assertNotEqual(run(self.p.path, *self._sync_cmd(dest), env=self.p.env, check=False).returncode, 0)
         src_dir, priv = self.p.path / "config", self.p.base / "priv"
@@ -668,11 +645,9 @@ class EditorTest(TestCase):
 
     def test_editor_renders_no_js_preview_and_edits_stages_docs_plugins_and_routes(self):
         hdrs, page = self.srv.page()
-        self.assertEqual(hdrs["Referrer-Policy"], "origin")
-        self.assertIn("default-src 'none'", hdrs["Content-Security-Policy"])
-        self.assertNotIn("<script", page.lower())
+        self.assertTrue(hdrs["Referrer-Policy"] == "origin" and "default-src 'none'" in hdrs["Content-Security-Policy"] and "<script" not in page.lower())
         self.assertEqual(re.findall(r'<article class="node [^"]+">.*?<h3><a [^>]+>([^<]+)</a></h3>', page), list(STAGES.values()))
-        self.assertTrue("「推送与流水线监控」未通过，回到「开发」" in page and "@keyframes" in page)
+        self.assert_ins(page, "「推送与流水线监控」未通过，回到「开发」", "@keyframes")
         self.srv.post("stage", self.stage_form("ci", on_failure="testing"))
         self.assertIn("未通过时：回到「测试」", self.p.entry_section("推送与流水线监控"))
         self.srv.post("stage", self.stage_form("testing", confirm="on", on_failure="development"))
@@ -683,8 +658,7 @@ class EditorTest(TestCase):
         self.srv.post("doc", {"stage": "testing", "body": "# 测试\n\n只运行 `make check`。\n"})
         self.assertIn("make check", self.p.decrypted_snapshot().extractfile("stages/testing/STAGE.md").read().decode())
         self.srv.post("plugin", {"stage": "development", "op": "template", "template": "development/remote-build.md"})
-        self.assertIn("待填写", self.srv.page("?stage=development")[1])
-        self.assertNotIn("remote-build.md", self.p.entry())
+        self.assertTrue("待填写" in self.srv.page("?stage=development")[1] and "remote-build.md" not in self.p.entry())
         plug = self.p.workflow / "stages/development/plugins/remote-build.md"
         self.srv.post("plugin", {"stage": "development", "op": "update", "name": "remote-build.md", "body": re.sub(r"\{\{[^}]*\}\}", "build-box", rt(plug))})
         self.assertIn("remote-build.md", self.p.entry_section("开发"))
@@ -706,10 +680,7 @@ class EditorTest(TestCase):
             self.assertEqual(self.srv.request("POST", self.srv.prefix + "stage", self.stage_form("design", enabled=None), **kw)[0], 403)
         rev = re.search(r'name="revision" value="([^"]*)"', self.srv.page()[1])[1]
         body = urllib.parse.urlencode({**self.stage_form("design", enabled=None), "revision": rev}).encode()
-        for send_fn in (
-            lambda c: (c.request("POST", self.srv.prefix + "stage", body, {"Content-Length": str(len(body) + 1)}), c.sock.shutdown(1)),
-            lambda c: (c.putrequest("POST", self.srv.prefix + "stage"), c.putheader("Content-Length", "-1"), c.endheaders()),
-        ):
+        for send_fn in (lambda c: (c.request("POST", self.srv.prefix + "stage", body, {"Content-Length": str(len(body) + 1)}), c.sock.shutdown(1)), lambda c: (c.putrequest("POST", self.srv.prefix + "stage"), c.putheader("Content-Length", "-1"), c.endheaders())):
             c = http.client.HTTPConnection("127.0.0.1", self.srv.port, timeout=5)
             send_fn(c)
             self.assertEqual(c.getresponse().status, 400)
@@ -750,8 +721,7 @@ class EditorTest(TestCase):
                 self.srv.process.wait(timeout=1)
         self.assertIn("msg=saved", first.result())
         hook.unlink()
-        self.assertIn("其他会话", unq(second))
-        self.assertEqual(rt(self.p.workflow / "stages/testing/STAGE.md"), "# First\n")
+        self.assertTrue("其他会话" in unq(second) and rt(self.p.stage_md()) == "# First\n")
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFOs")
     def test_interrupt_after_ref_update_rolls_back_snapshot(self):
