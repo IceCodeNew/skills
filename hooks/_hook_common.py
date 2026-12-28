@@ -791,7 +791,7 @@ ENV_WILDCARD = "*"
 ENV_EXEC_WILDCARD = "**"
 SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 BLOCKED_SHELL_BUILTINS = {
-    "eval", "source", ".", "fc", "r", "getln", "let", "integer", "float", "nameref", "compgen", "complete",
+    "eval", "source", ".", "fc", "hist", "r", "getln", "let", "integer", "float", "nameref", "compgen", "complete",
     "enable", "bind", "sched", "zmodload", "zpty", "autoload", "zformat", "zparseopts", "zregexparse",
     "zstyle", "zle", "bindkey", "vared", "private", "compctl", "compcall", "compadd", "compset",
     "comparguments", "compdescribe", "compfiles", "compgroups", "compquote", "comptags", "comptry", "compvalues",
@@ -1798,7 +1798,7 @@ def _is_blocked_typeset(tokens):
             _validate_int_var_assignment(lhs, raw_rhs, tokens[0][0])
     if "i" in flag_chars or ("n" in flag_chars and Path(tokens[0][0]).name != "export"):
         return True
-    if ("F" in flag_chars or "E" in flag_chars) and has_non_flag:
+    if (flag_chars & {"F", "E", "s", "X", "h"}) and has_non_flag:
         return True
     return "f" in flag_chars and ("u" in flag_chars or "M" in flag_chars)
 
@@ -2057,7 +2057,11 @@ def _is_blocked_read_math(tokens, shell=None):
                 if not rem and i + 1 < len(tokens) and not tokens[i + 1][0].startswith("-"):
                     step = 2
                 break
-            if ch in {"p", "d", "i"}:
+            if ch == "p":
+                if not rem and shell != "ksh" and i + 1 < len(tokens) and not tokens[i + 1][0].startswith("-"):
+                    step = 2
+                break
+            if ch in {"d", "i"}:
                 if not rem:
                     step = 2
                 break
@@ -2075,36 +2079,75 @@ UNARY_TEST_OPS = {
     "-b", "-c", "-d", "-e", "-f", "-g", "-G", "-h", "-k", "-L",
     "-n", "-N", "-O", "-p", "-r", "-s", "-S", "-u", "-v", "-w", "-x", "-z", "-R",
 }
+SAFE_TEST_DYNAMIC_INTS = {"$?", '"$?"', "$#", '"$#"'}
+SLEEP_DURATION_RE = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
+
+
+def _is_unsafe_int_test_operand(tok, strict_dynamic):
+    if _is_control_expansion(tok):
+        return strict_dynamic and tok[2] not in SAFE_TEST_DYNAMIC_INTS
+    return not SAFE_INT_RE.fullmatch(tok[0])
 
 
 def _is_blocked_test_math(exe, tokens, shell=None):
-    """Reject zsh `test -t` non-integer operands and ksh/non-integer `-eq`/`-lt`/etc. arithmetic operands."""
+    """Reject zsh `test -t` non-integer operands, ksh/non-integer `-eq`/`-lt` operands, and dynamic test operators."""
     args = tokens[1:-1] if exe == "[" and len(tokens) > 1 and tokens[-1][0] == "]" else tokens[1:]
     i = 0
     while i < len(args):
-        # Check binary comparisons before unary `-t` so `[ -t = "$x" ]` treats `-t` as a string LHS operand.
+        # Check literal binary comparisons first so `[ -t = "$x" ]` / `[ ! = foo ]` treat LHS as a string operand.
         if i + 2 < len(args) and args[i + 1][0] in BINARY_TEST_OPS:
-            op = args[i + 1][0]
-            if op in INT_TEST_OPS:
-                for operand in (args[i], args[i + 2]):
-                    if _is_control_expansion(operand):
-                        if shell == "ksh" and operand[2] not in {"$?", '"$?"', "$#", '"$#"'}:
-                            return True
-                    elif not SAFE_INT_RE.fullmatch(operand[0]):
-                        return True
+            if args[i + 1][0] in INT_TEST_OPS and any(
+                _is_unsafe_int_test_operand(op, strict_dynamic=(shell == "ksh")) for op in (args[i], args[i + 2])
+            ):
+                return True
             i += 3
             continue
         word = args[i][0]
-        if word == "-t" and i + 1 < len(args):
-            op = args[i + 1]
-            if _is_control_expansion(op) or not SAFE_INT_RE.fullmatch(op[0]):
+        if word in {"!", "(", ")", "-a", "-o"}:
+            i += 1
+            continue
+        # Only treat `args[i + 1]` as a dynamic binary operator over a unary flag when `args[i + 2]` is not a combinator.
+        is_dyn_binary = (
+            i + 2 < len(args)
+            and _is_control_expansion(args[i + 1])
+            and args[i + 2][0] not in {"-a", "-o", ")"}
+        )
+        if not is_dyn_binary:
+            if word == "-t" and i + 1 < len(args):
+                op = args[i + 1]
+                if _is_control_expansion(op) or not SAFE_INT_RE.fullmatch(op[0]):
+                    return True
+                i += 2
+                continue
+            if word in UNARY_TEST_OPS and i + 1 < len(args):
+                i += 2
+                continue
+        if i + 2 < len(args) and _is_control_expansion(args[i + 1]):
+            if any(_is_unsafe_int_test_operand(op, strict_dynamic=True) for op in (args[i], args[i + 2])):
+                return True
+            i += 3
+            continue
+        if i + 1 < len(args) and _is_control_expansion(args[i]) and args[i + 1][0] not in {"-a", "-o", ")"}:
+            if _is_unsafe_int_test_operand(args[i + 1], strict_dynamic=True):
                 return True
             i += 2
             continue
-        if word in UNARY_TEST_OPS:
-            i += 2
-            continue
         i += 1
+    return False
+
+
+def _is_blocked_ulimit(tokens):
+    """Reject dynamic or non-integer limit operands to `ulimit` (ksh evaluates them in arithmetic context)."""
+    for tok in tokens[1:]:
+        word = tok[0]
+        if word == "--":
+            continue
+        if word.startswith("-") and not _is_control_expansion(tok):
+            continue
+        if _is_control_expansion(tok):
+            return True
+        if word not in {"unlimited", "soft", "hard"} and not SAFE_INT_RE.fullmatch(word):
+            return True
     return False
 
 
@@ -2122,6 +2165,12 @@ def _is_blocked_shell_builtin(exe, tokens, shell=None):
     if exe == "read" and _is_blocked_read_math(tokens, shell=shell):
         return True
     if exe in {"test", "["} and _is_blocked_test_math(exe, tokens, shell=shell):
+        return True
+    if exe == "ulimit" and _is_blocked_ulimit(tokens):
+        return True
+    if exe == "sleep" and shell == "ksh" and any(
+        _is_control_expansion(t) or not SLEEP_DURATION_RE.fullmatch(t[0]) for t in tokens[1:] if t[0] != "--"
+    ):
         return True
     if exe in {"exit", "return", "shift", "break", "continue"} and _is_blocked_numeric_builtin(tokens):
         return True
@@ -2157,7 +2206,7 @@ def _expand_parsed_command(raw_tokens, depth, prefix_env=(), script_env=None, sh
     ):
         raise PolicyError("Dynamic shell execution cannot be checked; use a literal command")
     if script_env is not None:
-        _collect_script_env(tokens, script_env)
+        _collect_script_env(tokens, script_env, shell=shell)
     _validate_dynamic_control_tokens(tokens)
     nested, nested_exports_env, nested_changed_dir = _expand_nested_commands(tokens, depth, shell=shell)
     changed_dir |= nested_changed_dir
@@ -2230,6 +2279,11 @@ def _find_matching_paren(raw, open_idx):
         if ch == "`":
             in_backtick = True
             i += 1
+            at_word_start = False
+            continue
+        if ch == "$" and i + 1 < n and raw[i + 1] == "{":
+            close = _find_matching_brace(raw, i + 1, outer_double=in_double)
+            i = close + 1 if close < n else n
             at_word_start = False
             continue
         if not in_double:
@@ -2335,7 +2389,8 @@ def _find_matching_brace(raw, open_idx, outer_double=False):
 
 
 def _find_zsh_param_flags_end(expr, outer_double=False):
-    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, matching zsh paired vs non-paired and double-quote rules."""
+    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, failing closed on odd backslash escapes before delimiters."""
+    del outer_double
     pairs = {"(": ")", "[": "]", "{": "}", "<": ">"}
     saw_unsafe = False
     i = 1
@@ -2354,31 +2409,22 @@ def _find_zsh_param_flags_end(expr, outer_double=False):
                 return -1, saw_unsafe
             open_delim = expr[i]
             close_delim = pairs.get(open_delim, open_delim)
-            # In zsh 5.9, paired delimiters only honor backslash escapes when NOT inside double quotes.
-            honors_backslash = (not outer_double) and open_delim in {"(", "[", "{"}
             for grp in range(max_groups):
                 if grp > 0 and (i >= n or expr[i] != open_delim):
                     break
                 i += 1
-                arg_start = i
-                if honors_backslash:
-                    j = i
-                    while j < n:
-                        if expr[j] == "\\" and j + 1 < n:
-                            j += 2
-                            continue
-                        if expr[j] == close_delim:
-                            break
-                        j += 1
-                else:
-                    j = expr.find(close_delim, i)
-                    if j == -1:
-                        j = n
-                    elif open_delim in pairs and j > arg_start and expr[j - 1] == "\\":
-                        saw_unsafe = True
-                if j >= n:
+                j = expr.find(close_delim, i)
+                if j == -1:
                     return -1, saw_unsafe
-                if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(expr[arg_start:j]):
+                # Count consecutive backslashes before `close_delim`: an odd count can escape the delimiter in zsh.
+                bs = 0
+                k = j - 1
+                while k >= i and expr[k] == "\\":
+                    bs += 1
+                    k -= 1
+                if bs % 2 == 1:
+                    saw_unsafe = True
+                if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(expr[i:j]):
                     saw_unsafe = True
                 i = j + 1
             continue
@@ -2531,14 +2577,21 @@ def _collect_param_assignments(raw, target_env, nested_scripts, outer_double=Fal
             end = _find_closing_backtick(raw, i)
             if end >= n:
                 raise PolicyError("Unterminated backtick substitution inside parameter expansion")
-            nested_scripts.append(_unescape_backtick_body(raw[i + 1 : end], in_double=outer_double or in_double))
+            body = raw[i + 1 : end]
+            in_dq = outer_double or in_double
+            plain = _unescape_backtick_body(body, in_double=False)
+            nested_scripts.append(plain)
+            if in_dq and '\\"' in body:
+                dq_unescaped = _unescape_backtick_body(body, in_double=True)
+                if dq_unescaped != plain:
+                    nested_scripts.append(dq_unescaped)
             i = end + 1
             continue
         i += 1
 
 
-def _collect_read_env(tokens, script_env):
-    """Collect variable names assigned by bash/zsh `read` (handling attached values, numeric `-t`/`-k`/`-n`/`-N`/`-u`, and `VAR?prompt`)."""
+def _collect_read_env(tokens, script_env, shell=None):
+    """Collect variable names assigned by bash/zsh/ksh `read` (handling attached values, numeric flags, ksh `-p`, and `VAR?prompt`)."""
     i = 1
     while i < len(tokens):
         tok = tokens[i]
@@ -2567,7 +2620,11 @@ def _collect_read_env(tokens, script_env):
                     if not rem and i + 1 < len(tokens) and NUMERIC_RE.fullmatch(tokens[i + 1][0]):
                         step = 2
                     break
-                if ch in {"p", "d", "i"}:
+                if ch == "p":
+                    if not rem and shell != "ksh":
+                        step = 2
+                    break
+                if ch in {"d", "i"}:
                     if not rem:
                         step = 2
                     break
@@ -2663,7 +2720,7 @@ def _collect_set_env(tokens, script_env):
                 _record_assigned_var(tokens[idx + 1], script_env, "set -A")
 
 
-def _collect_script_env(tokens, script_env):
+def _collect_script_env(tokens, script_env, shell=None):
     """Collect variable names affected by shell option/export/assignment builtins (`set`, `read`, `printf -v`, `print -v`, etc.)."""
     exe = Path(tokens[0][0]).name
     if exe in {"set", "setopt", "emulate"}:
@@ -2710,7 +2767,7 @@ def _collect_script_env(tokens, script_env):
                 script_env.add(word)
         return
     if exe == "read":
-        _collect_read_env(tokens, script_env)
+        _collect_read_env(tokens, script_env, shell=shell)
         return
     if exe in {"printf", "print"}:
         _collect_print_env(exe, tokens, script_env)
@@ -2737,7 +2794,18 @@ def commands(text, depth=0, shell=None):
     nested_scripts = []
 
     def visit(node):
-        if node.kind == "word":
+        if node.kind == "commandsubstitution" and text[node.pos[0]] == "`":
+            # bashlex parses backtick bodies without POSIX unescaping (`\$`, `\\`, `\"`); check unescaped forms too.
+            body = text[node.pos[0] + 1 : node.pos[1] - 1]
+            if "\\" in body:
+                plain = _unescape_backtick_body(body, in_double=False)
+                if plain != body:
+                    nested_scripts.append(plain)
+                if '\\"' in body:
+                    dq_unescaped = _unescape_backtick_body(body, in_double=True)
+                    if dq_unescaped not in {body, plain}:
+                        nested_scripts.append(dq_unescaped)
+        elif node.kind == "word":
             _collect_param_assignments(
                 _strip_line_continuations(_mask_command_substitutions(text, node)),
                 standalone_env,

@@ -789,10 +789,18 @@ class UserSafety(unittest.TestCase):
             "zsh -c 'a=\"argv[\\$(rm -f work)]\"; : \"${(j[\\]P)a#x])b}\"'",
             "zsh -c 'a=\"\\$(rm -f work)\"; : \"${(j(\\)e)a#x))b}\"'",
             "zsh -c 'a=\"\\$(rm -f work)\"; : \"${(j{\\}e)a#x})b}\"'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j\"\\\")a#x\"e)X}'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : \"${(j$\\$)a#x$e)X}\"'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j*\\*)a#x*e)X}'",
             ": ${foo:-$(rm -f work)}",
             ': "${foo:-$(rm -f work)}"',
+            ': "${foo:-$(echo "${a:-"\'"}" # \' )\nrm -f work # \'\n)}"',
             ": ${foo:-`rm -f work`}",
             ': "${foo:-`rm -f work`}"',
+            ': "${foo:-`echo \\"; rm -f work; echo \\"`}"',
+            ': `echo "\\$(rm -f work)"`',
+            ': "`echo \\"\'\\" ; rm -f work ; echo \\"\'\\"`"',
+            ": `echo \\\\' ; rm -f work ; echo \\\\'`",
             "x=1; : ${x:+$(rm -f work)}",
             "x=1; : ${x#$(rm -f work)}",
             "x=1; : ${x/$(rm -f work)/}",
@@ -800,12 +808,29 @@ class UserSafety(unittest.TestCase):
             ": ${foo:-$(gh pr merge 12 -R owner/repo)}",
             'X="a[\\$(rm -f work)]"; : ${foo:-$((X))}',
             'X="a[\\$(rm -f work)]"; : "${foo:-$((X))}"',
+            'X="a[\\$(rm -f work)]"; : ${foo:-$[X]}',
             "ksh -c 'X=\"a[\\$(rm -f work)]\"; test X -eq 0'",
             "ksh -c 'X=\"a[\\$(rm -f work)]\"; [ X -eq 0 ]'",
             "ksh -c 'X=\"a[\\$(rm -f work)]\"; [ \"$X\" -eq 0 ]'",
+            "ksh -c 'X=\"a[\\$(rm -f work)]\"; : ${foo:-$([ \"$X\" -eq 0 ])}'",
             "ksh -c 'X=\"a[\\$(rm -f work)]\"; test 0 -lt X'",
+            "zsh -c 'F=-t; X=\"argv[\\$(rm -f work)]\"; [ \"$F\" X ]'",
+            "zsh -c 'F=-t; X=\"argv[\\$(rm -f work)]\"; [ ! \"$F\" \"$X\" ]'",
+            "ksh -c 'OP=-eq; X=\"a[\\$(rm -f work)]\"; [ \"$X\" \"$OP\" 0 ]'",
+            "ksh -c 'OP=-eq; X=\"a[\\$(rm -f work)]\"; [ -n \"$OP\" \"$X\" ]'",
             "ksh -c 'X=\"a[\\$(rm -f work)]\"; read -t X y <<< hi'",
             "ksh -c 'X=\"a[\\$(rm -f work)]\"; read -t X <<< hi'",
+            "bash -c 'X=\"a[\\$(rm -f work)]\"; read -t X y <<< hi'",
+            "ksh -c 'echo hi |& X=\"a[\\$(rm -f work)]\"; read -p -t X y'",
+            "ksh -c 'echo /tmp/evil |& read -p HOME; git x'",
+            "ksh -c 'X=\"a[\\$(rm -f work)]\"; typeset -s y=X'",
+            "ksh -c 'X=\"a[\\$(rm -f work)]\"; typeset -X y=X'",
+            "ksh -c 'X=\"a[\\$(rm -f work)]\"; typeset -h y=X'",
+            "ksh -c 'X=\"a[\\$(rm -f work)]\"; ulimit -n X'",
+            "ksh -c 'X=\"a[\\$(rm -f work)]\"; ulimit X'",
+            "ksh -c 'X=\"a[\\$(rm -f work)]\"; ulimit -n \"$X\"'",
+            "ksh -c 'X=\"a[\\$(rm -f work)]\"; sleep \"$X\"'",
+            "ksh -c 'hist -s rm=rm'",
             "ksh -c 'X=\"a[\\$(rm -f work)]\"; TMOUT=X'",
             "ksh -c 'X=\"a[\\$(rm -f work)]\"; JOBMAX=X'",
             "ksh -c 'nameref r=HOME; r=/tmp/evil; git x'",
@@ -1333,6 +1358,20 @@ class UserSafety(unittest.TestCase):
             '[ "$n" -lt 10 ] && echo ok',
             "ksh -c '[ \"$?\" -eq 0 ] && echo ok'",
             "TMOUT=0; echo ok",
+            "ulimit -n 1024 && git status",
+            "ulimit -a",
+            "ulimit -n unlimited",
+            "sleep 1",
+            'sleep "$DELAY"',
+            'echo "`git rev-parse --short HEAD`"',
+            'echo "${FOO:-`git rev-parse --short HEAD`}"',
+            '[ "$a" = "$b" ] && echo ok',
+            '[ -n "$a" -a "$b" -gt 0 ] && echo ok',
+            '[ ! "$a" = "foo" ] && echo ok',
+            '[ "(" "$a" = "foo" ")" ] && echo ok',
+            '[ ! -f "$file" -o ! -s "$file" ] && echo ok',
+            '[ "$x" ] && echo ok',
+            'read -p "Prompt: " line <<< hi; git status',
             "read -t 5 -r line <<< hi; git status",
             "export -n FOO; git status",
             'echo "${b[0]}" "${b[@]}" "${b:0:3}" "${SHA::7}" "${FOO: :5}" "${1:-default}" "${!arr[@]}" "${!PREFIX*}"; git status',
@@ -1396,14 +1435,26 @@ class UserSafety(unittest.TestCase):
         self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j(\\))e)X}'"))
         self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'a=\"\\$(rm -f work)\"; : ${(j:\\:e)a#x:)b}'"))
         self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'a=\"\\$(rm -f work)\"; : \"${(j[\\]e)a#x])b}\"'"))
+        self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j\"\\\")a#x\"e)X}'"))
         self.assertIn("Arithmetic expansion inside parameter expansion", self.assert_denied("pre", 'X="a[\\$(rm -f work)]"; : ${foo:-$((X))}'))
+        self.assertIn("Arithmetic substitution inside parameter expansion", self.assert_denied("pre", 'X="a[\\$(rm -f work)]"; : ${foo:-$[X]}'))
         self.assertIn("trash", self.assert_denied("pre", ": ${foo:-$(rm -f work)}"))
+        self.assertIn("trash", self.assert_denied("pre", ': "${foo:-$(echo "${a:-"\'"}" # \' )\nrm -f work # \'\n)}"'))
         self.assertIn("trash", self.assert_denied("pre", ": ${foo:-`rm -f work`}"))
+        self.assertIn("trash", self.assert_denied("pre", ': "${foo:-`echo \\"; rm -f work; echo \\"`}"'))
+        self.assertIn("trash", self.assert_denied("pre", ': `echo "\\$(rm -f work)"`'))
         self.assertIn("Dynamic shell execution", self.assert_denied("pre", "ksh -c 'X=\"a[\\$(rm -f work)]\"; test X -eq 0'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "zsh -c 'F=-t; X=\"argv[\\$(rm -f work)]\"; [ \"$F\" X ]'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "ksh -c 'X=\"a[\\$(rm -f work)]\"; ulimit -n X'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "ksh -c 'X=\"a[\\$(rm -f work)]\"; typeset -s y=X'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "ksh -c 'echo hi |& X=\"a[\\$(rm -f work)]\"; read -p -t X y'"))
         self.assertIn("Dynamic shell execution", self.assert_denied("pre", "ksh -c 'X=\"a[\\$(rm -f work)]\"; read -t X <<< hi'"))
         self.assertIn("Dynamic shell execution", self.assert_denied("pre", "ksh -c 'nameref r=HOME; r=/tmp/evil; git x'"))
         self.assertIn("Dynamic shell execution", self.assert_denied("pre", "ksh -c 'typeset -n r=HOME; r=/tmp/evil; git x'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "bash -c 'declare -n r=HOME; r=/tmp/evil; git x'"))
         self.assertIn("built-in integer variable", self.assert_denied("pre", "ksh -c 'X=\"a[\\$(rm -f work)]\"; TMOUT=X'"))
+        self.assertIn("built-in integer variable", self.assert_denied("pre", "ksh -c 'X=\"a[\\$(rm -f work)]\"; JOBMAX=X'"))
+        self.assertIn("inline config", self.assert_denied("pre", "ksh -c 'echo /tmp/evil |& read -p HOME; git x'"))
         self.assertIn("evaluation flags", self.assert_denied("pre", 'X="\\$(rm -f work)"; : "${foo:-"\'"}${(e)X}${bar:-"\'"}"'))
         self.assertIn("Dynamic array subscript", self.assert_denied("pre", 'X="a[\\$(rm -f work)]"; : "$(echo "\'")"${b[X]}"$(echo "\'")"'))
         self.assertIn("Dynamic array subscript", self.assert_denied("pre", 'X="a[\\$(rm -f work)]"; : $\'\\\'\'${b[X]}\\\''))
