@@ -16,12 +16,6 @@ MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 SAFE_C_TOKENS = ("safecc", "safec++", "safe-c-project", "__unsafe", "-fsafe-c")
 
 
-def _slugify_heading(heading: str) -> str:
-    slug = heading.strip().lower()
-    slug = re.sub(r"[^\w\s\u4e00-\u9fff-]", "", slug)
-    return re.sub(r"\s+", "-", slug)
-
-
 def _heading_anchors(path: Path) -> set[str]:
     anchors: set[str] = set()
     in_fence = False
@@ -30,7 +24,8 @@ def _heading_anchors(path: Path) -> set[str]:
             in_fence = not in_fence
             continue
         if not in_fence and (match := re.match(r"^#{1,6}\s+(.+?)\s*$", line)):
-            anchors.add(_slugify_heading(match[1]))
+            slug = re.sub(r"[^\w\s\u4e00-\u9fff-]", "", match[1].strip().lower())
+            anchors.add(re.sub(r"\s+", "-", slug))
     return anchors
 
 
@@ -41,33 +36,25 @@ class FrontmatterValidatorTest(unittest.TestCase):
         skill.write_text(content, encoding="utf-8")
         return skill
 
-    def test_valid_skill_passes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self._write_skill(
-                Path(tmp),
-                "demo-skill",
-                "---\n"
-                "name: demo-skill\n"
-                'description: "Validates repository layouts and links. Use when checking skill hygiene. Not for runtime linting."\n'
-                'when_to_use: "demo, 校验技能"\n'
-                'dispatch_intent: "Validate skill layout"\n'
-                "---\n\n# Demo\n",
-            )
-            self.assertEqual(frontmatter.find_problems(path), [])
-
-    def test_rejects_missing_delimiters_and_invalid_yaml(self):
+    def test_valid_and_malformed_frontmatter(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            cases = [
+            valid = (
+                "---\nname: demo-skill\n"
+                'description: "Validates repository layouts and links. Use when checking skill hygiene. Not for runtime linting."\n'
+                'when_to_use: "demo, 校验技能"\ndispatch_intent: "Validate skill layout"\n---\n\n# Demo\n'
+            )
+            self.assertEqual(frontmatter.find_problems(self._write_skill(base, "demo-skill", valid)), [])
+            malformed = [
                 ("no-open", "# No frontmatter\n", "opens the frontmatter"),
                 ("no-close", "---\nname: no-close\n", "no closing ---"),
                 ("bad-yaml", "---\nname: [unterminated\n---\n", "expected"),
                 ("not-mapping", "---\n- just-a-list\n---\n", "YAML mapping"),
             ]
-            for name, content, expected in cases:
+            for name, content, expected in malformed:
                 with self.subTest(case=name):
                     problems = frontmatter.find_problems(self._write_skill(base, name, content))
-                    self.assertTrue(any(expected in problem for problem in problems), problems)
+                    self.assertTrue(any(expected in p for p in problems), problems)
 
     def test_rejects_each_field_and_description_invariant(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -91,17 +78,10 @@ class FrontmatterValidatorTest(unittest.TestCase):
             ]
             for idx, (overrides, expected) in enumerate(mutations):
                 fields = {**valid, **overrides}
-                body = (
-                    "---\n"
-                    f"name: {fields['name']!r}\n"
-                    f"description: {fields['description']!r}\n"
-                    f"when_to_use: {fields['when_to_use']!r}\n"
-                    f"dispatch_intent: {fields['dispatch_intent']!r}\n"
-                    "---\n"
-                )
+                body = "---\n" + "".join(f"{k}: {v!r}\n" for k, v in fields.items()) + "---\n"
                 with self.subTest(case=idx, expected=expected):
                     problems = frontmatter.find_problems(self._write_skill(base, "sample", body))
-                    self.assertTrue(any(expected in problem for problem in problems), problems)
+                    self.assertTrue(any(expected in p for p in problems), problems)
 
 
 class RepositorySkillsContractTest(unittest.TestCase):
@@ -114,8 +94,7 @@ class RepositorySkillsContractTest(unittest.TestCase):
 
     def test_all_relative_markdown_links_and_anchors_resolve(self):
         for md_file in sorted(ROOT.rglob("*.md")):
-            text = md_file.read_text(encoding="utf-8")
-            for match in MARKDOWN_LINK.finditer(text):
+            for match in MARKDOWN_LINK.finditer(md_file.read_text(encoding="utf-8")):
                 href = match[1]
                 if href.startswith(("http://", "https://")):
                     continue

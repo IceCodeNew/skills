@@ -762,7 +762,8 @@ class EditorTest(TestCase):
         self.assertIn("待填写", self.server.page("?stage=development")[1])
         self.assertNotIn("remote-build.md", self.project.entry())
         plugin = self.project.workflow / "stages/development/plugins/remote-build.md"
-        self.server.post("plugin", {"stage": "development", "op": "update", "name": "remote-build.md", "body": re.sub(r"\{\{[^}]*\}\}", "build-box", plugin.read_text(encoding="utf-8"))})
+        filled = re.sub(r"\{\{[^}]*\}\}", "build-box", plugin.read_text(encoding="utf-8"))
+        self.server.post("plugin", {"stage": "development", "op": "update", "name": "remote-build.md", "body": filled})
         self.assertIn("remote-build.md", self.project.entry_section("开发"))
         self.server.post("plugin", {"stage": "development", "op": "delete", "name": "remote-build.md"})
         self.assertNotIn("remote-build.md", self.project.entry())
@@ -775,9 +776,22 @@ class EditorTest(TestCase):
             d.update(routes=[FEATURE, PR_REVIEW, push_only]),
         ))
         self.project.devflow("save")
-        self.assertIn("演示路径：推送与流水线监控（未通过） → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 → 完成", self.server.page("?route=push&fail=ci")[1])
-        self.assertIn("tesing", urllib.parse.unquote_plus(self.server.post("route", {"op": "update", "route": "feature", "title": "功能", "stages": ["development", "tesing"]})))
-        self.server.post("route", {"route": "pr-review", "op": "update", "title": "评审已有 PR", "summary": "修复 PR", "stages": ["review", "development", "testing", "ci", "delivery"]})
+        expected_path = "演示路径：推送与流水线监控（未通过） → 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 → 完成"
+        self.assertIn(expected_path, self.server.page("?route=push&fail=ci")[1])
+        bad_route = self.server.post(
+            "route", {"op": "update", "route": "feature", "title": "功能", "stages": ["development", "tesing"]}
+        )
+        self.assertIn("tesing", urllib.parse.unquote_plus(bad_route))
+        self.server.post(
+            "route",
+            {
+                "route": "pr-review",
+                "op": "update",
+                "title": "评审已有 PR",
+                "summary": "修复 PR",
+                "stages": ["review", "development", "testing", "ci", "delivery"],
+            },
+        )
         self.assertIn("| 评审已有 PR | 修复 PR | 开发 → 测试 → 代码评审 → 推送与流水线监控 → 交付 |", self.project.entry())
 
     def test_editor_security_boundaries_ports_and_malformed_requests(self):
@@ -786,8 +800,9 @@ class EditorTest(TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("端口", res.stderr.decode())
         self.assertEqual(self.server.request("GET", "/")[0], 404)
-        self.assertEqual(self.server.request("POST", self.server.prefix + "stage", self.stage_form("design", enabled=None), origin="http://attacker.example")[0], 403)
-        self.assertEqual(self.server.request("POST", self.server.prefix + "stage", self.stage_form("design", enabled=None), host="attacker.example")[0], 403)
+        stage_form = self.stage_form("design", enabled=None)
+        self.assertEqual(self.server.request("POST", self.server.prefix + "stage", stage_form, origin="http://attacker.example")[0], 403)
+        self.assertEqual(self.server.request("POST", self.server.prefix + "stage", stage_form, host="attacker.example")[0], 403)
         # Truncated body & negative Content-Length & idle connection.
         _, page = self.server.page()
         rev = re.search(r'name="revision" value="([^"]*)"', page)[1]
@@ -829,7 +844,13 @@ class EditorTest(TestCase):
         entered, release = self.project.base / "e1", self.project.base / "r1"
         os.mkfifo(entered)
         os.mkfifo(release)
-        script = "from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b'x'); open(sys.argv[2], 'rb').read(1); Path('stages/testing/STAGE.md').write_bytes(b'# Agent')"
+        script = (
+            "from pathlib import Path\n"
+            "import sys\n"
+            "Path(sys.argv[1]).write_bytes(b'x')\n"
+            "open(sys.argv[2], 'rb').read(1)\n"
+            "Path('stages/testing/STAGE.md').write_bytes(b'# Agent')\n"
+        )
         with ThreadPoolExecutor(max_workers=1) as pool, entered.open("r+b", buffering=0) as s, release.open("r+b", buffering=0) as r:
             editing = pool.submit(self.project.devflow, "edit", "--", sys.executable, "-I", "-c", script, entered, release)
             try:

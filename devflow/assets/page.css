@@ -1,15 +1,43 @@
 :root {
-  color-scheme: light dark; --bg: #f5f6f8; --panel: #fff; --card: #fff; --text: #1c2230; --muted: #586174;
-  --line: #d3d8e1; --edge: #7f899b; --accent: #1f5fd6; --on-accent: #fff; --accent-soft: #e7effd;
-  --accent-ring: rgb(31 95 214 / 0.22); --bad: #b3261e; --bad-soft: #fbeae8; --bad-ring: rgb(179 38 30 / 0.2);
-  --good: #1d6f47; --good-soft: #e5f4ec; --lane: 1.5rem; --radius: 10px;
+  color-scheme: light dark;
+  --bg: #f5f6f8;
+  --panel: #fff;
+  --card: #fff;
+  --text: #1c2230;
+  --muted: #586174;
+  --line: #d3d8e1;
+  --edge: #7f899b;
+  --accent: #1f5fd6;
+  --on-accent: #fff;
+  --accent-soft: #e7effd;
+  --accent-ring: rgb(31 95 214 / 0.22);
+  --bad: #b3261e;
+  --bad-soft: #fbeae8;
+  --bad-ring: rgb(179 38 30 / 0.2);
+  --good: #1d6f47;
+  --good-soft: #e5f4ec;
+  --lane: 1.5rem;
+  --radius: 10px;
   font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111317; --panel: #171a20; --card: #1c2027; --text: #e7eaf0; --muted: #a0a8b6; --line: #353c48; --edge: #7e8799;
-    --accent: #7aa7ff; --on-accent: #0b1220; --accent-soft: #1a2944; --accent-ring: rgb(122 167 255 / 0.25);
-    --bad: #ff8a80; --bad-soft: #3a1f1d; --bad-ring: rgb(255 138 128 / 0.22); --good: #5fd6a0; --good-soft: #16322a;
+    --bg: #111317;
+    --panel: #171a20;
+    --card: #1c2027;
+    --text: #e7eaf0;
+    --muted: #a0a8b6;
+    --line: #353c48;
+    --edge: #7e8799;
+    --accent: #7aa7ff;
+    --on-accent: #0b1220;
+    --accent-soft: #1a2944;
+    --accent-ring: rgb(122 167 255 / 0.25);
+    --bad: #ff8a80;
+    --bad-soft: #3a1f1d;
+    --bad-ring: rgb(255 138 128 / 0.22);
+    --good: #5fd6a0;
+    --good-soft: #16322a;
   }
 }
 * { box-sizing: border-box; }

@@ -240,32 +240,27 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_serve(repo: Repo, args: argparse.Namespace) -> int:
-    server.serve(repo, args.port, save_workflow)
-    return 0
-
-
-def cmd_guard(repo: Repo, args: argparse.Namespace) -> int:
-    installed, hook, reason = guard.install(repo)
-    print(f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}")
-    return 0 if installed else 1
-
-
-def cmd_sync(repo: Repo, args: argparse.Namespace) -> int:
-    for path, changed in pointer.sync(repo, args.file):
-        print(f"已在 {path} 中写入读取流程的指引。" if changed else f"{path} 中已有读取流程的指引，没有修改。")
-    return 0
-
-
-def cmd_add_plugin(repo: Repo, args: argparse.Namespace) -> int:
-    path = workflow.add_plugin_from_template(repo.workflow_dir, args.stage, args.template)
-    count = workflow.placeholders(path)
-    next_step = f"插件中有 {count} 处待填写的内容（{{{{…}}}}）。填完后运行 save。" if count else "运行 save 使插件生效。"
-    print(f"已从模板 {args.template} 添加插件：{path}\n{next_step}")
-    return 0
-
-
-def cmd_edit(repo: Repo, args: argparse.Namespace) -> int:
+def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
+    handlers = {"init": cmd_init, "status": cmd_status, "save": cmd_save, "load": cmd_load}
+    if args.command in handlers:
+        return handlers[args.command](repo, args)
+    if args.command == "serve":
+        server.serve(repo, args.port, save_workflow)
+        return 0
+    if args.command == "guard":
+        installed, hook, reason = guard.install(repo)
+        print(f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}")
+        return 0 if installed else 1
+    if args.command == "sync":
+        for path, changed in pointer.sync(repo, args.file):
+            print(f"已在 {path} 中写入读取流程的指引。" if changed else f"{path} 中已有读取流程的指引，没有修改。")
+        return 0
+    if args.command == "add-plugin":
+        path = workflow.add_plugin_from_template(repo.workflow_dir, args.stage, args.template)
+        count = workflow.placeholders(path)
+        next_step = f"插件中有 {count} 处待填写的内容（{{{{…}}}}）。填完后运行 save。" if count else "运行 save 使插件生效。"
+        print(f"已从模板 {args.template} 添加插件：{path}\n{next_step}")
+        return 0
     command = args.editor[1:] if args.editor[:1] == ["--"] else args.editor
     if not command:
         raise DevflowError("请用 edit -- <命令> 指定编辑命令。")
@@ -274,21 +269,6 @@ def cmd_edit(repo: Repo, args: argparse.Namespace) -> int:
     if code := subprocess.run(command, cwd=repo.workflow_dir, check=False).returncode:
         raise DevflowError(f"编辑命令退出码为 {code}，未发布。请检查工作副本。")
     return cmd_save(repo, args)
-
-
-def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
-    handlers = {
-        "init": cmd_init,
-        "status": cmd_status,
-        "save": cmd_save,
-        "load": cmd_load,
-        "serve": cmd_serve,
-        "guard": cmd_guard,
-        "sync": cmd_sync,
-        "add-plugin": cmd_add_plugin,
-        "edit": cmd_edit,
-    }
-    return handlers[args.command](repo, args)
 
 
 def main(argv: list[str]) -> int:

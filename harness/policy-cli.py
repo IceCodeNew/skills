@@ -73,16 +73,25 @@ def _alma_api(path):
         conn.close()
 
 
+def _resolve_alma_cwd(ctx):
+    fallback = ctx.get("cwd") or Path.cwd()
+    thread = ctx.get("threadId")
+    if not thread:
+        return fallback
+    # The single-thread endpoint also returns the full conversation.
+    current = next((item for item in _alma_api("threads") if item["id"] == thread), None)
+    if current is None:
+        current = _alma_api("threads/" + quote(thread, safe=""))
+    workspace_id = current.get("workspaceId")
+    if not workspace_id:
+        return fallback
+    return _alma_api("workspaces/" + quote(workspace_id, safe=""))["path"]
+
+
 def _handle_alma(event):
     call = event["input"]
-    tool, args, ctx = call["tool"], call["args"], call.get("context") or {}
-    if thread := ctx.get("threadId"):
-        # The single-thread endpoint also returns the full conversation.
-        cur = next((t for t in _alma_api("threads") if t["id"] == thread), None) or _alma_api("threads/" + quote(thread, safe=""))
-        workspace_id = cur.get("workspaceId")
-        cwd = _alma_api("workspaces/" + quote(workspace_id, safe=""))["path"] if workspace_id else (ctx.get("cwd") or Path.cwd())
-    else:
-        cwd = ctx.get("cwd") or Path.cwd()
+    tool, args = call["tool"], call["args"]
+    cwd = _resolve_alma_cwd(call.get("context") or {})
     if event["hook"] == "tool.willExecute":
         _eval_host("pre_tool", tool, args, cwd)
         return {"decision": "allow"}
@@ -97,10 +106,14 @@ def _handle_alma(event):
 def _handle_dsh(event):
     tool, args, cwd = event["tool_name"], event["tool_input"], Path(event["cwd"])
     if event["hook_event_name"] == "PreToolUse":
-        _eval_host("pre_tool", tool, args, cwd / (args.get("workdir") or ".") if tool == "bash" else cwd)
+        target_cwd = cwd / (args.get("workdir") or ".") if tool == "bash" else cwd
+        _eval_host("pre_tool", tool, args, target_cwd)
         return {}
-    paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE) if tool == "apply_patch" else [args["file_path"]]
-    msgs = [m for path in dict.fromkeys(paths) if (m := _eval_host("post_edit", "edit", {"path": path}, cwd))]
+    if tool == "apply_patch":
+        paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE)
+    else:
+        paths = [args["file_path"]]
+    msgs = [msg for path in dict.fromkeys(paths) if (msg := _eval_host("post_edit", "edit", {"path": path}, cwd))]
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(msgs)}} if msgs else {}
 
 

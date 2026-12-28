@@ -190,14 +190,13 @@ def _edit_plugin(directory: Path, stages: list[dict[str, Any]], form: dict[str, 
         if path.exists():
             raise DevflowError(f"插件 {path.name} 已存在。")
         _write_md(path, form.get("body", ""))
-    elif operation == "update":
+    elif operation in ("update", "delete"):
         if not path.is_file():
             raise DevflowError(f"找不到插件 {path.name}。")
-        _write_md(path, form.get("body", ""))
-    elif operation == "delete":
-        if not path.is_file():
-            raise DevflowError(f"找不到插件 {path.name}。")
-        path.unlink()
+        if operation == "delete":
+            path.unlink()
+        else:
+            _write_md(path, form.get("body", ""))
     else:
         raise DevflowError(f"未知的插件操作：{operation}")
 
