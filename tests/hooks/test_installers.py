@@ -103,6 +103,9 @@ class Installation(unittest.TestCase):
             out = send("PostToolUse", tool, args)["hookSpecificOutput"]
             self.assertEqual(out["hookEventName"], "PostToolUse")
             self.assertIn("F401", out["additionalContext"])
+        post_matcher = groups["PostToolUse"][0]["matcher"]
+        for unrelated in ("mcp__fs__write_file", "notebook_edit", "apply_patch_preview"):
+            self.assertIsNone(re.search(post_matcher, unrelated), unrelated)
         self.uninstall(remove)
         for p in profiles:
             self.assertEqual(p.read_text(), original)

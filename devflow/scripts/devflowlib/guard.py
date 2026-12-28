@@ -10,6 +10,19 @@ MARKER = b"#!/bin/sh\n# devflow pre-push guard:"
 CHAINED = "pre-push.devflow-chained"
 
 
+def _guard_script() -> bytes:
+    return (ASSETS / "pre-push").read_text(encoding="utf-8").replace("@GUARDED_REF@", BRANCH).encode("utf-8")
+
+
+def _hook_path(cwd: Path) -> Path:
+    hooks_dir = Path(os.fsdecode(run(["git", "rev-parse", "--path-format=absolute", "--git-path", "hooks"], cwd).removesuffix(b"\n")))
+    return hooks_dir / "pre-push"
+
+
+def _is_regular_executable(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file() and os.access(path, os.X_OK)
+
+
 def _outside(repo: Repo, hook: Path) -> str | None:
     # A hooks directory outside .git is tracked by the project or shared by other repositories.
     if hook.parent.resolve().is_relative_to(repo.common_dir.resolve()):
@@ -41,8 +54,8 @@ def _write_guard(path: Path, script: bytes, *, chain: bool) -> None:
 
 
 def install(repo: Repo) -> tuple[bool, Path, str | None]:
-    hook = Path(repo.git("rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "pre-push"
-    script = (ASSETS / "pre-push").read_text(encoding="utf-8").replace("@GUARDED_REF@", BRANCH).encode("utf-8")
+    hook = _hook_path(repo.top)
+    script = _guard_script()
     try:
         repo.data_dir.mkdir(parents=True, exist_ok=True)
         _write_guard(repo.data_dir / "pre-push-guard", script, chain=False)
@@ -59,25 +72,35 @@ def state(repo: Repo) -> tuple[bool, Path, str | None]:
     listing, sep = repo.git_opt("worktree", "list", "--porcelain", "-z"), b"\0"
     if listing is None:
         listing, sep = run(["git", "worktree", "list", "--porcelain"], repo.top), b"\n"
-        if any(f and not f.startswith((b"worktree ", b"HEAD ", b"branch ", b"detached", b"bare", b"locked", b"prunable")) for f in listing.split(sep)):
+        known = (b"worktree ", b"HEAD ", b"branch ", b"detached", b"bare", b"locked", b"prunable")
+        if any(field and not field.startswith(known) for field in listing.split(sep)):
             raise DevflowError("无法安全识别工作树路径。请用 Git 2.36 或更新版本检查推送保护。")
     roots = [repo.top]
     for record in listing.split(sep * 2):
-        if (first := record.split(sep, 1)[0]).startswith(b"worktree "):
+        first = record.split(sep, 1)[0]
+        if first.startswith(b"worktree "):
             top = Path(os.fsdecode(first[9:]))
             if sep == b"\n" and not top.is_dir():
                 raise DevflowError("无法确认工作树路径。请用 Git 2.36 或更新版本检查推送保护。")
             if top != repo.top and top.is_dir():
                 roots.append(top)
-    expected = (ASSETS / "pre-push").read_text(encoding="utf-8").replace("@GUARDED_REF@", BRANCH).encode("utf-8")
-    helper, wrapper, external = repo.data_dir / "pre-push-guard", (ASSETS / "pre-push-wrapper").read_bytes(), []
-    hooks = dict.fromkeys(Path(os.fsdecode(run(["git", "rev-parse", "--path-format=absolute", "--git-path", "hooks"], t).removesuffix(b"\n"))) / "pre-push" for t in roots)
-    is_exec = lambda p: not p.is_symlink() and p.is_file() and os.access(p, os.X_OK)
+    expected = _guard_script()
+    helper = repo.data_dir / "pre-push-guard"
+    wrapper = (ASSETS / "pre-push-wrapper").read_bytes()
+    external: list[str] = []
+    hooks = dict.fromkeys(_hook_path(root) for root in roots)
     for hook in hooks:
         if reason := _outside(repo, hook):
-            if not (is_exec(hook) and hook.read_bytes().startswith(wrapper) and is_exec(helper) and helper.read_bytes() == expected):
+            valid = (
+                _is_regular_executable(hook)
+                and hook.read_bytes().startswith(wrapper)
+                and _is_regular_executable(helper)
+                and helper.read_bytes() == expected
+            )
+            if not valid:
                 return False, hook, reason
             external.append(str(hook))
-        elif not is_exec(hook) or hook.read_bytes() != expected:
+        elif not _is_regular_executable(hook) or hook.read_bytes() != expected:
             return False, hook, f"{hook} 缺失、不可执行或内容不符。运行 guard 命令重新安装。"
-    return True, next(iter(hooks)), ("外部管理：" + "、".join(external) if external else None)
+    note = "外部管理：" + "、".join(external) if external else None
+    return True, next(iter(hooks)), note

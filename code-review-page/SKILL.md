@@ -1,33 +1,36 @@
 ---
 name: code-review-page
-description: "Composes i-see-n and review-walkthrough into a two-phase interactive HTML walkthrough with Chinese explanations, English PR comments, project context, and verification steps. Use when reviewing a branch, PR, or stack as an interactive HTML page. Not for chat-only reviews (use i-see-n)."
-when_to_use: "评审页面, 代码评审页, PR 评审页, 做个 review 页面, 堆叠 PR 评审页, review page, code review page, HTML review page, review walkthrough"
-dispatch_intent: "Two-phase interactive HTML walkthrough with Chinese explanations, project context, verification steps, and English PR comments"
+description: "Composes i-see-n and review-walkthrough into a two-phase interactive HTML review walkthrough with Chinese explanations, English PR comments, project context, and verification steps. Use whenever reviewing a branch, PR, or stack as an HTML page. Not for chat-only reviews (use i-see-n)."
+when_to_use: "评审页面, 代码评审页, PR 评审页, review 页面, 堆叠 PR 评审页, review page, code review page, HTML review page, review walkthrough"
+dispatch_intent: "Two-phase interactive HTML review walkthrough composing i-see-n and review-walkthrough"
 ---
 
 # Code review page
 
-Read installed [review-walkthrough](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) `SKILL.md` and [i-see-n](https://github.com/IceCodeNew/skills/tree/master/i-see-n) `SKILL.md` in full. Combine `i-see-n`'s review rules with `review-walkthrough`'s capture, validation, `pr_meta` export gating, and unchanged bundled renderer/template; write each output to a new path in a private temp dir outside the read-only checkout.
+Combine installed [`review-walkthrough`](https://github.com/trailofbits/skills/tree/main/plugins/review-walkthrough/skills/review-walkthrough) and [`i-see-n`](https://github.com/IceCodeNew/skills/tree/master/i-see-n) (with its routed modules).
+Use `i-see-n` for review rules and `review-walkthrough` for capture, validation, `pr_meta` gating, and its unchanged renderer/template.
+Write outputs to new paths inside a private temporary directory outside the checkout.
 
-- Missing `review-walkthrough`: report the blocker; never write a substitute renderer.
-- Missing `i-see-n`: report its upstream URL and get approval before installing/updating; never skip its checks.
+- If `review-walkthrough` is missing, report the blocker and do not build a substitute.
+- If `i-see-n` is missing, report its URL, obtain user approval before installing or updating, and do not skip its checks.
 
-## Language and page targets
+## Language and page layout
 
-- **Chinese**: conversation, reports, page/step titles, and explanations (what changed, why it matters, where to look; keep identifiers, commands, paths, error messages, claim certainty, and standard technical terms).
-- **English**: finding titles and bodies as standalone GitHub PR comments.
-- **Unchanged**: original diff, schema values, and UI labels; never execute the generated `gh api` command.
-- **Pages**: without matching PR metadata, name the output after the branch or commit (`pr_meta: null`). For PRs, stacks, or parallel PRs, render one page per PR and anchor cross-PR interactions to the responsible PR.
+- **Languages**: write chat reports, page titles, step titles, and explanations in Chinese (keeping identifiers, commands, paths, errors, certainty labels, and standard terms intact). Write finding titles and bodies in English as standalone GitHub PR comments.
+- **Unmodified artifacts**: leave the diff, schema values, and UI labels untouched, and do not execute generated `gh api` commands.
+- **Page scope**: without PR metadata, name the output after the branch or commit and set `pr_meta: null`. Render one page per PR for stacks or parallel PRs, anchoring cross-PR interactions to the responsible PR.
 
 ## Project context and verification
 
-In phase 1, after verifying findings and before rendering, edit only existing step explanations (preserve findings and anchors). Reuse captured sources; omit generic setup, session history, local details, and secrets.
+Enrich Phase 1 step explanations before rendering while preserving all findings and anchors (omit generic setup, commit history, and secrets):
 
-- **Orientation**: in the first relevant step, explain affected behavior and the governing rule/contract with its path (one sentence suffices for local edits).
-- **Cross-module & contracts**: give reading order (entry → changed contract → observable effect) and note affected consumers, migrations, or CI jobs. For hard multi-caller paths, run an available `code-explorer` read-only at the captured head and verify its references (else trace directly).
-- **Verification**: per distinct behavior (reusing checks across steps), derive working directory, prerequisites, and command from scripts, tests, or CI at that revision, citing source and observable success signal; if unsupported, give a static check or name missing evidence. Distinguish suggested checks from observed results, name blockers, note green CI covers only its jobs, and assume no execution permission.
+- **Orientation**: in the first relevant step, explain what changed, why it matters, where to look, the governing contract path, reading order (`entry → contract → effect`), and affected consumers, migrations, or CI.
+- **Multi-caller tracing**: use read-only `code-explorer` at the captured head for complex multi-caller paths, or trace directly when straightforward; verify every cited reference.
+- **Verification steps**: per changed behavior, derive working directory, prerequisites, command, source, and success signal from scripts, tests, or CI (or state the static check or missing evidence), reusing checks across steps.
+- **Evidence discipline**: distinguish suggested checks from observed results at that revision, note that green CI covers only its own jobs, note blockers, and assume read-only access.
 
 ## Two-phase delivery
 
-1. **Phase 1**: run `i-see-n`'s **Fast pass**, place each changed function's complexity/LOC delta in its relevant step, anchor verified findings via `review-walkthrough`, add project context/verification to step explanations, and render. Report in Chinese before phase 2: page path, revision range, export status, applied skills/scope, missing checks, and pending `deep` audits.
-2. **Phase 2**: if `deep` audits or ablation verification remain, continue without waiting for a reply. Run `i-see-n`'s **Deep pass and ablation**, reconcile both phases, and render to a **new** file so the phase 1 page and draft comments stay intact. Report new path, new/revised findings, checks run/skipped, and remaining cleanup (otherwise phase 1 is final).
+1. **Phase 1**: run `i-see-n` **Fast pass** with its routed review profile and matched language modules, embed complexity and LOC deltas in relevant steps, anchor findings via `review-walkthrough`, add context and verification, and render.
+   - Report in Chinese before Phase 2 starts: output path, revision range, export status, applied skills and scope, missing checks, and pending `deep` audits.
+2. **Phase 2**: if `deep` audits or ablation remain, continue without waiting. Run `i-see-n` **Deep pass and ablation**, reconcile findings, render to a **new** file so Phase 1 stays intact, and report the new path, revised findings, checks run or skipped, and cleanup.

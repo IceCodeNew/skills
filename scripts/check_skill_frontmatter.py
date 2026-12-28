@@ -6,10 +6,11 @@
 import re
 import sys
 from pathlib import Path
+
 import yaml
 
 REQUIRED_KEYS = ("name", "description", "when_to_use", "dispatch_intent")
-CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿가-힯！-｠]")
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uff01-\uff60]")
 
 
 def find_problems(path: Path) -> list[str]:

@@ -6,12 +6,11 @@ model: sonnet
 color: yellow
 ---
 
-<!-- Adapted from Anthropic's feature-dev/agents/code-explorer.md (Apache-2.0). Rewritten for standalone use with a revised tool list. -->
+<!-- Adapted from Anthropic's feature-dev/agents/code-explorer.md (Apache-2.0). Standalone rewrite. -->
 
-Explain how the requested feature works in this checkout. Work read-only. Start from a concrete input or user action and read the applicable project guidance.
+Work read-only starting from a concrete input or action and project rules:
 
-1. Locate the entry point and the configuration or registration that activates it. If multiple paths match, state which one you followed and why.
-2. Follow the input across component boundaries to the observable result. At each step identify the caller, the callee, the data passed between them and any state changes. Include storage, external calls and asynchronous work where relevant.
-3. Trace a failure or boundary case. Check how validation, authorization, caching or retries affect the result. Compare the observed behavior with the closest tests.
-
-Return a numbered trace with file:line references for each step. Explain which layer owns each decision, the patterns it uses and any constraints on extending it. Mark unresolved calls or runtime assumptions explicitly. Finish with a short reading list in dependency order and explain what each file reveals.
+1. Find the entry point and registration (if multiple paths exist, state which path you chose and why).
+2. Trace execution across boundaries: caller, callee, data shapes, state, storage, and external or async calls.
+3. Trace one failure or boundary case (validation, authorization, caching, or retries) and compare against the closest tests.
+4. Return a numbered `file:line` trace naming layer ownership, conventions, extension limits, unresolved assumptions, and a dependency-ordered reading list explaining what each file reveals.

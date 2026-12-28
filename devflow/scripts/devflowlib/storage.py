@@ -15,9 +15,16 @@ from pathlib import Path, PurePosixPath
 
 BRANCH_NAME = "_local/devflow"
 BRANCH = f"refs/heads/{BRANCH_NAME}"
-DATA_DIR, ENTRY_FILE, SNAPSHOT_FILE, MIN_GIT = "devflow", "AGENTS.md", "workflow.tar.age", (2, 31)
+DATA_DIR = "devflow"
+ENTRY_FILE = "AGENTS.md"
+SNAPSHOT_FILE = "workflow.tar.age"
+MIN_GIT = (2, 31)
+MAX_SNAPSHOT_MEMBERS = 500
+MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 SKILL_DIR = Path(__file__).resolve().parents[2]
-ASSETS, CLI, FORMAT_REFERENCE = SKILL_DIR / "assets", SKILL_DIR / "scripts/devflow.py", SKILL_DIR / "references/format.md"
+ASSETS = SKILL_DIR / "assets"
+CLI = SKILL_DIR / "scripts/devflow.py"
+FORMAT_REFERENCE = SKILL_DIR / "references/format.md"
 # Git hooks export repository paths that take precedence over the subprocess working directory.
 REPO_OVERRIDES = {
     "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
@@ -25,7 +32,12 @@ REPO_OVERRIDES = {
     "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_IMPLICIT_WORK_TREE", "GIT_REPLACE_REF_BASE", "GIT_NAMESPACE", "GIT_CONFIG",
 }
 # A fixed author keeps the user's name and email out of a branch that may leak.
-COMMIT_ENV = {"GIT_AUTHOR_NAME": "devflow", "GIT_AUTHOR_EMAIL": "devflow@localhost", "GIT_COMMITTER_NAME": "devflow", "GIT_COMMITTER_EMAIL": "devflow@localhost"}
+COMMIT_ENV = {
+    "GIT_AUTHOR_NAME": "devflow",
+    "GIT_AUTHOR_EMAIL": "devflow@localhost",
+    "GIT_COMMITTER_NAME": "devflow",
+    "GIT_COMMITTER_EMAIL": "devflow@localhost",
+}
 
 
 class DevflowError(Exception):
@@ -36,7 +48,7 @@ def _exec(cmd: list[str], cwd: Path, input: bytes | None = None, env: dict[str, 
     if cmd[0] == "git":
         env = {k: v for k, v in (os.environ if env is None else env).items() if k not in REPO_OVERRIDES}
     try:
-        return subprocess.run(cmd, cwd=cwd, input=input, env=env, capture_output=True)
+        return subprocess.run(cmd, cwd=cwd, input=input, env=env, capture_output=True, check=False)
     except FileNotFoundError as error:
         raise DevflowError(f"无法启动 {cmd[0]}，请检查安装位置和 PATH：{error}") from error
 
@@ -63,9 +75,11 @@ class Repo:
             try:
                 if os.name == "nt":
                     import msvcrt
+
                     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
                 else:
                     import fcntl
+
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except (BlockingIOError, PermissionError) as error:
                 raise DevflowError("流程正在由其他会话修改。请在保存结束后刷新页面并重试。") from error
@@ -81,14 +95,14 @@ class Repo:
     def config(self, key: str, *, all_values: bool = False) -> list[str] | str | None:
         if all_values:
             out = self.git_opt("config", "--local", "--null", "--get-all", key)
-            return [os.fsdecode(v) for v in out.split(b"\0") if v] if out else []
+            return [os.fsdecode(value) for value in out.split(b"\0") if value] if out else []
         out = self.git_opt("config", "--local", "--get", key)
         return os.fsdecode(out.removesuffix(b"\n")) if out is not None else None
 
 
 def find_repo(cwd: Path) -> Repo:
     version = run(["git", "version"], cwd).decode()
-    if not (m := re.search(r"(\d+)\.(\d+)", version)) or (int(m[1]), int(m[2])) < MIN_GIT:
+    if not (match := re.search(r"(\d+)\.(\d+)", version)) or (int(match[1]), int(match[2])) < MIN_GIT:
         raise DevflowError(f"需要 git {MIN_GIT[0]}.{MIN_GIT[1]} 及以上版本，当前是 {version.strip()}。")
     try:
         top = Path(os.fsdecode(run(["git", "rev-parse", "--show-toplevel"], cwd).removesuffix(b"\n")))
@@ -100,15 +114,15 @@ def find_repo(cwd: Path) -> Repo:
 
 
 def require_age() -> None:
-    if missing := [t for t in ("age", "age-keygen") if shutil.which(t) is None]:
+    if missing := [tool for tool in ("age", "age-keygen") if shutil.which(tool) is None]:
         raise DevflowError(f"找不到 {'、'.join(missing)}。先安装 age（https://github.com/FiloSottile/age），例如 `brew install age` 或 `sudo apt install age`。")
 
 
 def create_keys(repo: Repo, identity: Path) -> tuple[tuple[Path, str], bool]:
     identity = identity.expanduser().resolve()
-    parent = next((p for p in identity.parents if p.is_dir()), identity)
+    parent = next((path for path in identity.parents if path.is_dir()), identity)
     # safe.bareRepository=explicit prevents Git from discovering a bare repository by cwd.
-    inside_git = any((d / ".git").exists() or ((d / "HEAD").exists() and (d / "objects").is_dir()) for d in identity.parents)
+    inside_git = any((directory / ".git").exists() or ((directory / "HEAD").exists() and (directory / "objects").is_dir()) for directory in identity.parents)
     if inside_git or identity.is_relative_to(repo.common_dir) or _exec(["git", "rev-parse", "--git-dir"], parent).returncode == 0:
         raise DevflowError(f"身份文件 {identity} 位于 Git 工作树或仓库目录内。请在仓库外选择密钥文件。")
     created = not identity.exists()
@@ -122,24 +136,34 @@ def create_keys(repo: Repo, identity: Path) -> tuple[tuple[Path, str], bool]:
 
 
 def read_keys(repo: Repo) -> tuple[Path, str]:
-    identity, recipient = repo.config("devflow.identity"), repo.config("devflow.recipient")
+    identity = repo.config("devflow.identity")
+    recipient = repo.config("devflow.recipient")
     if identity is None or recipient is None:
         raise DevflowError("本仓库还没有初始化 devflow，先运行 init。")
     return Path(identity), recipient
 
 
 def identity_problem(identity: Path) -> str | None:
-    return None if identity.is_file() else f"身份文件 {identity} 不存在，无法解密流程分支上的版本，也无法保存新版本。找回该文件后重试；找不回时，按 references/format.md 的“重建流程”步骤备份并重建。"
+    if identity.is_file():
+        return None
+    return (
+        f"身份文件 {identity} 不存在，无法解密流程分支上的版本，也无法保存新版本。"
+        "找回该文件后重试；找不回时，按 references/format.md 的“重建流程”步骤备份并重建。"
+    )
 
 
 def pack(directory: Path) -> bytes:
     buf = io.BytesIO()
-    files = sorted(p for p in directory.rglob("*") if p.is_file() and not p.is_symlink() and not any(part.startswith(".") for part in p.relative_to(directory).parts))
+    files = sorted(
+        path
+        for path in directory.rglob("*")
+        if path.is_file() and not path.is_symlink() and not any(part.startswith(".") for part in path.relative_to(directory).parts)
+    )
     # Fixed metadata makes equal content pack to equal bytes, so save can skip no-op snapshots.
     with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        for p in files:
-            data = p.read_bytes()
-            info = tarfile.TarInfo(p.relative_to(directory).as_posix())
+        for path in files:
+            data = path.read_bytes()
+            info = tarfile.TarInfo(path.relative_to(directory).as_posix())
             info.size, info.mode, info.mtime = len(data), 0o644, 0
             archive.addfile(info, io.BytesIO(data))
     return buf.getvalue()
@@ -151,15 +175,36 @@ def fingerprint(packed: bytes) -> str:
 
 def unpack(data: bytes, destination: Path) -> None:
     root = destination.resolve()
-    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-        for m in archive.getmembers():
-            parts = PurePosixPath(m.name).parts
-            bad = not m.isfile() or not parts or m.name.startswith("/") or ".." in parts or "\\" in m.name or ":" in m.name
-            target = root.joinpath(*parts).resolve() if not bad else root
-            if bad or not target.is_relative_to(root) or target == root:
-                raise DevflowError(f"快照中有不允许的条目：{m.name}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(archive.extractfile(m).read())
+    total_bytes = 0
+    try:
+        # pack() always writes uncompressed PAX tar; mode="r:" refuses transparent decompression bombs.
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+            members = archive.getmembers()
+            if len(members) > MAX_SNAPSHOT_MEMBERS:
+                raise DevflowError(f"快照条目数超过上限（{MAX_SNAPSHOT_MEMBERS}）。")
+            for member in members:
+                parts = PurePosixPath(member.name).parts
+                invalid_name = (
+                    not member.isfile()
+                    or not parts
+                    or member.name.startswith("/")
+                    or ".." in parts
+                    or "\\" in member.name
+                    or ":" in member.name
+                )
+                target = root if invalid_name else root.joinpath(*parts).resolve()
+                if invalid_name or not target.is_relative_to(root) or target == root:
+                    raise DevflowError(f"快照中有不允许的条目：{member.name}")
+                total_bytes += member.size
+                if total_bytes > MAX_SNAPSHOT_BYTES:
+                    raise DevflowError(f"快照解压体积超过上限（{MAX_SNAPSHOT_BYTES} 字节）。")
+                extracted = archive.extractfile(member)
+                if extracted is None:
+                    raise DevflowError(f"无法读取快照条目：{member.name}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(extracted.read())
+    except tarfile.TarError as error:
+        raise DevflowError(f"快照 tar 数据已损坏：{error}") from error
 
 
 def tip(repo: Repo, ref: str = BRANCH) -> str | None:
@@ -188,14 +233,24 @@ def write_snapshot(repo: Repo, packed: bytes, keys: tuple[Path, str], parent: st
     identity, recipient = keys
     if run(["age-keygen", "-y", str(identity)], repo.top).decode().strip() != recipient:
         raise DevflowError("devflow.recipient 与身份文件的公钥不符。请核对仓库的加密配置。")
-    blob = repo.git("hash-object", "-w", "--stdin", input=run(["age", "--encrypt", "--recipient", recipient], repo.top, input=packed))
+    encrypted = run(["age", "--encrypt", "--recipient", recipient], repo.top, input=packed)
+    blob = repo.git("hash-object", "-w", "--stdin", input=encrypted)
     tree = repo.git("mktree", input=f"100644 blob {blob}\t{SNAPSHOT_FILE}\n".encode())
     # UTC keeps the user's time zone out of the branch, like the fixed author keeps their name out.
     now = f"@{int(time.time())} +0000"
     env = {**os.environ, **COMMIT_ENV, "GIT_AUTHOR_DATE": now, "GIT_COMMITTER_DATE": now}
     commit = repo.git("commit-tree", "--no-gpg-sign", tree, *(["-p", parent] if parent else []), "-m", "devflow snapshot", env=env)
+
+    def revert_ref() -> None:
+        if tip(repo) != commit:
+            return
+        if parent is None:
+            repo.git("update-ref", "-d", BRANCH, commit)
+        else:
+            repo.git("update-ref", BRANCH, parent, commit)
+
     # Git can be interrupted in a committed hook after moving the ref but before returning.
-    rollback.callback(lambda: tip(repo) == commit and repo.git("update-ref", *(["-d", BRANCH, commit] if parent is None else [BRANCH, parent, commit])))
+    rollback.callback(revert_ref)
     repo.git("update-ref", BRANCH, commit, parent or "")
     return commit
 
@@ -203,4 +258,6 @@ def write_snapshot(repo: Repo, packed: bytes, keys: tuple[Path, str], parent: st
 def history(repo: Repo) -> tuple[int, str] | None:
     if tip(repo) is None:
         return None
-    return int(repo.git("rev-list", "--count", BRANCH)), repo.git("log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%d %H:%M", BRANCH)
+    count = int(repo.git("rev-list", "--count", BRANCH))
+    saved_at = repo.git("log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%d %H:%M", BRANCH)
+    return count, saved_at

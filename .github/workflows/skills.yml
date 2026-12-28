@@ -17,6 +17,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - run: uv run --script scripts/check_skill_frontmatter.py
+      - run: uv run --no-project --python 3.13 --with pyyaml python -B -m unittest discover -s tests/skills --verbose
 
   hooks:
     runs-on: ubuntu-latest
@@ -29,7 +30,7 @@ jobs:
         with:
           node-version: '22.23.4'
       - run: >-
-          uv run --no-project --python 3.13 --with bashlex==0.18 --with pyyaml
+          uv run --no-project --python 3.13 --with tree-sitter==0.27.0 --with tree-sitter-bash==0.25.1 --with pyyaml
           --with ruff --with trash-cli python -B -m unittest discover -s tests/hooks --verbose
 
   devflow:

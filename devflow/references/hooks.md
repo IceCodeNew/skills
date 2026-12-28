@@ -1,15 +1,16 @@
 # 外部推送钩子
 
-`core.hooksPath` 指向 Git 公共目录外时，devflow 只在本机 Git 目录中生成 `devflow/pre-push-guard`。在所有现有工作树及其共用的裸仓库的保护通过检查前，`init` 不创建流程分支。
+当 `core.hooksPath` 指向仓库 Git 公共目录之外时，`devflow` 仅生成本机 `devflow/pre-push-guard`，待所有工作树与裸仓的推送保护校验通过后，`init` 才会创建 `_local/devflow`。
 
-1. 保留现有钩子配置。经用户同意，使用 [pre-push-wrapper](../assets/pre-push-wrapper) 作为实际运行的 `pre-push`。原样复制整个脚本，保留 LF 换行和执行权限。脚本会先检查私有引用，再将原始引用列表交给后续命令。
-2. 已有钩子时，先确认同目录下 `pre-push.original` 未被占用，再将原脚本保留为该名称，保留权限，准备好包装脚本后再原子替换 `pre-push`。对于 Husky 这类依靠 `$0` 定位项目钩子的 POSIX shell 分派器，在包装脚本末尾追加以下命令，保留原始名称、参数和标准输入：
+1. 保留原有的 `core.hooksPath`。若外部钩子目录已存在 `pre-push`，先确认 `pre-push.original` 未被占用，将其改名为 `pre-push.original` 并保留权限。
+2. 经用户同意后，原样复制 [pre-push-wrapper](../assets/pre-push-wrapper) 为外部钩子目录下的 `pre-push`（原子替换并保持 LF 换行与可执行权限；任意自定义脚本都不能通过这项静态检查）。若存在 `pre-push.original`，按钩子类型在末尾追加转发：
+   - 依赖 `$0` 的 POSIX 分派器（如 Husky，Bash 换用 `bash`）：
 
-```sh
-exec sh -c '. "$0.original"' "$0" "$@"
-```
+     ```sh
+     exec sh -c '. "$0.original"' "$0" "$@"
+     ```
 
-   原脚本需要 Bash 时将 `sh` 换成 `bash`。不依赖文件名的其他可执行钩子可追加 `exec "$(dirname "$0")/pre-push.original" "$@"`。外部工具会重新生成钩子时，在工具的配置中维护相同的调用方式。验证时还需确认原钩子仍能拒绝不合规的普通推送。
-
-3. 重新运行 `init`。已初始化时运行 `guard`。`status` 检查工作树使用的有效钩子路径，核对脚本内容与可执行权限。对于外部脚本，检查包装脚本前缀及本机保护脚本。任意自定义脚本不能通过这项静态检查。
-4. 逐个工作树用临时本地裸仓库和 `git push --dry-run` 验证正常分支能通过、流程分支被 devflow 拒绝。新增工作树或修改钩子配置后，在推送前重新运行 `status` 并复核。
+   - 不依赖 `$0` 的普通钩子：`exec "$(dirname "$0")/pre-push.original" "$@"`。
+   - 若项目工具会自动重建钩子，须同步维护包装逻辑，并在验证时确认原钩子仍能拒绝不合规的普通推送。
+3. 重新运行 `init`（已初始化的仓库运行 `guard`），再运行 `status` 静态验证包装前缀、保护脚本与权限。
+4. 用临时裸仓配合 `git push --dry-run` 逐工作树验证普通分支放行、流程分支被拒；后续新增工作树或修改钩子后，推送前复跑 `status`。

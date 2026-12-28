@@ -6,20 +6,23 @@ from pathlib import Path
 from _hook_common import commands, deny, run, shell_texts
 
 DEV_ACTIONS = {"dev", "start", "serve"}
+PKG_RUNNERS = {"npm", "pnpm", "bun", "yarn"}
 NPX_SERVERS = {"vite", "serve", "http-server", "next", "nuxt", "astro"}
 HELP_FLAGS = {"--help", "--version"}
 
 
 def _is_dev_server(words):
     exe, args = Path(words[0]).name, words[1:]
-    if exe in {"npm", "pnpm", "bun", "yarn"}:
-        return bool(args and (args[0] in DEV_ACTIONS or (args[0] == "run" and len(args) > 1 and args[1] in DEV_ACTIONS)))
+    if exe in PKG_RUNNERS:
+        if not args:
+            return False
+        return args[0] in DEV_ACTIONS or (args[0] == "run" and len(args) > 1 and args[1] in DEV_ACTIONS)
     if exe == "vite":
         return not args or args[0] in {"dev", "serve", "preview"} or args[0].startswith("--host")
     if exe == "uvicorn":
-        return not any(a in HELP_FLAGS for a in args)
+        return not any(arg in HELP_FLAGS for arg in args)
     if exe in {"npx", "bunx"}:
-        return bool(args and Path(args[0]).name in NPX_SERVERS and not any(a in {"build", *HELP_FLAGS} for a in args))
+        return bool(args and Path(args[0]).name in NPX_SERVERS and not any(arg in {"build", *HELP_FLAGS} for arg in args))
     return exe in {"next", "nuxt", "astro", "fastapi"} and args[:1] in (["dev"], ["run"])
 
 

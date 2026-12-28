@@ -10,22 +10,29 @@ reject() { echo "devflow：已拒绝推送。流程分支 $guarded 及其快照�
 while read -r local_ref local_sha remote_ref _; do
 	# An all-zero object name is a deletion, which publishes nothing.
 	case "$local_sha" in *[!0]*) ;; *) continue ;; esac
-	[ "$local_ref" = "$guarded" ] || [ "$remote_ref" = "$guarded" ] && reject
+	if [ "$local_ref" = "$guarded" ] || [ "$remote_ref" = "$guarded" ]; then
+		reject
+	fi
 	printf '%s\n' "$local_sha"
 done <"$tmp/input" >"$tmp/targets"
 
 if git show-ref --verify --quiet "$guarded"; then
+	# Stage each step to files instead of POSIX sh pipes so set -e fails closed on intermediate errors.
 	# Unrelated histories can contain the same encrypted blob; a damaged commit may point elsewhere.
 	git --no-replace-objects log --no-patch --no-decorate --no-notes --no-show-signature --no-color --format='%H %T' "$guarded" -- >"$tmp/history"
-	awk '{print $2 ":workflow.tar.age"}' "$tmp/history" | git --no-replace-objects cat-file --batch-check='%(objectname) %(objecttype)' >"$tmp/blobs"
-	paste "$tmp/history" "$tmp/blobs" | awk '{print $1} $4 == "blob" {print $2; print $3}' >"$tmp/private"
+	awk '{print $2 ":workflow.tar.age"}' "$tmp/history" >"$tmp/blob_specs"
+	git --no-replace-objects cat-file --batch-check='%(objectname) %(objecttype)' <"$tmp/blob_specs" >"$tmp/blobs"
+	paste "$tmp/history" "$tmp/blobs" >"$tmp/joined"
+	awk '{print $1} $4 == "blob" {print $2; print $3}' "$tmp/joined" >"$tmp/private"
 	git --no-replace-objects rev-list --objects --no-object-names --stdin <"$tmp/targets" >"$tmp/outgoing"
 	if grep -Fxf "$tmp/private" "$tmp/outgoing" >/dev/null; then reject; else [ "$?" -eq 1 ] || exit 1; fi
 else
 	# A damaged loose ref can look absent to show-ref even though private objects still exist.
 	[ "$?" -eq 1 ] || reject
 	ref_path=$(git rev-parse --git-path "$guarded")
-	[ -e "$ref_path" ] || [ -L "$ref_path" ] && reject
+	if [ -e "$ref_path" ] || [ -L "$ref_path" ]; then
+		reject
+	fi
 	common=$(git rev-parse --path-format=absolute --git-common-dir)
 	[ ! -f "$common/devflow/AGENTS.md" ] || reject
 fi

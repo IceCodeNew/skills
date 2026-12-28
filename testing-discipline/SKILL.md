@@ -1,49 +1,42 @@
 ---
 name: testing-discipline
-description: "Guides testing settled behavior with intent tests, real dependencies, and single-variable ablation experiments to remove unnecessary abstractions. Use when designing, implementing, changing, or refactoring code, or writing or reviewing tests. Not for diagnosing a failure or reviewing an entire pull request."
-when_to_use: "写业务代码, 实现需求, 实现功能, 改代码, 修 bug, 写测试, 补测试, 改测试, 评审测试, 意图测试, 端到端测试, 回归测试, 单元测试, 集成测试, 覆盖率, 不用 mock, 设计方案, 重构代码, 消融实验, 简化设计, 去除多余抽象, implement a feature, write code, change business code, fix a bug, write tests, review tests, intent test, e2e test, regression test, unit test, integration test, coverage, replace mocks, refactor code, ablation, simplify design, remove unnecessary abstractions"
-dispatch_intent: "Designing, implementing or refactoring code, simplifying a design through ablation, fixing a bug with a regression test, writing or reviewing tests, assessing coverage gaps, replacing mocks with real dependencies"
+description: "Guides intent, regression, differential oracle, and mutant-verified testing with real dependencies, evaluation hygiene, and single-variable ablation to remove unnecessary abstractions. Use whenever designing, implementing, refactoring, or fixing code, writing or reviewing tests, replacing mocks, or running benchmarks and evals. Not for root-cause debugging alone or full PR reviews (use i-see-n)."
+when_to_use: "写业务代码, 写测试, 补测试, 评审测试, 意图测试, 回归测试, 不用 mock, 消融实验, 重构代码, write tests, review tests, intent test, regression test, replace mocks, ablation, oracle test, mutant"
+dispatch_intent: "Testing with real dependencies, oracle/mutant verification, evaluation hygiene, and single-variable ablation"
 ---
 
 # Testing and ablation
 
-Use requirements to decide both what to test and which parts of a design earn their keep. An intent test captures the user-visible outcome that must survive simplification.
+Use requirements to decide both what to test and which abstractions earn their keep; intent tests pin user-visible behavior so simplifications stay safe.
+When invoked during a read-only review, inherit the caller's read-only permission: inspect tests and evidence, flag proof gaps and counterexamples, and do not edit or execute code.
 
-## Ablation during development
+## Execution cadence and ablation
 
-After each design, implementation, or refactoring step, test one design decision at a time with required behavior, constraints, and test assertions held fixed:
+- **Run in tiers**: run tests touched by the edit on every change, and run the full suite at milestones so feedback stays fast without letting regressions accumulate.
+- **Vertical slices and bug-fix order**: reproduce existing bugs with a failing regression test before fixing; write intent tests for new requirements once a slice settles so early tests do not pin moving assumptions. Keep existing and settled tests green, and defer unrelated refactors.
+- **Single-variable experiments**: after each design, implementation, or refactor step, hold requirements and assertions fixed and separate two experiments:
+  - **Structural ablation**: remove or inline one abstraction (pair two only when removing one alone is invalid, such as a private writer/reader), re-run baseline tests, and record the outcome.
+    - Check for proof gaps (cancellation, restart, races, uncertain commits) before keeping a passing simplification; otherwise revert and re-verify.
+  - **Behavioral mutation**: flip one guard, boundary threshold, or ordering rule at a time to prove the targeted assertion fails for the expected reason, then revert and re-verify.
 
-1. Establish a baseline by running the acceptance scenarios or affected tests (including intent tests).
-2. Remove or bypass one abstraction — for example, replace a factory with direct construction while keeping the underlying class in use. Keep independent decisions separate. Group abstractions only when they implement the same decision and removing either alone leaves an invalid intermediate state (such as a private intermediate format's writer and reader, which you can test replacing with direct data passing); state the shared assumption explicitly.
-3. Re-verify against the same scenarios and tests, and record what changed and the outcome. Keep the simpler version as the new baseline if all requirements hold; otherwise revert and re-verify the baseline before the next experiment.
+## Test types and seams
 
-## Which tests to write and where
+- **Intent tests**: write minimal black-box E2E scenarios for main and critical failure paths. Name each after the user-visible capability, derive expectations from requirements and literals (not implementation code), and keep one logical assertion per test so pure refactors do not break them.
+- **Regression tests**: derive the contract from callers, test at the public boundary, confirm failure on unfixed code for the reported reason, then verify the fix.
+- **Differential oracle**: for equivalent algorithm rewrites or hot-path optimizations, compare against a simple reference implementation across edge inputs, boundary limits, and fallback paths.
+- **Necessity and seams**: add tests only within the documented contract and threat model where a credible regression and proof gap exist (omit explicit non-goals and coverage padding).
+  - Test once at the strongest public seam (`integration > high fan-in > leaf`); add a second layer only for a distinct transport or lifecycle risk.
+- **Production dispatch**: distinguish unit-testing an internal helper from exercising its public call-site dispatch; if the production trigger is unreachable via the public entry, record the remaining coverage gap.
 
-- **Intent tests (new requirements)**: once a requirement's behavior and code have settled, write a minimal set of black-box end-to-end acceptance scenarios covering the main path plus critical failure paths, and keep them passing afterward. Derive expectations from requirements rather than implementation details, because deriving from code can turn a bug into the expected behavior. Name each scenario after the user-visible capability (Given / When / Then where supported), keep one logical assertion per test, and change intent tests only when requirements change (an intent test breaking on a pure refactor is testing the wrong level).
-- **Regression tests (bug fixes)**: draw the contract from the outside by reading callers for the preconditions and argument shapes they rely on. Write a regression test through the public interface, confirm it fails on the unfixed code for the reported reason (in an isolated checkout or fixture), then verify the fix.
-- **The necessity gate (any other test)**: add a unit or integration test only after answering three questions — what observable contract or invariant it protects, what credible regression would break it, and why existing proof misses it. Give each contract one primary test at its strongest boundary rather than replaying the same regression at every layer; add a second layer only for a distinct transport or lifecycle risk. Never write a test solely to raise coverage — a padded suite hides real gaps.
-- **Seams**: test only at public boundaries so tests remain valid across refactors. Prioritize critical paths and complex logic in order: integration seams (proving modules cooperate) > high fan-in symbols > leaf functions. Note in one line what each chosen seam catches and what it misses.
+## Verification, real dependencies, and evals
 
-## Execution loop and diagnostics
-
-- **Lock settled behavior in vertical slices**: implement and confirm one vertical slice at a time, then lock its settled behavior in tests (main path plus critical failure paths) rather than writing tests while the logic is still moving — premature tests pin unverified assumptions and force repeated rewrites. Keep existing tests passing throughout, keep new tests passing once written, ablate unnecessary abstractions before the next requirement, and leave unrelated refactoring for review.
-- **Run in tiers**: run the tests touched by the change and its dependencies on every edit, and run the full suite periodically and at milestones so a small change does not wait on everything.
-- **Independent expected values**: derive expected values from the specification, a worked example, or known literals (`expect(add(2, 3)).toBe(5)`, not `expect(add(a, b)).toBe(a + b)`), because repeating the implementation's calculation reproduces the same bug.
-- **Paired positive cases for negative assertions**: "output must not contain X" passes forever if X was never emitted under any version, so pair it with a case proving the assertion can fail. Confirm any case where a mid-test failure might not fail the test with a minimal repro instead of reasoning about it.
-- **Coverage as a diagnostic**: inspect branch coverage only after the rules above hold, listing what is uncovered and why (failure paths first). When CI or lint requires a threshold, close the gap only with tests that pass the necessity gate. Encode mechanical rules in lint or CI rather than relying on discipline.
-
-## Real dependencies
-
-Avoid mocks and hand-written fakes. They reflect the test author's model rather than the dependency — an in-memory store lacks the unique index, a mock raises an error the real client never raises, and the code talking to the real dependency never executes.
-
-- Run locally runnable dependencies as real instances or auxiliary services (database, cache, queue, object store, or vendor emulator), passing connections or base URLs in so tests can point at the test instance.
-- For third-party services that cannot run locally, use the vendor's sandbox when available; otherwise replay responses recorded from the real service at the network boundary so your client, serialization, and error mapping still run (re-record when the API changes). Hand-write only protocol-level faults (status code, timeout, dropped connection).
-- Pass current time as a parameter when code only reads it, and use the runtime's fake clock (`testing/synctest` in Go, fake timers in Vitest/Jest) for timeouts, backoff, or tickers rather than sleeping.
-
-## Anti-patterns
-
-- **Implementation coupling**: depending on private methods, internal mocks, call counts/order, or direct database queries that bypass the public interface causes pure refactors to break tests without behavior changes.
-- **Circular expectations**: repeating the implementation's calculation or comparing a constant with itself proves nothing.
-- **False positives**: skipping the target code, returning early, or accepting empty output without checking contents lets bugs pass silently.
-- **Source-text proof**: grepping source files or asserting call shapes breaks on identifier renames and proves nothing about runtime behavior.
-- **Fabricated fixtures**: inventing receipts, ordering, or persistence paths that the real code never writes tests against a fiction.
+- **Non-vacuous assertions**: pair every negative assertion with a failing case so broken setup cannot make it pass vacuously.
+  - Before asserting a guard blocked an effect, verify the fixture triggers the unfiltered behavior with masking paths isolated, and confirm uncertain mid-test failures with a minimal repro.
+- **Environment isolation**: isolate tests from host configs and inherited env vars (ports, proxies, `HOME`, temp dirs, app vars, Git editor) while keeping repo-local settings.
+  - Verify executed test counts are non-zero so filters or build tags do not silently skip suites, and pin only contracted behavior rather than incidental tie-breaks.
+- **Coverage as diagnostic**: inspect branch coverage only after the rules above hold, listing uncovered failure paths first. Close CI thresholds only with tests that pass the necessity gate, and move mechanical rules into lint or CI.
+- **Real dependencies**: avoid mocks and hand-written fakes because they skip client code and miss real constraints (unique indexes, real error paths).
+  - Prefer real local services or emulators; for remote APIs, use sandboxes or replay recorded responses at the network boundary (hand-writing only protocol faults).
+  - When project rules permit domain fakes, document the boundary replaced and constraints left unverified; inject clocks or fake timers (`testing/synctest`, Vitest/Jest fake timers) instead of sleeping.
+- **Eval hygiene**: separate tuning sets from held-out sets and label dev-only metrics to avoid overfitting. Compare baseline and candidate under matched conditions (including feature-off paths), avoid overwriting prior artifacts on long runs, and report skipped or failed cases explicitly.
+- **Avoid brittle proofs**: do not couple tests to private call shapes/counts, direct DB queries bypassing public seams, source-text grepping as behavior proof, or fabricated persistence fixtures.
