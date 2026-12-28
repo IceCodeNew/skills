@@ -68,6 +68,24 @@ FIND_VALUE_PREDICATES = {
 PKG_RUNNERS = {"npm", "pnpm", "bun", "yarn", "yarnpkg"}
 PKG_RUN_SUBCOMMANDS = {"run", "run-", "run-s", "run-sc", "run-scr", "run-scri", "run-scrip", "run-script", "rum", "ur", "urn"}
 PKG_EXEC_SUBCOMMANDS = {"exec", "exe", "x", "dlx"}
+PNPM_BUILTIN_SUBCOMMANDS = {
+    "access", "init", "add", "edit", "install", "i", "install-test", "it",
+    "update", "up", "upgrade", "outdated", "audit", "change", "version", "lane",
+    "bugs", "issues", "list", "ls", "ll", "la", "licenses", "licences", "fund",
+    "why", "view", "info", "show", "v", "sbom", "whoami", "deprecate", "undeprecate",
+    "unpublish", "star", "unstar", "stars", "dist-tag", "dist-tags", "ping", "doctor",
+    "search", "s", "se", "find", "rebuild", "rb", "pack", "publish", "stage",
+    "remove", "uninstall", "rm", "un", "uni", "patch", "patch-commit", "patch-remove",
+    "peers", "set-script", "ss", "test", "t", "tst", "run", "run-script",
+    "tasks", "pipeline", "create", "completion", "start", "stop", "restart",
+    "find-hash", "runtime", "rt", "env", "shim", "bin", "clean", "purge",
+    "ci", "clean-install", "ic", "install-clean", "root", "prefix", "config", "c",
+    "get", "set", "pkg", "pack-app", "store", "cache", "catalog", "cat-file",
+    "cat-index", "ignored-builds", "approve-builds", "permissions", "approve",
+    "link", "ln", "import", "dedupe", "deploy", "prune", "fetch", "unlink", "dislink",
+    "docs", "home", "repo", "self-update", "setup", "login", "adduser", "team",
+    "owner", "owners", "logout", "profile", "token", "help", "pm",
+}
 NPM_BOOL_VALUES = {"true", "false", "null", "always"}
 PKG_DANGEROUS_CLI_OPTIONS = {
     "scriptshell", "shell", "shellemulator", "userconfig", "globalconfig",
@@ -85,17 +103,28 @@ PKG_CHDIR_FLAGS_BY_RUNNER = {
 PKG_VALUE_FLAGS_BY_RUNNER = {
     "npm": {"--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel", "--omit", "--include"},
     "npx": {"--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel", "--omit", "--include", "-p", "--package", "-c", "--call"},
-    "pnpm": {"--dir", "-C", "--filter", "-F", "--reporter", "--config", "--env-file", "--store-dir", "--state-dir"},
-    "pnpx": {"--dir", "-C", "--filter", "-F", "--reporter", "--config", "--env-file", "--store-dir", "--state-dir", "--package"},
+    "pnpm": {
+        "--dir", "-C", "--filter", "-F", "--filter-prod", "--reporter", "--loglevel",
+        "--config", "--env-file", "--store-dir", "--state-dir", "--registry",
+        "--https-proxy", "--http-proxy", "--no-proxy", "--workspace-packages",
+        "--test-pattern", "--changed-files-ignore-pattern", "--workspace-concurrency",
+    },
+    "pnpx": {
+        "--dir", "-C", "--filter", "-F", "--filter-prod", "--reporter", "--loglevel",
+        "--config", "--env-file", "--store-dir", "--state-dir", "--registry",
+        "--https-proxy", "--http-proxy", "--no-proxy", "--workspace-packages",
+        "--test-pattern", "--changed-files-ignore-pattern", "--workspace-concurrency", "--package",
+    },
+    # Only bun flags that unconditionally consume a separate positional token belong here;
+    # optional/ignored flags (-c/--config/--registry/--ca/--cafile/--minimum-release-age/--inspect*) require `=value`.
     "bun": {
-        "--cwd", "--env-file", "-r", "--preload", "--require", "--import", "-c", "--config",
-        "--registry", "--ca", "--cafile", "--minimum-release-age", "--elide-lines",
-        "-F", "--filter", "--shell", "--watch-kill-signal", "--inspect", "--inspect-wait",
-        "--inspect-brk", "--cpu-prof-name", "--cpu-prof-dir", "--cpu-prof-interval",
+        "--cwd", "--env-file", "-r", "--preload", "--require", "--import",
+        "--elide-lines", "-F", "--filter", "--shell", "--watch-kill-signal",
+        "--cpu-prof-name", "--cpu-prof-dir", "--cpu-prof-interval",
     },
     "bunx": {
-        "--cwd", "--env-file", "-r", "--preload", "-c", "--config", "-p", "--package",
-        "--registry", "--ca", "--cafile", "--minimum-release-age",
+        "--cwd", "--env-file", "-r", "--preload", "-p", "--package",
+        "--config", "--registry", "--ca", "--cafile", "--minimum-release-age",
     },
     "yarn": {"--cwd"},
 }
@@ -103,10 +132,12 @@ _PNPM_BOOL_FLAGS = {
     "-s", "--silent", "-q", "--quiet", "-v", "--version", "-h", "--help",
     "-w", "--workspace-root", "-r", "--recursive", "--parallel", "--stream",
     "--if-present", "-y", "--yes", "--offline", "--prefer-offline",
-    "-c", "--shell-mode", "-D", "--save-dev", "-g", "--global",
-    "--no-progress", "--aggregate-output", "--use-stderr", "--ignore-workspace",
+    "-c", "--shell-mode", "-D", "--save-dev", "-g", "--global", "--color", "--no-color",
+    "--progress", "--no-progress", "--aggregate-output", "--use-stderr", "--ignore-workspace",
     "--sort", "--no-sort", "--reverse", "--fail-if-no-match", "--no-fail-if-no-match",
     "--include-workspace-root", "--no-include-workspace-root", "--no-bail",
+    "--frozen-lockfile", "--no-frozen-lockfile", "--prefer-frozen-lockfile",
+    "--prod", "--dev", "--hoist", "--no-hoist", "--shamefully-hoist",
 }
 PKG_BOOL_FLAGS_BY_RUNNER = {
     "npm": {
@@ -131,6 +162,7 @@ PKG_BOOL_FLAGS_BY_RUNNER = {
         "--production", "--frozen-lockfile", "--no-save", "--if-present",
         "--no-orphans", "--workspaces", "--parallel", "--sequential",
         "--no-exit-on-error", "--no-clear-screen", "--check",
+        "--inspect", "--inspect-wait", "--inspect-brk",
     },
     "bunx": {
         "-s", "--silent", "-q", "--quiet", "-v", "--version", "-h", "--help",
@@ -677,7 +709,8 @@ GIT_SAFE_CONFIG_PREFIXES = (
     "rebase.", "rerere.", "format.", "column.",
 )
 SIMPLE_BRACED_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
-PARAM_ASSIGN_RE = re.compile(r"\$\{(?:\([^)]*\))?([A-Za-z_][A-Za-z0-9_]*)(?:::=|:=|=)")
+PARAM_VAR_PREFIX_RE = re.compile(r"^[~=^+#]*([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?(.*)$", re.DOTALL)
+PARAM_ASSIGN_OP_RE = re.compile(r"^(?:::=|:=|=)")
 NUMERIC_RE = re.compile(r"\d+(?:\.\d+)?")
 
 
@@ -1246,11 +1279,23 @@ def _validate_pkg_leading_options(runner, context, tokens, start, value_flags=No
 
 
 def _validate_runner_tokens(exe, tokens):
-    if exe == "npm":
+    if exe in {"npm", "pnpm"}:
         sep = next((i for i in range(1, len(tokens)) if tokens[i][0] == "--"), len(tokens))
-        for i in range(1, sep):
-            next_word = tokens[i + 1][0] if i + 1 < sep else None
-            _check_pkg_dangerous_flag("npm", tokens[i][0], next_word)
+        scan_end = sep
+        if exe == "pnpm":
+            sub_idx = _validate_pkg_leading_options("pnpm", "pnpm", tokens, 1)
+            # For pnpm exec/dlx or direct PATH fallback, stop trailing rc-option scan once the target command starts.
+            if sub_idx < sep:
+                sub_word = tokens[sub_idx][0]
+                if sub_word not in PNPM_BUILTIN_SUBCOMMANDS | {"recursive", "multi", "m", "with"}:
+                    scan_end = sub_idx
+                elif sub_word in {"recursive", "multi", "m", "with"}:
+                    exec_pos = next((k for k in range(sub_idx + 1, sep) if tokens[k][0] in {"exec", "dlx"}), None)
+                    if exec_pos is not None:
+                        scan_end = exec_pos
+        for i in range(1, scan_end):
+            next_word = tokens[i + 1][0] if i + 1 < scan_end else None
+            _check_pkg_dangerous_flag(exe, tokens[i][0], next_word)
     if exe in PKG_RUNNERS:
         sub_idx = _validate_pkg_leading_options(exe, exe, tokens, 1)
         if sub_idx < len(tokens) and tokens[sub_idx][0] in PKG_RUN_SUBCOMMANDS:
@@ -1376,8 +1421,52 @@ def _expand_pkg_exec_tail(runner, sub, tokens, start_idx, depth, initial_shell_m
     return _expand_parsed_command(rest, depth + 1), changed_dir
 
 
+def _expand_pnpm_subcommand(tokens, sub_idx, depth, pre_chdir, pre_shell):
+    """Expand pnpm exec/dlx, recursive/multi/m, with <ver>, or direct non-builtin PATH fallback commands."""
+    if sub_idx >= len(tokens):
+        return [], pre_chdir
+    sub = tokens[sub_idx][0]
+    if sub in {"exec", "dlx"}:
+        entries, tail_chdir = _expand_pkg_exec_tail("pnpm", sub, tokens, sub_idx + 1, depth, pre_shell)
+        return entries, pre_chdir or tail_chdir
+    if sub in {"recursive", "multi", "m"}:
+        next_idx = _validate_pkg_leading_options("pnpm", f"pnpm {sub}", tokens, sub_idx + 1)
+        if next_idx < len(tokens):
+            inner_chdir, inner_shell = _scan_pkg_pre_flags("pnpm", tokens[sub_idx:], next_idx - sub_idx)
+            return _expand_pnpm_subcommand(tokens, next_idx, depth, pre_chdir or inner_chdir, pre_shell or inner_shell)
+        expanded, chdir = [], pre_chdir
+        for idx in range(sub_idx + 1, len(tokens)):
+            if tokens[idx][0] in {"exec", "dlx", "recursive", "multi", "m", "with"}:
+                inner_chdir, inner_shell = _scan_pkg_pre_flags("pnpm", tokens[sub_idx:], idx - sub_idx)
+                entries, tail_chdir = _expand_pnpm_subcommand(tokens, idx, depth, pre_chdir or inner_chdir, pre_shell or inner_shell)
+                expanded.extend(entries)
+                chdir |= tail_chdir
+        return expanded, chdir
+    if sub == "with":
+        ver_idx = sub_idx + 1
+        if ver_idx >= len(tokens):
+            return [], pre_chdir
+        if _is_control_expansion(tokens[ver_idx]):
+            raise PolicyError("Use a literal pnpm with version")
+        next_idx = _validate_pkg_leading_options("pnpm", "pnpm with", tokens, ver_idx + 1)
+        if next_idx < len(tokens):
+            inner_chdir, inner_shell = _scan_pkg_pre_flags("pnpm", tokens[ver_idx:], next_idx - ver_idx)
+            return _expand_pnpm_subcommand(tokens, next_idx, depth, pre_chdir or inner_chdir, pre_shell or inner_shell)
+        expanded, chdir = [], pre_chdir
+        for idx in range(ver_idx + 1, len(tokens)):
+            if tokens[idx][0] in {"exec", "dlx", "recursive", "multi", "m", "with"}:
+                inner_chdir, inner_shell = _scan_pkg_pre_flags("pnpm", tokens[ver_idx:], idx - ver_idx)
+                entries, tail_chdir = _expand_pnpm_subcommand(tokens, idx, depth, pre_chdir or inner_chdir, pre_shell or inner_shell)
+                expanded.extend(entries)
+                chdir |= tail_chdir
+        return expanded, chdir
+    if sub not in PNPM_BUILTIN_SUBCOMMANDS:
+        return _expand_parsed_command(tokens[sub_idx:], depth + 1), pre_chdir
+    return [], pre_chdir
+
+
 def _expand_pkg_exec_nested(exe, tokens, depth):
-    """Expand nested commands executed by `npx`, `pnpx`, `npm exec`/`x`, `pnpm`/`yarn` `exec`/`dlx`, `bun exec`/`x`/`run`, and `bunx`."""
+    """Expand nested commands executed by `npx`, `pnpx`, `npm exec`/`x`, `pnpm` (exec/dlx/recursive/with/direct), `yarn` `exec`/`dlx`, `bun exec`/`x`/`run`, and `bunx`."""
     if exe in NPX_RUNNERS:
         return _expand_pkg_exec_tail(exe, exe, tokens, 1, depth)
     if exe not in PKG_RUNNERS:
@@ -1386,21 +1475,36 @@ def _expand_pkg_exec_nested(exe, tokens, depth):
     allowed_subs = {"exec", "exe", "x"} if runner == "npm" else {"exec", "x", "run"} if runner == "bun" else {"exec", "dlx"}
     sub_idx = _validate_pkg_leading_options(runner, exe, tokens, 1)
     if sub_idx < len(tokens):
+        pre_chdir, pre_shell = _scan_pkg_pre_flags(runner, tokens, sub_idx)
+        if runner == "pnpm":
+            return _expand_pnpm_subcommand(tokens, sub_idx, depth, pre_chdir, pre_shell)
         sub = tokens[sub_idx][0]
         if sub not in allowed_subs:
             return [], False
-        pre_chdir, pre_shell = _scan_pkg_pre_flags(runner, tokens, sub_idx)
         entries, tail_chdir = _expand_pkg_exec_tail(runner, sub, tokens, sub_idx + 1, depth, pre_shell)
         return entries, pre_chdir or tail_chdir
-    # Unknown leading flag before subcommand: expand every matching exec/x/dlx position.
+    # Unknown leading flag before subcommand: expand every matching exec/x/dlx/run (or pnpm recursive/with/direct) position.
     expanded = []
     changed_dir = False
+    fallback_subs = allowed_subs | ({"recursive", "multi", "m", "with"} if runner == "pnpm" else set())
     for idx in range(1, len(tokens)):
-        if tokens[idx][0] in allowed_subs:
+        if tokens[idx][0] in fallback_subs:
             pre_chdir, pre_shell = _scan_pkg_pre_flags(runner, tokens, idx)
-            entries, tail_chdir = _expand_pkg_exec_tail(runner, tokens[idx][0], tokens, idx + 1, depth, pre_shell)
+            if runner == "pnpm":
+                entries, tail_chdir = _expand_pnpm_subcommand(tokens, idx, depth, pre_chdir, pre_shell)
+            else:
+                entries, tail_chdir = _expand_pkg_exec_tail(runner, tokens[idx][0], tokens, idx + 1, depth, pre_shell)
             expanded.extend(entries)
             changed_dir |= pre_chdir or tail_chdir
+    if runner == "pnpm":
+        first_pos = next((idx for idx in range(1, len(tokens)) if not tokens[idx][0].startswith("-")), None)
+        if first_pos is not None and tokens[first_pos][0] not in PNPM_BUILTIN_SUBCOMMANDS | fallback_subs:
+            pre_chdir, _ = _scan_pkg_pre_flags("pnpm", tokens, first_pos)
+            expanded.extend(_expand_parsed_command(tokens[first_pos:], depth + 1))
+            changed_dir |= pre_chdir
+            next_pos = first_pos + 1
+            if next_pos < len(tokens) and not tokens[next_pos][0].startswith("-") and tokens[next_pos][0] not in PNPM_BUILTIN_SUBCOMMANDS | fallback_subs:
+                expanded.extend(_expand_parsed_command(tokens[next_pos:], depth + 1))
     return expanded, changed_dir
 
 
@@ -1500,6 +1604,8 @@ def _is_blocked_shell_builtin(exe, tokens):
         for t in tokens[1:]:
             if t[0] == "--":
                 break
+            if (t[0].startswith("-") or "=" not in t[0]) and _is_control_expansion(t):
+                return True
             if t[0].startswith("-") and not t[0].startswith("--"):
                 flag_chars.update(t[0][1:])
         if "f" in flag_chars and ("u" in flag_chars or "M" in flag_chars):
@@ -1553,8 +1659,72 @@ def _record_assigned_var(tok, script_env):
         script_env.add(tok[0].split("?", 1)[0].split("=", 1)[0].split("[", 1)[0].rstrip("+"))
 
 
+def _find_matching_brace(raw, open_idx):
+    """Return index of the `}` closing `${` at `open_idx`, or len(raw) if unmatched."""
+    depth = 1
+    in_single = False
+    in_double = False
+    i = open_idx + 1
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == '"':
+            in_double = not in_double
+            i += 1
+            continue
+        if not in_double and ch == "'":
+            in_single = True
+            i += 1
+            continue
+        if ch == "$" and i + 1 < n and raw[i + 1] == "{":
+            depth += 1
+            i += 2
+            continue
+        if ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return n
+
+
+def _record_param_expr_assignment(expr, target_env):
+    """Inspect the interior of `${...}` and record any assigned variable (handling zsh flags and prefixes)."""
+    if not expr.startswith("("):
+        match = PARAM_VAR_PREFIX_RE.match(expr)
+        if match and PARAM_ASSIGN_OP_RE.match(match.group(2)):
+            target_env.add(match.group(1))
+        elif "::=" in expr:
+            target_env.add(ENV_EXEC_WILDCARD)
+        return
+    # Zsh flags in `(...)` can contain `)` as a delimiter (e.g. `${(s:):)HOME::=x}`); locate the closing `)` before the var.
+    pos = expr.find(")", 1)
+    while pos != -1:
+        match = PARAM_VAR_PREFIX_RE.match(expr[pos + 1 :])
+        if match:
+            var, rest = match.group(1), match.group(2)
+            if PARAM_ASSIGN_OP_RE.match(rest):
+                target_env.add(var)
+                if "P" in expr[1:pos]:
+                    target_env.add(ENV_EXEC_WILDCARD)
+                return
+            if not rest or rest[0] in {":", "-", "+", "?", "#", "%", "/"}:
+                return
+        pos = expr.find(")", pos + 1)
+    if "::=" in expr or ":=" in expr:
+        target_env.add(ENV_EXEC_WILDCARD)
+
+
 def _collect_param_assignments(raw, target_env):
-    """Record variable names assigned via `${VAR=val}`, `${VAR:=val}`, or zsh `${VAR::=val}` outside single quotes."""
+    """Record variable names assigned via `${VAR=val}`, `${VAR:=val}`, or zsh `${VAR::=val}` (incl. flags/prefixes)."""
     if "${" not in raw or "=" not in raw:
         return
     in_single = False
@@ -1580,14 +1750,13 @@ def _collect_param_assignments(raw, target_env):
             i += 1
             continue
         if ch == "$" and i + 1 < n and raw[i + 1] == "{":
-            match = PARAM_ASSIGN_RE.match(raw, i)
-            if match:
-                target_env.add(match.group(1))
+            close = _find_matching_brace(raw, i + 1)
+            _record_param_expr_assignment(raw[i + 2 : close], target_env)
         i += 1
 
 
 def _collect_read_env(tokens, script_env):
-    """Collect variable names assigned by bash/zsh `read` (handling attached values, `-t`/`-k`, and `VAR?prompt`)."""
+    """Collect variable names assigned by bash/zsh `read` (handling attached values, numeric `-t`/`-k`/`-n`/`-N`/`-u`, and `VAR?prompt`)."""
     i = 1
     while i < len(tokens):
         tok = tokens[i]
@@ -1610,11 +1779,11 @@ def _collect_read_env(tokens, script_env):
                         _record_assigned_var(tokens[i + 1], script_env)
                         step = 2
                     break
-                if ch in {"t", "k"}:
+                if ch in {"t", "k", "n", "N", "u"}:
                     if not rem and i + 1 < len(tokens) and NUMERIC_RE.fullmatch(tokens[i + 1][0]):
                         step = 2
                     break
-                if ch in {"p", "u", "n", "N", "d", "i"}:
+                if ch in {"p", "d", "i"}:
                     if not rem:
                         step = 2
                     break
@@ -1625,13 +1794,16 @@ def _collect_read_env(tokens, script_env):
 
 
 def _collect_print_env(exe, tokens, script_env):
-    """Collect variable names assigned by `printf -v` or zsh `print -v`."""
+    """Collect variable names assigned by `printf -v` or zsh `print -v`, failing closed on dynamic leading flags."""
     val_chars = {"f", "u", "C", "x", "X"} if exe == "print" else set()
     i = 1
     while i < len(tokens) and tokens[i][0].startswith("-"):
         tok = tokens[i]
         word = tok[0]
         if word in {"--", "-"}:
+            return
+        if _is_control_expansion(tok):
+            script_env.add(ENV_EXEC_WILDCARD)
             return
         if word.startswith("--"):
             i += 1
@@ -1642,7 +1814,7 @@ def _collect_print_env(exe, tokens, script_env):
             rem = chars[pos + 1 :]
             if ch == "v":
                 if rem:
-                    script_env.add(ENV_EXEC_WILDCARD if _is_control_expansion(tok) else rem.split("[", 1)[0])
+                    script_env.add(rem.split("[", 1)[0])
                 elif i + 1 < len(tokens):
                     _record_assigned_var(tokens[i + 1], script_env)
                     step = 2
@@ -1652,11 +1824,16 @@ def _collect_print_env(exe, tokens, script_env):
                     step = 2
                 break
         i += step
+    if i < len(tokens) and _is_control_expansion(tokens[i]) and (exe == "print" or i + 1 < len(tokens)):
+        script_env.add(ENV_EXEC_WILDCARD)
 
 
 def _collect_var_builtin_env(exe, tokens, script_env):
     """Collect variable names assigned by `mapfile`, `readarray`, `vared`, or `getopts`."""
     if exe == "getopts":
+        if len(tokens) > 1 and _is_control_expansion(tokens[1]):
+            script_env.add(ENV_EXEC_WILDCARD)
+            return
         idx = 2 if len(tokens) > 1 and tokens[1][0] == "--" else 1
         if idx + 1 < len(tokens):
             _record_assigned_var(tokens[idx + 1], script_env)
@@ -1664,17 +1841,20 @@ def _collect_var_builtin_env(exe, tokens, script_env):
     value_opts = {"-d", "-n", "-O", "-s", "-u", "-C", "-c"} if exe != "vared" else {"-p", "-r", "-M", "-m", "-i", "-f"}
     i = 1
     while i < len(tokens):
-        word = tokens[i][0]
+        tok = tokens[i]
+        word = tok[0]
         if word == "--":
             i += 1
             break
+        if word.startswith("-") and _is_control_expansion(tok):
+            script_env.add(ENV_EXEC_WILDCARD)
         if word in value_opts:
             i += 2
             continue
         if word.startswith("-"):
             i += 1
             continue
-        _record_assigned_var(tokens[i], script_env)
+        _record_assigned_var(tok, script_env)
         i += 1
     for tok in tokens[i:]:
         _record_assigned_var(tok, script_env)
@@ -1748,7 +1928,9 @@ def commands(text, depth=0):
     standalone_env = set()
 
     def visit(node):
-        if node.kind == "for":
+        if node.kind == "word":
+            _collect_param_assignments(_strip_line_continuations(text[node.pos[0] : node.pos[1]]), standalone_env)
+        elif node.kind == "for":
             for part in node.parts:
                 if part.kind == "word":
                     var_tok = _decode_token(text[part.pos[0] : part.pos[1]])
@@ -1759,9 +1941,7 @@ def commands(text, depth=0):
             prefix_env = set()
             for part in node.parts:
                 if part.kind == "word":
-                    tok = _decode_token(text[part.pos[0] : part.pos[1]])
-                    _collect_param_assignments(tok[2], standalone_env)
-                    tokens.append(tok)
+                    tokens.append(_decode_token(text[part.pos[0] : part.pos[1]]))
                 elif part.kind == "assignment":
                     assign = _strip_line_continuations(text[part.pos[0] : part.pos[1]])
                     _collect_param_assignments(assign, standalone_env)

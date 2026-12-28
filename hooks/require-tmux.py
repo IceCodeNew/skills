@@ -131,6 +131,11 @@ def _is_pkg_dev_server(exe, args):
     rest = args[index:]
     if not rest:
         return False
+    if runner == "pnpm":
+        if rest[0] in {"recursive", "multi", "m"}:
+            return _is_pkg_dev_server("pnpm", rest[1:])
+        if rest[0] == "with" and len(rest) > 1:
+            return _is_pkg_dev_server("pnpm", rest[2:])
     if rest[0] in top_actions:
         return True
     if rest[0] in PKG_RUN_SUBCOMMANDS:
@@ -149,7 +154,7 @@ def _is_dev_server(words):
             return False
         sub = _skip_flags(args, VITE_VALUE_FLAGS)
         return not sub or sub[0] not in {"build", "optimize"}
-    if exe == "uvicorn" or exe in {"serve", "http-server"}:
+    if exe in {"uvicorn", "serve", "http-server"}:
         return not any(arg in HELP_FLAGS for arg in args)
     if exe in NPX_RUNNERS:
         return _is_npx_dev_server(args, exe)
