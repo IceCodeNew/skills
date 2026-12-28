@@ -1,6 +1,7 @@
 # skills
 
-Personal skills, subagents, global system prompt, and safety hooks for LLM coding agents. Copy or link any skill directory (`SKILL.md` entry) into your agent's skills folder.
+Personal skills, subagents, global system prompt, and safety hooks for LLM coding agents.
+Copy or link any skill directory (`SKILL.md` entry) into your agent's skills folder.
 
 ## Skills
 
@@ -22,18 +23,21 @@ Install from a local checkout (keep the checkout in place because hooks point di
 python3 harness/install.py <claude|pi|alma|dsh> [--config-dir DIR] [--uninstall]
 ```
 
-These hooks are accident-prevention guardrails for cooperative coding agents, backed by `tree-sitter-bash`; they do not serve as an adversarial security sandbox against arbitrary scripting runtimes (`python3 -c`, `node -e`) or obscure shell-dialect internals (use OS sandboxes or containers for isolation). Prerequisites: Python 3 and `uv`, plus `git` and `gh` for branch checks and `@deepseek-ai/dsh-hooks-claude-code` for `dsh`.
+These hooks are accident-prevention guardrails for cooperative coding agents, backed by `tree-sitter-bash`.
+They do not act as an adversarial security sandbox against scripting runtimes (`python3 -c`, `node -e`) or obscure shell-dialect internals; use OS sandboxes or containers for isolation.
+Prerequisites: Python 3 and `uv`, plus `git` and `gh` for branch checks and `@deepseek-ai/dsh-hooks-claude-code` for `dsh`.
 
 | Hook ([`hooks/`](hooks/)) | Behavior |
 | --- | --- |
 | `block-rm` | Rejects shell `rm` across permission modes; directs callers to `trash-put` or `trash`. |
-| `protected-branches` | Blocks direct pushes to default/protected branches and unauthorized PR merges (Claude Code bypass mode accepts a separate user message `允许合并 PR #12`; other harnesses block recognized merges). |
-| `require-tmux` | Keeps long-running dev servers inside a `tmux` session. |
+| `protected-branches` | Blocks direct pushes to protected branches and unauthorized PR merges (Claude Code bypass mode accepts `允许合并 PR #12`; other harnesses block recognized merges). |
+| `require-tmux` | Keeps common development servers inside a `tmux` session. |
 | `post-edit-check` | Runs bounded file-local diagnostics (`ruff`, `oxlint`, `rustfmt`, `gofmt`) after edits. |
 
 ## Subagents and system prompt
 
-- **Subagents** ([`agents/`](agents/), [Apache-2.0](agents/LICENSE), adapted from Anthropic's [`feature-dev/agents`](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents)): copy [`code-explorer`](agents/code-explorer.md), [`code-architect`](agents/code-architect.md), and [`code-reviewer`](agents/code-reviewer.md) into `.claude/agents/` or `~/.claude/agents/`, then restart Claude Code.
+- **Subagents** ([`agents/`](agents/), [Apache-2.0](agents/LICENSE)): copy [`code-explorer`](agents/code-explorer.md), [`code-architect`](agents/code-architect.md), and [`code-reviewer`](agents/code-reviewer.md) into `.claude/agents/` or `~/.claude/agents/`, then restart Claude Code.
+  Adapted from Anthropic's [`feature-dev/agents`](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents).
 - **System prompt**: [`system-prompt.md`](system-prompt.md) (project rules override it; it overrides individual skills).
 
 ## Tests

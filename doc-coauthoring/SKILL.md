@@ -11,39 +11,39 @@ Co-author substantial documents in four stages so structure settles before prose
 
 ## Writing skill composition
 
-- Load installed `writing-tech` plus the matching language skill (`writing-en`, `writing-zh`, or `writing-ja`) for evidence and register.
-- Load installed `write` (Waza) for AI-tell removal, minimal-diff edits, and punctuation. `write` wins on punctuation (no em-dash or en-dash); `writing-tech` wins on technical register and evidence.
-- Strip chat-only markers (such as `write`'s `🥷` marker). Run `write` line-level per section in Stage 4 rather than restructuring the whole document.
+- Load installed `writing-tech` plus the matching language skill (`writing-en`, `writing-zh`, or `writing-ja`) for evidence and technical register.
+- Load installed `write` (Waza) for AI-tell removal, minimal-diff edits, and punctuation (`write` wins on punctuation — no em-dash or en-dash; `writing-tech` wins on register and evidence).
+- Strip chat-only markers (such as `write`'s `🥷`), and run `write` line-level per section in Stage 4 instead of restructuring the whole document.
 - Deliver a standalone artifact without drafting history, keeping rejected options only when they justify a decision.
 
 ## Stages
 
 ### 1. Local context
 
-- Offer the four stages and ask for the essentials in turn one (document type, audience, target decision, explicit scope/non-goals or threat model when relevant, language, output path or chat-only, and template) so the user can skip stages.
-- Use local sources only (notes, repo code, docs, and git history). Ask the user to paste external excerpts instead of requesting SaaS connectors.
-- Offer missing image alt text because text-only readers and non-multimodal tools cannot inspect raw images; draft alt text from descriptions, local files, or attached images.
+- Offer the four stages and ask for essentials in turn one: document type, audience, target decision, explicit scope/non-goals or threat model when relevant, language, output path (or chat-only), and template. Let the user skip stages.
+- Use local sources only (notes, repo code, docs, git history); ask the user to paste external excerpts instead of requesting SaaS connectors.
+- Draft alt text for missing image descriptions from local files or user descriptions so text-only readers can follow the document.
 - Ask numbered gap and trade-off questions until core facts settle.
 
 ### 2. Outline and section drafting
 
-- Edit the document in place instead of reprinting whole drafts.
+- Edit the document in place rather than reprinting full drafts.
 - Agree on an outline ordered around the decision (highest uncertainty first, summary last), then scaffold headings once without clobbering existing content.
-- During Stage 2, apply structural changes only to the agreed outline and curated points.
-- For each section, list local evidence first; when evidence is thin, ask focused questions, narrow the section, or mark `TBD` / `待补充` instead of padding.
-- Curate numbered points unless the user supplied bullets or asked to draft directly, then draft tight prose preserving author phrasing.
-- Ask what to cut after 2 to 3 light passes, then run one coherence read.
+- Keep structural edits in Stage 2 scoped to the agreed outline and curated points.
+- List local evidence per section first; when evidence is thin, ask focused questions, narrow the section, or mark `TBD` / `待补充` instead of padding.
+- Curate numbered points unless the user supplied bullets or asked to draft directly, then write tight prose preserving author phrasing.
+- Ask what to cut after 2–3 light passes, then run one coherence read.
 
 ### 3. Blind-reader test
 
-- Draft 3 to 6 realistic audience questions.
-- With isolated subagents, spawn one given only the draft and questions (no history or repo access) to answer and flag ambiguities or contradictions. Without subagents, provide a copy-paste prompt and audit strictly from the draft text.
-- Fix confirmed gaps or mark open decisions, then re-test changed sections only (maximum 2 rounds).
+- Draft 3–6 realistic audience questions.
+- With isolated subagents, pass only the draft and questions (no history or repo access) to surface ambiguities or contradictions; without subagents, provide a copy-paste prompt and audit strictly from the draft text.
+- Fix confirmed gaps or mark open decisions, then re-test changed sections only (up to 2 rounds).
 
 ### 4. Polish and handoff
 
 - Verify file paths, identifiers, links, alt text, and factual claims locally, flagging unverified items.
-- Run in-place `writing-tech`, the matching language skill, and line-level `write` while leaving user-authored phrasing intact unless fixing typos or clear AI tells; clear `write`'s Punctuation Gate.
+- Run in-place `writing-tech`, the matching language skill, and line-level `write` (clearing its Punctuation Gate) while keeping author phrasing intact except for typos or AI tells.
 - Return the final path or text, verified checks, and open decisions even when `write` is active.
 
 Ref: adapted from [anthropics/skills/doc-coauthoring](https://github.com/anthropics/skills/blob/00756142ab04c82a447693cf373c4e0c554d1005/skills/doc-coauthoring/SKILL.md).

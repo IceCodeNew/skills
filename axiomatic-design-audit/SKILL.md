@@ -7,23 +7,24 @@ dispatch_intent: "Coupling and modularity audit via MIT axiomatic design matrix"
 
 # Axiomatic design audit
 
-Classify change propagation by mapping functional requirements (FRs) to design parameters (DPs) and reading the strongly connected component (SCC) condensation of the FR × DP matrix.
+Classify change propagation by mapping functional requirements (FRs) to design parameters (DPs) and inspecting the strongly connected component (SCC) condensation of the FR × DP matrix.
 
-- **FR**: required outcome (never a mechanism).
+- **FR**: required outcome (never an implementation mechanism).
 - **DP**: concrete module or file set owning `FRi` (diagonal pair).
 - **Matrix**: mark `(FRi, DPj)` when editing `DPj` forces rechecking `FRi` (directed edge `j → i`), or `?` when evidence is inconclusive.
 - **Verdicts** (in SCC topological order, keeping each SCC contiguous):
-  - **Uncoupled**: marks appear only on the diagonal, so modules can be replaced independently.
-  - **Decoupled**: lower triangular with at least one off-diagonal mark, so changes propagate one way.
+  - **Uncoupled**: marks appear only on the diagonal — modules can change independently.
+  - **Decoupled**: lower triangular with off-diagonal marks — changes propagate one way.
   - **Coupled**: at least one mark stays above the diagonal in every ordering (a multi-pair SCC cycle).
 
 ## Procedure
 
-1. Fix one decomposition level because mixing levels invalidates the verdict.
+1. Fix one decomposition level because mixing levels invalidates the matrix verdict.
 2. Extract 5–15 FRs from docs, entry points, and module layout, assign one DP each, confirm both lists with the user before trusting the verdict, and flag shared or split DPs.
 3. Fill confirmed edges from code evidence (imports, shared state, shared schemas, callbacks), keeping `?` separate.
-4. Condense confirmed edges into SCCs, sort topologically with each SCC's pairs adjacent, and classify as `provisional` if `?` cells could change the verdict.
-5. Report multi-pair SCCs listing all internal off-diagonal marks (including those below the diagonal), leaving inter-SCC edges in the matrix only. On request, propose the smallest decoupling fix per cycle (invert a dependency, split a dual-FR DP, or merge mutually dependent DPs), weighing complexity and performance cost and noting when a coupling is worth keeping.
+4. Condense confirmed edges into SCCs, sort topologically with each SCC's pairs adjacent, and label the verdict `provisional` if `?` cells could change it.
+5. Report multi-pair SCCs with all internal off-diagonal marks (including those below the diagonal), leaving inter-SCC edges in the matrix only.
+6. On request, propose the smallest decoupling fix per cycle (invert a dependency, split a dual-FR DP, or merge mutually dependent DPs), noting complexity/performance trade-offs and when a coupling is worth keeping.
 
 **Worked example (3 FRs — `FR1` sign-in/`DP1` session, `FR2` export/`DP2` report, `FR3` ban/`DP3` admin)**:
 - If `DP3` writes the session store, mark `(FR1, DP3)` and reorder `3, 1, 2` (**Decoupled**).
