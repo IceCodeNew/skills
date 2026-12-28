@@ -1029,9 +1029,16 @@ def _unwrap_wrappers(tokens):
         if lookup_only:
             return [], changed_dir, env_names
         if wrapper in {"time", "coproc"}:
-            # tree-sitter-bash parses `time`/`coproc` before `!` or compound keywords as flat arguments.
+            # tree-sitter-bash parses `time`/`coproc` before `!`, inline env assignments, or compound keywords as flat arguments.
             while tokens and tokens[0].word == "!":
                 tokens.pop(0)
+            while tokens and SHELL_ASSIGNMENT.match(tokens[0].word):
+                tok = tokens.pop(0)
+                if tok.key_dynamic:
+                    raise PolicyError(f"Use literal environment names with {wrapper}")
+                if tok.has_meta:
+                    raise PolicyError(f"Quote dynamic {wrapper} environment value or use a literal")
+                env_names.add(tok.word.split("=", 1)[0].rstrip("+"))
             if tokens and (
                 tokens[0].word in _COMPOUND_HEAD_KEYWORDS
                 or (wrapper == "coproc" and len(tokens) >= 2 and tokens[1].word in _COMPOUND_HEAD_KEYWORDS)
@@ -1861,17 +1868,24 @@ def commands(text, depth=0):
                         nested_scripts.extend(_extract_backtick_scripts(chunk, in_double=False))
         elif kind == "expansion":
             in_double = _is_inside_double_quotes(node)
-            for child in node.children:
-                if child.type in {"word", "regex"}:
+            stack = list(reversed(node.children))
+            while stack:
+                child = stack.pop()
+                c_kind = child.type
+                if c_kind in {"expansion", "command_substitution", "process_substitution", "heredoc_redirect", "string"}:
+                    continue
+                if c_kind in {"word", "regex"}:
                     chunk = _node_text(child, source)
                     if "`" in chunk:
                         nested_scripts.extend(_extract_backtick_scripts(chunk, in_double=in_double))
-                elif in_double and child.type == "raw_string":
+                elif in_double and c_kind == "raw_string":
                     # Inside `"${...}"`, single quotes are literal characters and do not suppress `$()` or `` ` ``.
                     inner = _node_text(child, source)[1:-1]
                     if "$(" in inner or "`" in inner:
-                        escaped = inner.replace('"', '\\"')
+                        escaped = re.sub(r'(?<!\\)((?:\\\\)*)"', r'\1\\"', inner)
                         nested_scripts.append(f': "{escaped}"')
+                elif child.children:
+                    stack.extend(reversed(child.children))
         elif kind == "command":
             inline_env = set()
             for child in node.children:
