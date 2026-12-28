@@ -774,6 +774,11 @@ SHELL_ALWAYS_DANGEROUS_ENV = {
     "SHELLOPTS", "BASHOPTS", "BASH_ENV", "ZDOTDIR", "BASH_EXECUTION_STRING", "BASH_LOADABLES_PATH",
     "PS1", "PS2", "PS3", "PS4", "PROMPT", "RPROMPT", "PROMPT_COMMAND", "NULLCMD", "READNULLCMD",
 }
+SHELL_INT_VARS = {
+    "COLUMNS", "EGID", "ERRNO", "EUID", "FUNCNEST", "GID", "HISTCMD", "HISTSIZE",
+    "KEYTIMEOUT", "LINENO", "LINES", "LISTMAX", "MAILCHECK", "OPTIND", "RANDOM",
+    "SAVEHIST", "SECONDS", "SHLVL", "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "UID",
+}
 SHELL_TARGET_DANGEROUS_ENV = {"ENV", "FPATH", "fpath", "CDPATH", "cdpath", "HOME", "XDG_CONFIG_HOME"}
 PKG_DANGEROUS_CONFIG_SUFFIXES = {"call", *PKG_DANGEROUS_CLI_OPTIONS}
 PKG_DANGEROUS_ENV_EXACT = {"HOME", "XDG_CONFIG_HOME", "BUNFIG_PATH"}
@@ -795,8 +800,9 @@ GIT_SAFE_CONFIG_PREFIXES = (
     "rebase.", "rerere.", "format.", "column.",
 )
 SIMPLE_BRACED_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
-SAFE_ZSH_PARAM_FLAGS = set("aAbcCDfFgijKlLnoOqQrRstuvVwWzZ@0_I")
+SAFE_ZSH_PARAM_FLAGS = set("aAbcCDfFgijkLlnoOqQrRstUuvVwWzZ@0_I")
 PARAM_VAR_PREFIX_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*|\d+|@|\*)(?:\[([^\]]*)\])?(.*)$", re.DOTALL)
+UNBRACED_SUB_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|@|\*)(?=\[)")
 PARAM_ASSIGN_OP_RE = re.compile(r"^(?:::=|:=|=)")
 SAFE_SUBSCRIPT_RE = re.compile(r"^(?:@|\*|[+-]?\d+)$")
 SAFE_INT_RE = re.compile(r"^[+-]?\d+$")
@@ -1709,12 +1715,30 @@ def _check_env_overrides(entries, env_names):
             raise PolicyError("Run gh merge or api commands without inline GitHub environment overrides")
 
 
-def _validate_var_target(name, is_dynamic, context):
-    """Reject dynamic or non-integer bracketed variable targets that trigger arithmetic evaluation."""
+def _validate_int_var_assignment(var, rhs_raw, context):
+    """Reject non-integer or dynamic assignments to built-in shell integer variables (bash/zsh evaluate RHS as math)."""
+    if var not in SHELL_INT_VARS:
+        return
+    if _has_dynamic_syntax(rhs_raw):
+        raise PolicyError(f"Dynamic assignment to built-in integer variable {var} ({context}) cannot be checked safely")
+    try:
+        parts = shlex.split(rhs_raw)
+    except ValueError as error:
+        raise PolicyError(f"Invalid assignment to built-in integer variable {var}") from error
+    val = parts[0] if len(parts) == 1 else ""
+    if not SAFE_INT_RE.fullmatch(val):
+        raise PolicyError(f"Non-integer assignment to built-in integer variable {var} ({context}) cannot be checked safely")
+
+
+def _validate_var_target(name, is_dynamic, context, allow_int_var=False):
+    """Reject dynamic targets, non-integer bracketed subscripts, or runtime writes to built-in integer variables."""
     if is_dynamic:
         raise PolicyError(f"Dynamic {context} variable target cannot be checked safely")
     if ("[" in name or "]" in name) and not SAFE_VAR_TARGET_RE.fullmatch(name):
         raise PolicyError(f"Non-integer array subscript in {context} target cannot be checked safely")
+    base = name.split("[", 1)[0]
+    if not allow_int_var and base in SHELL_INT_VARS:
+        raise PolicyError(f"Runtime assignment to built-in integer variable {base} ({context}) cannot be checked safely")
 
 
 def _is_blocked_typeset(tokens):
@@ -1740,6 +1764,9 @@ def _is_blocked_typeset(tokens):
             return True
         if ("[" in lhs or "]" in lhs) and not SAFE_VAR_TARGET_RE.fullmatch(lhs):
             return True
+        if "=" in word and lhs in SHELL_INT_VARS:
+            raw_rhs = t[2].split("=", 1)[1] if "=" in t[2] else word.split("=", 1)[1]
+            _validate_int_var_assignment(lhs, raw_rhs, tokens[0][0])
     if "i" in flag_chars:
         return True
     if ("F" in flag_chars or "E" in flag_chars) and has_non_flag:
@@ -1762,12 +1789,59 @@ def _is_non_numeric_arg(tok):
     return _is_control_expansion(tok) or not NUMERIC_RE.fullmatch(tok[0])
 
 
+def _decode_posix_word(raw):
+    """Decode a shell word like shlex while also unescaping POSIX `\\$` and `` \\` `` inside double quotes."""
+    out = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            else:
+                out.append(ch)
+            i += 1
+            continue
+        if in_double:
+            if ch == "\\" and i + 1 < n and raw[i + 1] in {'"', "\\", "$", "`"}:
+                out.append(raw[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_double = False
+            else:
+                out.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            out.append(raw[i + 1])
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+        elif ch == '"':
+            in_double = True
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _printf_math_args_unsafe(fmt, arg_tokens):
     """Return True if any numeric conversion or `*` width/precision slot binds to a non-literal/non-numeric argument."""
-    if "%" not in fmt or not arg_tokens:
+    if not arg_tokens:
+        return False
+    # Zsh decodes `\uXXXX` / `\UXXXXXXXX` escapes in printf format strings before specifier parsing (e.g. `\u0025d` -> `%d`).
+    if ("\\u" in fmt or "\\U" in fmt) and any(_is_non_numeric_arg(a) for a in arg_tokens):
+        return True
+    if "%" not in fmt:
         return False
     seq_slots = []
     pos_numeric = set()
+    max_pos = 0
     used_pos = False
     used_seq = False
     cursor = 0
@@ -1786,7 +1860,11 @@ def _printf_math_args_unsafe(fmt, arg_tokens):
             if star_part and star_part.startswith("*"):
                 if "$" in star_part:
                     used_pos = True
-                    pos_numeric.add(int(star_part[1:-1]) - 1)
+                    p = int(star_part[1:-1])
+                    if p <= 0:
+                        return True
+                    max_pos = max(max_pos, p)
+                    pos_numeric.add(p - 1)
                 else:
                     used_seq = True
                     seq_slots.append(True)
@@ -1794,15 +1872,19 @@ def _printf_math_args_unsafe(fmt, arg_tokens):
         pos_str = match.group("pos")
         if pos_str:
             used_pos = True
+            p = int(pos_str)
+            if p <= 0:
+                return True
+            max_pos = max(max_pos, p)
             if is_num:
-                pos_numeric.add(int(pos_str) - 1)
+                pos_numeric.add(p - 1)
         else:
             used_seq = True
             seq_slots.append(is_num)
     if used_pos and used_seq:
         return any(_is_non_numeric_arg(a) for a in arg_tokens)
-    if any(0 <= idx < len(arg_tokens) and _is_non_numeric_arg(arg_tokens[idx]) for idx in pos_numeric):
-        return True
+    if pos_numeric and max_pos > 0:
+        return any((idx % max_pos) in pos_numeric and _is_non_numeric_arg(arg) for idx, arg in enumerate(arg_tokens))
     if seq_slots and any(seq_slots):
         return any(seq_slots[idx % len(seq_slots)] and _is_non_numeric_arg(arg) for idx, arg in enumerate(arg_tokens))
     return False
@@ -1852,7 +1934,8 @@ def _is_blocked_print_or_printf(exe, tokens):
         return False
     if _is_control_expansion(fmt_tok) and arg_tokens:
         return True
-    return _printf_math_args_unsafe(fmt_tok[0], arg_tokens)
+    fmt_str = _decode_posix_word(fmt_tok[2]) if not fmt_tok[1] else fmt_tok[0]
+    return _printf_math_args_unsafe(fmt_str, arg_tokens)
 
 
 def _is_blocked_read_math(tokens):
@@ -2002,7 +2085,7 @@ def _find_matching_brace(raw, open_idx):
 
 
 def _find_zsh_param_flags_end(expr):
-    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, allowing only known non-evaluating flags."""
+    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, matching zsh non-nesting delimiters."""
     pairs = {"(": ")", "[": "]", "{": "}", "<": ">"}
     saw_unsafe = False
     i = 1
@@ -2025,26 +2108,12 @@ def _find_zsh_param_flags_end(expr):
                 if grp > 0 and (i >= n or expr[i] != open_delim):
                     break
                 i += 1
-                arg_start = i
-                if open_delim in pairs:
-                    depth = 1
-                    while i < n and depth > 0:
-                        if expr[i] == open_delim:
-                            depth += 1
-                        elif expr[i] == close_delim:
-                            depth -= 1
-                        i += 1
-                    if depth != 0:
-                        return -1, saw_unsafe
-                    arg_body = expr[arg_start : i - 1]
-                else:
-                    end = expr.find(close_delim, i)
-                    if end == -1:
-                        return -1, saw_unsafe
-                    arg_body = expr[arg_start:end]
-                    i = end + 1
-                if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(arg_body):
+                end = expr.find(close_delim, i)
+                if end == -1:
+                    return -1, saw_unsafe
+                if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(expr[i:end]):
                     saw_unsafe = True
+                i = end + 1
             continue
         i += 1
     return -1, saw_unsafe
@@ -2098,17 +2167,35 @@ def _record_param_expr_assignment(expr, target_env):
         if not (is_safe_keys or is_safe_prefix_list):
             raise PolicyError("Indirect parameter expansion ${!var} cannot be checked safely")
         return
-    if PARAM_ASSIGN_OP_RE.match(rest):
+    assign_op = PARAM_ASSIGN_OP_RE.match(rest)
+    if assign_op:
         if var[0].isalpha() or var[0] == "_":
             target_env.add(var)
+            _validate_int_var_assignment(var, rest[assign_op.end() :], "parameter assignment")
         return
     if rest.startswith(":") and not rest.startswith((":-", ":+", ":?", ":=", "::=")) and not SAFE_SLICE_RE.fullmatch(rest):
         raise PolicyError("Dynamic parameter slice or modifier cannot be checked safely")
 
 
+def _check_unbraced_dollar(raw, start_idx):
+    """Reject unbraced zsh `$~var` / `$^~var` glob-substitution and non-integer `$var[expr]` subscripts."""
+    j = start_idx
+    n = len(raw)
+    saw_tilde = False
+    while j < n and raw[j] in {"~", "=", "^", "+", "#"}:
+        if raw[j] == "~":
+            saw_tilde = True
+        j += 1
+    if saw_tilde and j < n and (raw[j].isalnum() or raw[j] in {"_", "@", "*", "{", "("}):
+        raise PolicyError("Zsh ~ glob-substitution expansion cannot be checked safely")
+    match = UNBRACED_SUB_RE.match(raw[j:])
+    if match:
+        _validate_param_subscript_chain(raw[j + match.end() :])
+
+
 def _collect_param_assignments(raw, target_env):
-    """Inspect every `${...}` outside single quotes for eval flags, subscripts/slices, and assignments."""
-    if "${" not in raw:
+    """Inspect every `${...}` and unbraced `$...` outside single quotes for eval/glob flags, subscripts/slices, and assignments."""
+    if "$" not in raw:
         return
     in_single = False
     in_double = False
@@ -2132,9 +2219,12 @@ def _collect_param_assignments(raw, target_env):
             in_single = True
             i += 1
             continue
-        if ch == "$" and i + 1 < n and raw[i + 1] == "{":
-            close = _find_matching_brace(raw, i + 1)
-            _record_param_expr_assignment(raw[i + 2 : close], target_env)
+        if ch == "$" and i + 1 < n:
+            if raw[i + 1] == "{":
+                close = _find_matching_brace(raw, i + 1)
+                _record_param_expr_assignment(raw[i + 2 : close], target_env)
+            else:
+                _check_unbraced_dollar(raw, i + 1)
         i += 1
 
 
@@ -2325,7 +2415,7 @@ def _collect_script_env(tokens, script_env):
                 raise PolicyError("Dynamic unset option or target cannot be checked safely")
             if tok[0].startswith("-"):
                 continue
-            _validate_var_target(tok[0], False, "unset")
+            _validate_var_target(tok[0], False, "unset", allow_int_var=True)
             script_env.add(tok[0].split("[", 1)[0])
 
 
@@ -2343,7 +2433,8 @@ def commands(text, depth=0):
             for part in node.parts:
                 if part.kind == "word":
                     var_tok = _decode_token(text[part.pos[0] : part.pos[1]])
-                    standalone_env.add(ENV_EXEC_WILDCARD if _is_control_expansion(var_tok) else var_tok[0])
+                    _validate_var_target(var_tok[0], _is_control_expansion(var_tok), "for")
+                    standalone_env.add(var_tok[0])
                     break
         elif node.kind == "command":
             tokens = []
@@ -2354,7 +2445,10 @@ def commands(text, depth=0):
                 elif part.kind == "assignment":
                     assign = _strip_line_continuations(text[part.pos[0] : part.pos[1]])
                     _collect_param_assignments(assign, standalone_env)
-                    prefix_env.add(assign.split("=", 1)[0].rstrip("+"))
+                    var_name, rhs_raw = assign.split("=", 1)
+                    var_name = var_name.rstrip("+")
+                    _validate_int_var_assignment(var_name, rhs_raw, "assignment")
+                    prefix_env.add(var_name)
             if tokens:
                 raw.append((tokens, prefix_env))
             else:

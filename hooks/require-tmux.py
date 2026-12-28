@@ -167,7 +167,12 @@ def _is_pkg_dev_server(exe, args):
                 if tok in PKG_INSTALL_SUBCOMMANDS:
                     if pos > 0:
                         return False
-                    nxt = tail[1] if len(tail) > 1 else None
+                    k = 1
+                    while k < len(tail) and tail[k].startswith("-") and tail[k] != "--":
+                        nxt_w = tail[k + 1] if k + 1 < len(tail) else None
+                        step, matched = step_pkg_option(runner, tail[k], nxt_w, value_flags, bool_flags)
+                        k += step if matched else 1
+                    nxt = tail[k] if k < len(tail) and tail[k] != "--" else None
                     if nxt not in (PKG_RUN_SUBCOMMANDS | PKG_EXEC_SUBCOMMANDS | (top_actions - {"serve"})):
                         return False
         return False
