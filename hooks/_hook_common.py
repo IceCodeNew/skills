@@ -791,10 +791,10 @@ ENV_WILDCARD = "*"
 ENV_EXEC_WILDCARD = "**"
 SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 BLOCKED_SHELL_BUILTINS = {
-    "eval", "source", ".", "fc", "r", "getln", "let", "integer", "float", "compgen", "complete", "enable", "bind",
-    "sched", "zmodload", "zpty", "autoload", "zformat", "zparseopts", "zregexparse", "zstyle", "zle", "bindkey",
-    "vared", "private", "compctl", "compcall", "compadd", "compset", "comparguments", "compdescribe",
-    "compfiles", "compgroups", "compquote", "comptags", "comptry", "compvalues",
+    "eval", "source", ".", "fc", "r", "getln", "let", "integer", "float", "nameref", "compgen", "complete",
+    "enable", "bind", "sched", "zmodload", "zpty", "autoload", "zformat", "zparseopts", "zregexparse",
+    "zstyle", "zle", "bindkey", "vared", "private", "compctl", "compcall", "compadd", "compset",
+    "comparguments", "compdescribe", "compfiles", "compgroups", "compquote", "comptags", "comptry", "compvalues",
 }
 GIT_DANGEROUS_ENV_EXACT = {
     "GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_SEQUENCE_EDITOR", "GIT_EDITOR",
@@ -807,8 +807,8 @@ SHELL_ALWAYS_DANGEROUS_ENV = {
 }
 SHELL_INT_VARS = {
     "COLUMNS", "EGID", "ERRNO", "EUID", "FUNCNEST", "GID", "HISTCMD", "HISTSIZE",
-    "KEYTIMEOUT", "LINENO", "LINES", "LISTMAX", "MAILCHECK", "OPTIND", "RANDOM",
-    "SAVEHIST", "SECONDS", "SHLVL", "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "UID",
+    "JOBMAX", "KEYTIMEOUT", "LINENO", "LINES", "LISTMAX", "MAILCHECK", "OPTIND", "RANDOM",
+    "SAVEHIST", "SECONDS", "SHLVL", "TMOUT", "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "UID",
     "ZLE_RPROMPT_INDENT",
 }
 SHELL_TARGET_DANGEROUS_ENV = {"ENV", "FPATH", "fpath", "CDPATH", "cdpath", "HOME", "XDG_CONFIG_HOME"}
@@ -1665,12 +1665,13 @@ def _expand_pkg_exec_nested(exe, tokens, depth):
     return expanded, changed_dir
 
 
-def _expand_nested_commands(tokens, depth):
+def _expand_nested_commands(tokens, depth, shell=None):
     exe = Path(tokens[0][0]).name
     nested_commands = []
     scripts, exports_env = _extract_shell_c_scripts(tokens)
+    child_shell = exe if exe in POSIX_SHELLS else shell
     for script in scripts:
-        nested_commands.extend(commands(script, depth + 1))
+        nested_commands.extend(commands(script, depth + 1, shell=child_shell))
     pkg_nested, nested_changed_dir = _expand_pkg_exec_nested(exe, tokens, depth)
     nested_commands.extend(pkg_nested)
     if exe == "find":
@@ -1795,7 +1796,7 @@ def _is_blocked_typeset(tokens):
         if "=" in word and lhs in SHELL_INT_VARS:
             raw_rhs = t[2].split("=", 1)[1] if "=" in t[2] else word.split("=", 1)[1]
             _validate_int_var_assignment(lhs, raw_rhs, tokens[0][0])
-    if "i" in flag_chars:
+    if "i" in flag_chars or ("n" in flag_chars and Path(tokens[0][0]).name != "export"):
         return True
     if ("F" in flag_chars or "E" in flag_chars) and has_non_flag:
         return True
@@ -2017,8 +2018,8 @@ def _is_blocked_print_or_printf(exe, tokens):
     return _printf_math_args_unsafe(fmt_str, arg_tokens)
 
 
-def _is_blocked_read_math(tokens):
-    """Reject dynamic or math-expression arguments to `read -t`/`-k` which zsh evaluates via matheval()."""
+def _is_blocked_read_math(tokens, shell=None):
+    """Reject dynamic or math-expression arguments to `read -t`/`-k` which zsh/ksh evaluate in arithmetic context."""
     i = 1
     while i < len(tokens):
         tok = tokens[i]
@@ -2042,7 +2043,12 @@ def _is_blocked_read_math(tokens):
                     nxt = tokens[i + 1]
                     if _is_control_expansion(nxt):
                         return True
-                    if nxt[0] and nxt[0][0] in "0123456789+-.":
+                    is_math_timeout = (
+                        (shell == "ksh" and ch == "t")
+                        or (nxt[0] and nxt[0][0] in "0123456789+-.")
+                        or (ch == "t" and shell != "zsh" and i + 2 < len(tokens) and not nxt[0].startswith("-"))
+                    )
+                    if is_math_timeout:
                         if not NUMERIC_RE.fullmatch(nxt[0]):
                             return True
                         step = 2
@@ -2063,35 +2069,46 @@ def _is_blocked_read_math(tokens):
     return False
 
 
-def _is_blocked_test_math(exe, tokens):
-    """Reject non-integer or dynamic operands to `test -t` / `[ -t ... ]` (zsh evaluates `-t` via matheval())."""
+INT_TEST_OPS = {"-eq", "-ne", "-lt", "-le", "-gt", "-ge"}
+BINARY_TEST_OPS = {"=", "==", "!=", "<", ">", *INT_TEST_OPS, "-ef", "-nt", "-ot"}
+UNARY_TEST_OPS = {
+    "-b", "-c", "-d", "-e", "-f", "-g", "-G", "-h", "-k", "-L",
+    "-n", "-N", "-O", "-p", "-r", "-s", "-S", "-u", "-v", "-w", "-x", "-z", "-R",
+}
+
+
+def _is_blocked_test_math(exe, tokens, shell=None):
+    """Reject zsh `test -t` non-integer operands and ksh/non-integer `-eq`/`-lt`/etc. arithmetic operands."""
     args = tokens[1:-1] if exe == "[" and len(tokens) > 1 and tokens[-1][0] == "]" else tokens[1:]
-    unary_ops = {
-        "-b", "-c", "-d", "-e", "-f", "-g", "-G", "-h", "-k", "-L",
-        "-n", "-N", "-O", "-p", "-r", "-s", "-S", "-u", "-v", "-w", "-x", "-z", "-R",
-    }
-    binary_ops = {"=", "==", "!=", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-ef", "-nt", "-ot"}
     i = 0
     while i < len(args):
+        # Check binary comparisons before unary `-t` so `[ -t = "$x" ]` treats `-t` as a string LHS operand.
+        if i + 2 < len(args) and args[i + 1][0] in BINARY_TEST_OPS:
+            op = args[i + 1][0]
+            if op in INT_TEST_OPS:
+                for operand in (args[i], args[i + 2]):
+                    if _is_control_expansion(operand):
+                        if shell == "ksh" and operand[2] not in {"$?", '"$?"', "$#", '"$#"'}:
+                            return True
+                    elif not SAFE_INT_RE.fullmatch(operand[0]):
+                        return True
+            i += 3
+            continue
         word = args[i][0]
         if word == "-t" and i + 1 < len(args):
-            if not (i + 2 < len(args) and args[i + 2][0] in binary_ops):
-                op = args[i + 1]
-                if _is_control_expansion(op) or not SAFE_INT_RE.fullmatch(op[0]):
-                    return True
+            op = args[i + 1]
+            if _is_control_expansion(op) or not SAFE_INT_RE.fullmatch(op[0]):
+                return True
             i += 2
             continue
-        if word in unary_ops or word in binary_ops:
+        if word in UNARY_TEST_OPS:
             i += 2
-            continue
-        if i + 1 < len(args) and args[i + 1][0] in binary_ops:
-            i += 3
             continue
         i += 1
     return False
 
 
-def _is_blocked_shell_builtin(exe, tokens):
+def _is_blocked_shell_builtin(exe, tokens, shell=None):
     if exe in BLOCKED_SHELL_BUILTINS:
         return True
     if exe == "trap" and len(tokens) > 1:
@@ -2102,9 +2119,9 @@ def _is_blocked_shell_builtin(exe, tokens):
         return True
     if exe in {"print", "printf"} and _is_blocked_print_or_printf(exe, tokens):
         return True
-    if exe == "read" and _is_blocked_read_math(tokens):
+    if exe == "read" and _is_blocked_read_math(tokens, shell=shell):
         return True
-    if exe in {"test", "["} and _is_blocked_test_math(exe, tokens):
+    if exe in {"test", "["} and _is_blocked_test_math(exe, tokens, shell=shell):
         return True
     if exe in {"exit", "return", "shift", "break", "continue"} and _is_blocked_numeric_builtin(tokens):
         return True
@@ -2123,7 +2140,7 @@ def _is_blocked_shell_builtin(exe, tokens):
     )
 
 
-def _expand_parsed_command(raw_tokens, depth, prefix_env=(), script_env=None):
+def _expand_parsed_command(raw_tokens, depth, prefix_env=(), script_env=None, shell=None):
     if depth > 8:
         raise PolicyError("Shell nesting exceeds the supported limit")
     tokens, changed_dir, wrapper_env = _unwrap_wrappers(raw_tokens)
@@ -2136,13 +2153,13 @@ def _expand_parsed_command(raw_tokens, depth, prefix_env=(), script_env=None):
         or tokens[0][2].startswith("=")
         or "$" in tokens[0][0]
         or "`" in tokens[0][0]
-        or _is_blocked_shell_builtin(exe, tokens)
+        or _is_blocked_shell_builtin(exe, tokens, shell=shell)
     ):
         raise PolicyError("Dynamic shell execution cannot be checked; use a literal command")
     if script_env is not None:
         _collect_script_env(tokens, script_env)
     _validate_dynamic_control_tokens(tokens)
-    nested, nested_exports_env, nested_changed_dir = _expand_nested_commands(tokens, depth)
+    nested, nested_exports_env, nested_changed_dir = _expand_nested_commands(tokens, depth, shell=shell)
     changed_dir |= nested_changed_dir
     if nested_exports_env:
         env_names.add(ENV_EXEC_WILDCARD)
@@ -2160,11 +2177,114 @@ def _record_assigned_var(tok, script_env, context="shell builtin"):
     script_env.add(lhs.split("[", 1)[0])
 
 
+def _find_matching_paren(raw, open_idx):
+    """Return index of `)` closing `$(` at `open_idx`, respecting quotes, `$'...'`, backticks, and `#` comments."""
+    depth = 1
+    in_single = False
+    in_double = False
+    in_backtick = False
+    at_word_start = True
+    i = open_idx + 1
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if in_single:
+            if ch == "'":
+                in_single = False
+            i += 1
+            at_word_start = False
+            continue
+        if in_backtick:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "`":
+                in_backtick = False
+            i += 1
+            at_word_start = False
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            at_word_start = False
+            continue
+        if not in_double and ch == "#" and at_word_start:
+            nl = raw.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            at_word_start = True
+            continue
+        if not in_double and ch == "$" and i + 1 < n and raw[i + 1] == "'":
+            close = _skip_ansi_c_quote(raw, i)
+            i = close + 1 if close < n else n
+            at_word_start = False
+            continue
+        if ch == '"':
+            in_double = not in_double
+            i += 1
+            at_word_start = False
+            continue
+        if not in_double and ch == "'":
+            in_single = True
+            i += 1
+            at_word_start = False
+            continue
+        if ch == "`":
+            in_backtick = True
+            i += 1
+            at_word_start = False
+            continue
+        if not in_double:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return i
+            at_word_start = ch in " \t\n;|&()"
+        else:
+            if ch == "$" and i + 1 < n and raw[i + 1] == "(":
+                inner_end = _find_matching_paren(raw, i + 1)
+                i = inner_end + 1 if inner_end < n else n
+                continue
+            at_word_start = False
+        i += 1
+    return n
+
+
+def _find_closing_backtick(raw, open_idx):
+    """Return index of closing unescaped `` ` `` starting at `open_idx`, or len(raw)."""
+    i = open_idx + 1
+    n = len(raw)
+    while i < n:
+        if raw[i] == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if raw[i] == "`":
+            return i
+        i += 1
+    return n
+
+
+def _unescape_backtick_body(body, in_double=False):
+    """Unescape POSIX backtick escapes (`\\`, `` \\` ``, `\\$`, and `\\"` when inside double quotes)."""
+    targets = {"\\", "`", "$", '"'} if in_double else {"\\", "`", "$"}
+    out = []
+    i = 0
+    n = len(body)
+    while i < n:
+        if body[i] == "\\" and i + 1 < n and body[i + 1] in targets:
+            out.append(body[i + 1])
+            i += 2
+            continue
+        out.append(body[i])
+        i += 1
+    return "".join(out)
+
+
 def _find_matching_brace(raw, open_idx, outer_double=False):
     """Return index of the `}` closing `${` at `open_idx`, or len(raw) if unmatched.
 
     When `outer_double` is True (inside double-quoted `"${...}"`), single quotes are literal and do
-    not suppress `}` or nested expansions, while nested `"..."` inside `${...}` still quote `}`.
+    not suppress `}` or nested expansions, while nested `"..."`, `$(...)`, and `` `...` `` are respected.
     """
     depth = 1
     in_single = False
@@ -2193,9 +2313,18 @@ def _find_matching_brace(raw, open_idx, outer_double=False):
             in_single = True
             i += 1
             continue
-        if ch == "$" and i + 1 < n and raw[i + 1] == "{":
-            depth += 1
-            i += 2
+        if ch == "$" and i + 1 < n:
+            if raw[i + 1] == "(":
+                end = _find_matching_paren(raw, i + 1)
+                i = end + 1 if end < n else n
+                continue
+            if raw[i + 1] == "{":
+                depth += 1
+                i += 2
+                continue
+        if ch == "`":
+            end = _find_closing_backtick(raw, i)
+            i = end + 1 if end < n else n
             continue
         if not in_double and ch == "}":
             depth -= 1
@@ -2205,8 +2334,8 @@ def _find_matching_brace(raw, open_idx, outer_double=False):
     return n
 
 
-def _find_zsh_param_flags_end(expr):
-    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, matching zsh paired vs non-paired delimiter rules."""
+def _find_zsh_param_flags_end(expr, outer_double=False):
+    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, matching zsh paired vs non-paired and double-quote rules."""
     pairs = {"(": ")", "[": "]", "{": "}", "<": ">"}
     saw_unsafe = False
     i = 1
@@ -2225,7 +2354,8 @@ def _find_zsh_param_flags_end(expr):
                 return -1, saw_unsafe
             open_delim = expr[i]
             close_delim = pairs.get(open_delim, open_delim)
-            honors_backslash = open_delim in {"(", "[", "{"}
+            # In zsh 5.9, paired delimiters only honor backslash escapes when NOT inside double quotes.
+            honors_backslash = (not outer_double) and open_delim in {"(", "[", "{"}
             for grp in range(max_groups):
                 if grp > 0 and (i >= n or expr[i] != open_delim):
                     break
@@ -2244,7 +2374,7 @@ def _find_zsh_param_flags_end(expr):
                     j = expr.find(close_delim, i)
                     if j == -1:
                         j = n
-                    elif open_delim == "<" and j > arg_start and expr[j - 1] == "\\":
+                    elif open_delim in pairs and j > arg_start and expr[j - 1] == "\\":
                         saw_unsafe = True
                 if j >= n:
                     return -1, saw_unsafe
@@ -2269,11 +2399,11 @@ def _validate_param_subscript_chain(rest):
     return rest
 
 
-def _record_param_expr_assignment(expr, target_env):
+def _record_param_expr_assignment(expr, target_env, outer_double=False):
     """Allowlist safe `${...}` shapes: reject eval/indirect/glob flags, nested/quoted forms, and dynamic subscripts/slices."""
     body = expr
     if expr.startswith("("):
-        flag_end, saw_unsafe = _find_zsh_param_flags_end(expr)
+        flag_end, saw_unsafe = _find_zsh_param_flags_end(expr, outer_double=outer_double)
         if saw_unsafe:
             raise PolicyError("Zsh parameter evaluation flags (e/%/#/~/P/math) cannot be checked safely")
         if flag_end == -1:
@@ -2342,9 +2472,9 @@ def _check_unbraced_dollar(raw, start_idx):
     return 1 if raw[start_idx] == "$" else 0
 
 
-def _collect_param_assignments(raw, target_env, outer_double=False):
-    """Inspect every `${...}` and unbraced `$...` outside single quotes for eval/glob flags, subscripts/slices, and assignments."""
-    if "$" not in raw:
+def _collect_param_assignments(raw, target_env, nested_scripts, outer_double=False):
+    """Inspect every `${...}`, `$...`, and nested `$(...)`/`` `...` ``/`$((...))` outside single quotes."""
+    if "$" not in raw and "`" not in raw:
         return
     in_single = False
     in_double = False
@@ -2375,17 +2505,35 @@ def _collect_param_assignments(raw, target_env, outer_double=False):
             i += 1
             continue
         if ch == "$" and i + 1 < n:
+            if raw[i + 1 : i + 3] == "((":
+                raise PolicyError("Arithmetic expansion inside parameter expansion cannot be checked safely")
+            if raw[i + 1] == "[":
+                raise PolicyError("Arithmetic substitution inside parameter expansion cannot be checked safely")
+            if raw[i + 1] == "(":
+                end = _find_matching_paren(raw, i + 1)
+                if end >= n:
+                    raise PolicyError("Unterminated command substitution inside parameter expansion")
+                nested_scripts.append(raw[i + 2 : end])
+                i = end + 1
+                continue
             if raw[i + 1] == "{":
                 effective_double = outer_double or in_double
                 close = _find_matching_brace(raw, i + 1, outer_double=effective_double)
                 if close >= n:
                     raise PolicyError("Unterminated parameter expansion")
                 inner = raw[i + 2 : close]
-                _record_param_expr_assignment(inner, target_env)
-                _collect_param_assignments(inner, target_env, outer_double=effective_double)
+                _record_param_expr_assignment(inner, target_env, outer_double=effective_double)
+                _collect_param_assignments(inner, target_env, nested_scripts, outer_double=effective_double)
                 i = close + 1
                 continue
             i += _check_unbraced_dollar(raw, i + 1)
+        elif ch == "`":
+            end = _find_closing_backtick(raw, i)
+            if end >= n:
+                raise PolicyError("Unterminated backtick substitution inside parameter expansion")
+            nested_scripts.append(_unescape_backtick_body(raw[i + 1 : end], in_double=outer_double or in_double))
+            i = end + 1
+            continue
         i += 1
 
 
@@ -2580,16 +2728,21 @@ def _collect_script_env(tokens, script_env):
             script_env.add(tok[0].split("[", 1)[0])
 
 
-def commands(text, depth=0):
+def commands(text, depth=0, shell=None):
     if depth > 8:
         raise PolicyError("Shell nesting exceeds the supported limit")
     text, nodes = parse_shell(text)
     raw = []
     standalone_env = set()
+    nested_scripts = []
 
     def visit(node):
         if node.kind == "word":
-            _collect_param_assignments(_strip_line_continuations(_mask_command_substitutions(text, node)), standalone_env)
+            _collect_param_assignments(
+                _strip_line_continuations(_mask_command_substitutions(text, node)),
+                standalone_env,
+                nested_scripts,
+            )
         elif node.kind == "for":
             for part in node.parts:
                 if part.kind == "word":
@@ -2605,7 +2758,7 @@ def commands(text, depth=0):
                     tokens.append(_decode_token(text[part.pos[0] : part.pos[1]], part))
                 elif part.kind == "assignment":
                     masked_assign = _strip_line_continuations(_mask_command_substitutions(text, part))
-                    _collect_param_assignments(masked_assign, standalone_env)
+                    _collect_param_assignments(masked_assign, standalone_env, nested_scripts)
                     assign = _strip_line_continuations(text[part.pos[0] : part.pos[1]])
                     var_name, rhs_raw = assign.split("=", 1)
                     var_name = var_name.rstrip("+")
@@ -2625,7 +2778,9 @@ def commands(text, depth=0):
     expanded = []
     script_env = set()
     for raw_tokens, prefix_env in raw:
-        expanded.extend(_expand_parsed_command(raw_tokens, depth, prefix_env, script_env))
+        expanded.extend(_expand_parsed_command(raw_tokens, depth, prefix_env, script_env, shell=shell))
+    for script in nested_scripts:
+        expanded.extend(commands(script, depth + 1, shell=shell))
     if standalone_env or script_env:
         _check_env_overrides(expanded, standalone_env | script_env)
     return expanded
