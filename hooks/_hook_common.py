@@ -1717,28 +1717,58 @@ def _unescape_backtick_body(body, in_double=False):
     return "".join(out)
 
 
-def _extract_backtick_scripts(body_text, in_double=False):
-    """Extract backtick command substitutions from raw text segments tree-sitter-bash leaves unparsed."""
+def _extract_raw_substitutions(chunk_bytes, in_double=False, respect_single=False, extract_dollar=True):
+    """Extract backtick and `$(...)` command substitutions from raw byte spans tree-sitter-bash leaves opaque."""
     scripts = []
     i = 0
-    n = len(body_text)
+    n = len(chunk_bytes)
+    in_nested_double = False
     while i < n:
-        if body_text[i] == "\\" and i + 1 < n:
+        b = chunk_bytes[i]
+        if b == 92 and i + 1 < n:  # backslash escape
             i += 2
             continue
-        if body_text[i] == "`":
+        if respect_single and b == 34:  # double quote inside pattern text
+            in_nested_double = not in_nested_double
+            i += 1
+            continue
+        if respect_single and not in_nested_double and b == 39:  # single quote
+            close_q = chunk_bytes.find(b"'", i + 1)
+            i = (close_q + 1) if close_q != -1 else (i + 1)
+            continue
+        if b == 96:  # backtick
             j = i + 1
             while j < n:
-                if body_text[j] == "\\" and j + 1 < n:
+                if chunk_bytes[j] == 92 and j + 1 < n:
                     j += 2
                     continue
-                if body_text[j] == "`":
-                    scripts.append(_unescape_backtick_body(body_text[i + 1 : j], in_double=in_double))
+                if chunk_bytes[j] == 96:
+                    body = chunk_bytes[i + 1 : j].decode("utf-8", errors="surrogateescape")
+                    scripts.append(_unescape_backtick_body(body, in_double=in_double or in_nested_double))
                     i = j + 1
                     break
                 j += 1
             else:
                 raise PolicyError("Unterminated backtick substitution")
+            continue
+        if extract_dollar and chunk_bytes[i : i + 2] == b"$(":
+            probe = b": " + chunk_bytes[i:]
+            tree = _BASH_PARSER.parse(probe)
+            matched = None
+            stack = [tree.root_node]
+            while stack:
+                nd = stack.pop()
+                if nd.start_byte == 2 and nd.type in {"command_substitution", "arithmetic_expansion"}:
+                    matched = nd
+                    break
+                stack.extend(reversed(nd.children))
+            if matched is not None and matched.type == "arithmetic_expansion" and not matched.has_error:
+                i += 3
+                continue
+            if matched is None or matched.type != "command_substitution" or matched.has_error or probe[matched.end_byte - 1 : matched.end_byte] != b")":
+                raise PolicyError("Unterminated or malformed command substitution")
+            scripts.append(probe[4 : matched.end_byte - 1].decode("utf-8", errors="surrogateescape"))
+            i += matched.end_byte - 2
             continue
         i += 1
     return scripts
@@ -1862,10 +1892,10 @@ def commands(text, depth=0):
             body_node = next((c for c in node.children if c.type == "heredoc_body"), None)
             if body_node is not None:
                 content_nodes = [c for c in body_node.children if c.type == "heredoc_content"]
-                chunks = [_node_text(c, source) for c in content_nodes] if content_nodes else [_node_text(body_node, source)]
+                chunks = [_node_bytes(c, source) for c in content_nodes] if content_nodes else [_node_bytes(body_node, source)]
                 for chunk in chunks:
-                    if "`" in chunk:
-                        nested_scripts.extend(_extract_backtick_scripts(chunk, in_double=False))
+                    if b"`" in chunk:
+                        nested_scripts.extend(_extract_raw_substitutions(chunk, in_double=False, respect_single=False, extract_dollar=False))
         elif kind == "expansion":
             in_double = _is_inside_double_quotes(node)
             stack = list(reversed(node.children))
@@ -1875,15 +1905,14 @@ def commands(text, depth=0):
                 if c_kind in {"expansion", "command_substitution", "process_substitution", "heredoc_redirect", "string"}:
                     continue
                 if c_kind in {"word", "regex"}:
-                    chunk = _node_text(child, source)
-                    if "`" in chunk:
-                        nested_scripts.extend(_extract_backtick_scripts(chunk, in_double=in_double))
+                    chunk = _node_bytes(child, source)
+                    if b"`" in chunk or b"$(" in chunk:
+                        nested_scripts.extend(_extract_raw_substitutions(chunk, in_double=in_double, respect_single=True, extract_dollar=True))
                 elif in_double and c_kind == "raw_string":
                     # Inside `"${...}"`, single quotes are literal characters and do not suppress `$()` or `` ` ``.
-                    inner = _node_text(child, source)[1:-1]
-                    if "$(" in inner or "`" in inner:
-                        escaped = re.sub(r'(?<!\\)((?:\\\\)*)"', r'\1\\"', inner)
-                        nested_scripts.append(f': "{escaped}"')
+                    inner = _node_bytes(child, source)[1:-1]
+                    if b"$(" in inner or b"`" in inner:
+                        nested_scripts.extend(_extract_raw_substitutions(inner, in_double=True, respect_single=False, extract_dollar=True))
                 elif child.children:
                     stack.extend(reversed(child.children))
         elif kind == "command":
