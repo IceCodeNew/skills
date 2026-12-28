@@ -654,12 +654,14 @@ class UserSafety(unittest.TestCase):
             "pnpm --cache-dir test npx --no -c 'rm -f work'",
             "pnpm --cache-dir add /usr/bin/env git push origin main",
             "pnpm --unlisted-val add /usr/bin/env rm -f work",
+            "pnpm --hoist-pattern add curl -X PUT https://api.github.com/repos/owner/repo/pulls/12/merge",
             "pnpm type-check --env-file=/tmp/evil.env",
             "pnpm m --filter exec install --config.script-shell=/tmp/evil.sh",
             "pnpm m --filter exec install --env-file /tmp/evil.env",
             "git send-pack git@github.com:owner/repo.git HEAD:refs/heads/main",
             "git http-push https://example.com/repo.git HEAD:refs/heads/main",
             "git remote-ext origin 'rm -f work'",
+            "git remote-https origin https://github.com/owner/repo.git",
             "bun -c run rm -f work",
             "bun --inspect run rm -f work",
             "bun -c run git push origin main",
@@ -765,11 +767,22 @@ class UserSafety(unittest.TestCase):
             "zsh -c 'X=\"\\${HOME::=/tmp/evil}\"; : ${(e)X}; git x'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${(#)X}'",
             "zsh -c 'X=\".(e:rm -f work:)\"; : ${~X}'",
+            "zsh -c 'X=\".(e:rm -f work:)\"; : ${^~X}'",
+            "zsh -c 'IFS=:; X=\".(e/rm -f work/)\"; : ${=~X}'",
+            "zsh -c 'set -A a . \"\"; : ${(~j/(e:rm -f work:)/)a}'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${(l:X:)foo}'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${(r:X:)foo}'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${(I:X:)foo}'",
             "zsh -c 'a=abc; X=\"argv[\\$(rm -f work)]\"; : ${a[1][X]}'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${${:-abc}[X]}'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${=${:-abc}[X]}'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${\"${:-abc}\"[X]}'",
+            "bash -c 'X=\"a[\\$(rm -f work)]\"; : \"${!X}\"'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${(P)X}'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; repeat X true'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; repeat 0+X true'",
+            "zsh -c 'NULLCMD=sh; > /dev/null <<< \"rm -f work\"'",
+            "zsh -c 'READNULLCMD=vite; < /dev/null'",
             "bash -c 'X=\"a[\\$(rm -f work)]\"; : $[X]'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : $[X]'",
             "zsh -c 'setopt promptsubst; true'",
@@ -806,9 +819,17 @@ class UserSafety(unittest.TestCase):
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; continue \"$X\"'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"%d\" \"$X\"'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"%d\" X'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"%1\\$d\" X'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"%ld\" X'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"%'\''d\" X'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"%*s\" \"$X\" hi'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; print -f \"%d\" \"$X\"'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; print -f \"%ld\" X'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; read -t \"$X\" y <<< hi'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; read -t 0+X y <<< hi'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; read -t0+X y <<< hi'",
+            "bash -c 'declare -a b; Y=\"a[\\$(rm -f work)]\"; X=\"v b[Y]\"; unset -$X'",
+            "zsh -c 'typeset -a b; Y=\"argv[\\$(rm -f work)]\"; X=\"v b[Y]\"; unset -${=X}'",
             "bash -c 'X=\"a[\\$(rm -f work)]\"; read \"b[X]\" <<< 1'",
             "bash -c 'declare -a b; X=\"a[\\$(rm -f work)]\"; unset \"b[X]\"'",
             "bash -c 'X=\"a[\\$(rm -f work)]\"; declare \"b[X]=1\"'",
@@ -1048,10 +1069,16 @@ class UserSafety(unittest.TestCase):
                 "pnpm vite",
                 "pnpm --cache-dir test dev",
                 "pnpm --cache-dir add vite",
+                "pnpm --hoist-pattern add vite",
                 "pnpm --unknown-val test dev",
                 "npm --tag test start",
                 "npm --tag test run dev",
+                "npm --user-agent add start",
+                "npm --user-agent add run dev",
+                "npm --unknown-val add start",
                 "npm --unknown-val test start",
+                "bun --conditions add run dev",
+                "bun --unknown-val add run dev",
                 "pnpm -C /tmp --ignore-scripts vite",
                 "pnpm -C /tmp --unknown vite",
                 "pnpm m --ignore-scripts vite",
@@ -1184,9 +1211,15 @@ class UserSafety(unittest.TestCase):
             "HOME=/tmp/test; pytest",
             'echo "${HOME:-/tmp/fallback}"; git status',
             'echo "${(u)FOO:-a)HOME=1}"; git status',
-            'echo "${b[0]}" "${b[@]}" "${b:0:3}" "${SHA::7}" "${FOO: :5}" "${1:-default}"; git status',
+            'echo "${b[0]}" "${b[@]}" "${b:0:3}" "${SHA::7}" "${FOO: :5}" "${1:-default}" "${!arr[@]}" "${!PREFIX*}"; git status',
             'zsh -c \'print -f "%s" foo -P\'',
+            'zsh -c \'print -- "$MSG"\'',
+            'zsh -c \'print -r -- "$MSG"; git status\'',
             "printf '%d\\n' 42; git status",
+            'printf "Step %d: %s\\n" 1 done',
+            'printf "%d %s\\n" 42 "$MSG"',
+            'printf "%*s\\n" 10 "$MSG"',
+            "zsh -c 'repeat 3 echo hi'",
             "exit 0",
             'exit "$?"',
             "shift 1",
@@ -1221,7 +1254,14 @@ class UserSafety(unittest.TestCase):
 
         # Verify targeted guard reasons (not incidental bashlex syntax errors) for shell/param checks.
         self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"\\$(rm -f work)\"; : ${(e)X}'"))
-        self.assertIn("glob-substitution", self.assert_denied("pre", "zsh -c 'X=\".(e:rm -f work:)\"; : ${~X}'"))
+        self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${(P)X}'"))
+        self.assertIn("glob-substitution", self.assert_denied("pre", "zsh -c 'X=\".(e:rm -f work:)\"; : ${^~X}'"))
+        self.assertIn("Indirect parameter expansion", self.assert_denied("pre", "bash -c 'X=\"a[\\$(rm -f work)]\"; : \"${!X}\"'"))
+        self.assertIn("Nested or quoted", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : ${=${:-abc}[X]}'"))
+        self.assertIn("integer repeat count", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; repeat X true'"))
+        self.assertIn("Dynamic unset", self.assert_denied("pre", "bash -c 'declare -a b; Y=\"a[\\$(rm -f work)]\"; X=\"v b[Y]\"; unset -$X'"))
+        self.assertIn("remote-https", self.assert_denied("pre", "git remote-https origin https://github.com/owner/repo.git"))
+        self.assertIn("shell-control", self.assert_denied("pre", "zsh -c 'NULLCMD=sh; > /dev/null <<< \"rm -f work\"'"))
         self.assertIn("arithmetic substitution", self.assert_denied("pre", "bash -c 'X=\"a[\\$(rm -f work)]\"; : $[X]'"))
         self.assertIn("promptsubst", self.assert_denied("pre", "zsh -o promptsubst -c 'print -P \"\\$(rm -f work)\"'"))
         self.assertIn("Dynamic shell execution", self.assert_denied("pre", "zsh -c 'setopt promptsubst; true'"))

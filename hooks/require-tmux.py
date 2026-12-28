@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 from _hook_common import (
+    DIRECT_DEV_SERVERS,
     NPX_RUNNERS,
     PKG_BOOL_FLAGS_BY_RUNNER,
     PKG_EXEC_SUBCOMMANDS,
@@ -100,6 +101,12 @@ def _is_pkg_run_dev_server(exe, args):
     return bool(index < len(args) and args[index] in DEV_ACTIONS)
 
 
+_PNPM_POS_GT0_DEV_TARGETS = {
+    "run", "exec", "dlx", "recursive", "multi", "m", "with", "dev", "start",
+    *DIRECT_DEV_SERVERS, "uvicorn", "http-server",
+}
+
+
 def _is_pnpm_dev_server(args):
     cands = pnpm_candidate_subcommands(args, 0, is_word_tuple=False)
     if len(cands) == 1 and args[cands[0]] in PKG_NON_DEV_SUBCOMMANDS:
@@ -109,7 +116,7 @@ def _is_pnpm_dev_server(args):
         rest = args[cand_idx:]
         if not rest:
             continue
-        if pos > 0 and first_is_install and rest[0] not in {"run", "exec", "dlx", "recursive", "multi", "m", "with", "dev", "start"}:
+        if pos > 0 and first_is_install and rest[0] not in _PNPM_POS_GT0_DEV_TARGETS:
             continue
         if rest[0] in {"recursive", "multi", "m"} and _is_pnpm_dev_server(rest[1:]):
             return True
@@ -145,7 +152,7 @@ def _is_pkg_dev_server(exe, args):
             index += step
             continue
         # Unknown leading flag: check any exec/run subcommand or top-level dev action,
-        # stopping early only on package-install subcommands (so `--unknown-val test start` still catches `start`).
+        # without short-circuiting on `tail[0]` when `tail[1]` could be a subcommand consumed after an unknown value flag.
         tail = args[index + 1 :]
         for pos, tok in enumerate(tail):
             if tok == "--":
@@ -158,7 +165,11 @@ def _is_pkg_dev_server(exe, args):
                 if tok in top_actions:
                     return True
                 if tok in PKG_INSTALL_SUBCOMMANDS:
-                    return False
+                    if pos > 0:
+                        return False
+                    nxt = tail[1] if len(tail) > 1 else None
+                    if nxt not in (PKG_RUN_SUBCOMMANDS | PKG_EXEC_SUBCOMMANDS | (top_actions - {"serve"})):
+                        return False
         return False
     rest = args[index:]
     if not rest:

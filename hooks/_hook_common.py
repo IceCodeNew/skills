@@ -112,19 +112,24 @@ PKG_VALUE_FLAGS_BY_RUNNER = {
         "--omit", "--include", "--tag", "--access", "--otp", "--scope",
         "--ca", "--cafile", "--proxy", "--https-proxy", "--noproxy", "--location",
         "--os", "--cpu", "--libc", "--audit-level", "--depth", "--install-strategy",
-        "--before", "--min-release-age",
+        "--before", "--min-release-age", "--user-agent", "--fetch-retries",
+        "--fetch-retry-factor", "--fetch-retry-mintimeout", "--fetch-retry-maxtimeout",
+        "--fetch-timeout", "--maxsockets",
     },
     "npx": {
         "--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel",
         "--omit", "--include", "--tag", "--access", "--otp", "--scope",
         "--ca", "--cafile", "--proxy", "--https-proxy", "--noproxy", "--location",
         "--os", "--cpu", "--libc", "--audit-level", "--depth", "--install-strategy",
-        "--before", "--min-release-age", "-p", "--package", "-c", "--call",
+        "--before", "--min-release-age", "--user-agent", "--fetch-retries",
+        "--fetch-retry-factor", "--fetch-retry-mintimeout", "--fetch-retry-maxtimeout",
+        "--fetch-timeout", "--maxsockets", "-p", "--package", "-c", "--call",
     },
     "pnpm": {
         "--dir", "-C", "--filter", "-F", "--filter-prod", "--reporter", "--loglevel",
         "--config", "--env-file", "--store-dir", "--state-dir", "--cache-dir",
         "--modules-dir", "--virtual-store-dir", "--lockfile-dir", "--global-dir", "--global-bin-dir",
+        "--hoist-pattern", "--public-hoist-pattern",
         "--registry", "--https-proxy", "--http-proxy", "--no-proxy", "--workspace-packages",
         "--test-pattern", "--changed-files-ignore-pattern", "--workspace-concurrency",
     },
@@ -132,6 +137,7 @@ PKG_VALUE_FLAGS_BY_RUNNER = {
         "--dir", "-C", "--filter", "-F", "--filter-prod", "--reporter", "--loglevel",
         "--config", "--env-file", "--store-dir", "--state-dir", "--cache-dir",
         "--modules-dir", "--virtual-store-dir", "--lockfile-dir", "--global-dir", "--global-bin-dir",
+        "--hoist-pattern", "--public-hoist-pattern",
         "--registry", "--https-proxy", "--http-proxy", "--no-proxy", "--workspace-packages",
         "--test-pattern", "--changed-files-ignore-pattern", "--workspace-concurrency", "--package",
     },
@@ -141,6 +147,9 @@ PKG_VALUE_FLAGS_BY_RUNNER = {
         "--cwd", "--env-file", "-r", "--preload", "--require", "--import",
         "--elide-lines", "-F", "--filter", "--shell", "--watch-kill-signal",
         "--cpu-prof-name", "--cpu-prof-dir", "--cpu-prof-interval",
+        "--conditions", "--tsconfig-override", "--define", "--loader",
+        "--jsx-factory", "--jsx-fragment", "--jsx-import-source", "--jsx-runtime",
+        "--main-fields", "--extension-order", "--port", "--origin",
     },
     "bunx": {"--cwd", "--env-file", "-p", "--package", "--registry", "--ca", "--cafile", "--minimum-release-age"},
     "yarn": {"--cwd"},
@@ -763,7 +772,7 @@ GIT_DANGEROUS_ENV_EXACT = {
 GH_EXEC_ENV = {"GH_CONFIG_DIR", "HOME", "XDG_CONFIG_HOME"}
 SHELL_ALWAYS_DANGEROUS_ENV = {
     "SHELLOPTS", "BASHOPTS", "BASH_ENV", "ZDOTDIR", "BASH_EXECUTION_STRING", "BASH_LOADABLES_PATH",
-    "PS4", "PROMPT_COMMAND",
+    "PS1", "PS2", "PS3", "PS4", "PROMPT", "RPROMPT", "PROMPT_COMMAND", "NULLCMD", "READNULLCMD",
 }
 SHELL_TARGET_DANGEROUS_ENV = {"ENV", "FPATH", "fpath", "CDPATH", "cdpath", "HOME", "XDG_CONFIG_HOME"}
 PKG_DANGEROUS_CONFIG_SUFFIXES = {"call", *PKG_DANGEROUS_CLI_OPTIONS}
@@ -786,13 +795,19 @@ GIT_SAFE_CONFIG_PREFIXES = (
     "rebase.", "rerere.", "format.", "column.",
 )
 SIMPLE_BRACED_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
-PARAM_VAR_PREFIX_RE = re.compile(r"^[=^+#!]*([A-Za-z_][A-Za-z0-9_]*|\d+|@|\*)(?:\[([^\]]*)\])?(.*)$", re.DOTALL)
+SAFE_ZSH_PARAM_FLAGS = set("aAbcCDfFgijKlLnoOqQrRstuvVwWzZ@0_I")
+PARAM_VAR_PREFIX_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*|\d+|@|\*)(?:\[([^\]]*)\])?(.*)$", re.DOTALL)
 PARAM_ASSIGN_OP_RE = re.compile(r"^(?:::=|:=|=)")
 SAFE_SUBSCRIPT_RE = re.compile(r"^(?:@|\*|[+-]?\d+)$")
 SAFE_INT_RE = re.compile(r"^[+-]?\d+$")
 SAFE_SLICE_RE = re.compile(r"^:[ \t]*(?:[+-]?\d+(?::[ \t]*[+-]?\d+)?|:[ \t]*[+-]?\d+)$")
 SAFE_VAR_TARGET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[+-]?\d+\])?$")
-PRINTF_MATH_SPEC_RE = re.compile(r"(?<!%)(?:%%)*%(?:[-+ #0])*(?:\*(?:\.(?:\d+|\*))?|(?:\d+)?\.\*|(?:\d+)?(?:\.\d+)?[diouxXfFeEgGaA])")
+PRINTF_SPEC_RE = re.compile(
+    r"%(?:(?P<pos>\d+)\$)?(?P<flags>[-+ #0']*)"
+    r"(?P<width>\*(?:\d+\$)?|\d+)?"
+    r"(?:\.(?P<prec>\*(?:\d+\$)?|\d+))?"
+    r"(?P<len>hh|ll|[hlLjtz])?(?P<conv>[diouxXfFeEgGaAcsbqn%])"
+)
 NUMERIC_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
 
 
@@ -983,6 +998,8 @@ def _consume_wrapper_options(wrapper, tokens):
     if wrapper in {"timeout", "repeat"} and tokens:
         if _is_control_expansion(tokens[0]):
             raise PolicyError(f"Use a literal {wrapper} count")
+        if wrapper == "repeat" and not tokens[0][0].isdigit():
+            raise PolicyError("Use a literal non-negative integer repeat count")
         tokens.pop(0)
     return tokens, changed_dir, False, xargs_replace, env_names
 
@@ -1311,7 +1328,7 @@ def _validate_git_tokens(tokens):
     sub_idx = _skip_cli_options(tokens, 1, GIT_GLOBAL_VALUE_OPTS, "git", on_git_opt)
     if sub_idx < len(tokens):
         sub = tokens[sub_idx][0]
-        if sub in {"send-pack", "http-push", "remote-ext"}:
+        if sub in {"send-pack", "http-push"} or sub.startswith("remote-"):
             raise PolicyError(f"Use explicit git push/fetch instead of git {sub}")
         if sub == "subtree":
             _skip_cli_options(tokens, sub_idx + 1, GIT_SUBTREE_VALUE_OPTS, "git subtree")
@@ -1534,7 +1551,7 @@ def _expand_pkg_exec_tail(runner, sub, tokens, start_idx, depth, initial_shell_m
 
 _PNPM_ALWAYS_EXPAND_NAMES = {
     "exec", "dlx", "recursive", "multi", "m", "with", "rm", "git", "gh", "find", "corepack",
-    *POSIX_SHELLS, "fish", *WRAPPERS, *PKG_RUNNERS, *NPX_RUNNERS,
+    "curl", "wget", *POSIX_SHELLS, "fish", *WRAPPERS, *PKG_RUNNERS, *NPX_RUNNERS,
 }
 
 
@@ -1741,15 +1758,67 @@ def _is_blocked_numeric_builtin(tokens):
     return False
 
 
+def _is_non_numeric_arg(tok):
+    return _is_control_expansion(tok) or not NUMERIC_RE.fullmatch(tok[0])
+
+
+def _printf_math_args_unsafe(fmt, arg_tokens):
+    """Return True if any numeric conversion or `*` width/precision slot binds to a non-literal/non-numeric argument."""
+    if "%" not in fmt or not arg_tokens:
+        return False
+    seq_slots = []
+    pos_numeric = set()
+    used_pos = False
+    used_seq = False
+    cursor = 0
+    while True:
+        pct = fmt.find("%", cursor)
+        if pct == -1:
+            break
+        match = PRINTF_SPEC_RE.match(fmt, pct)
+        if not match:
+            return any(_is_non_numeric_arg(a) for a in arg_tokens)
+        cursor = match.end()
+        conv = match.group("conv")
+        if conv == "%":
+            continue
+        for star_part in (match.group("width"), match.group("prec")):
+            if star_part and star_part.startswith("*"):
+                if "$" in star_part:
+                    used_pos = True
+                    pos_numeric.add(int(star_part[1:-1]) - 1)
+                else:
+                    used_seq = True
+                    seq_slots.append(True)
+        is_num = conv in "diouxXfFeEgGaA"
+        pos_str = match.group("pos")
+        if pos_str:
+            used_pos = True
+            if is_num:
+                pos_numeric.add(int(pos_str) - 1)
+        else:
+            used_seq = True
+            seq_slots.append(is_num)
+    if used_pos and used_seq:
+        return any(_is_non_numeric_arg(a) for a in arg_tokens)
+    if any(0 <= idx < len(arg_tokens) and _is_non_numeric_arg(arg_tokens[idx]) for idx in pos_numeric):
+        return True
+    if seq_slots and any(seq_slots):
+        return any(seq_slots[idx % len(seq_slots)] and _is_non_numeric_arg(arg) for idx, arg in enumerate(arg_tokens))
+    return False
+
+
 def _is_blocked_print_or_printf(exe, tokens):
     """Reject zsh `print -P`, dynamic leading flags, and numeric format specifiers with non-literal args."""
     val_chars = {"f", "u", "C", "x", "X", "v"} if exe == "print" else {"v"}
     fmt_tok = None
+    ended_opts = False
     i = 1
     while i < len(tokens) and tokens[i][0].startswith("-"):
         tok = tokens[i]
         word = tok[0]
         if word in {"--", "-"}:
+            ended_opts = True
             i += 1
             break
         if _is_control_expansion(tok):
@@ -1770,7 +1839,7 @@ def _is_blocked_print_or_printf(exe, tokens):
                     step = 2
                 break
         i += step
-    if exe == "print" and i < len(tokens) and _is_control_expansion(tokens[i]):
+    if exe == "print" and not ended_opts and i < len(tokens) and _is_control_expansion(tokens[i]):
         return True
     if exe == "printf":
         if i >= len(tokens):
@@ -1783,13 +1852,11 @@ def _is_blocked_print_or_printf(exe, tokens):
         return False
     if _is_control_expansion(fmt_tok) and arg_tokens:
         return True
-    if PRINTF_MATH_SPEC_RE.search(fmt_tok[0]):
-        return any(_is_control_expansion(a) or not NUMERIC_RE.fullmatch(a[0]) for a in arg_tokens)
-    return False
+    return _printf_math_args_unsafe(fmt_tok[0], arg_tokens)
 
 
 def _is_blocked_read_math(tokens):
-    """Reject dynamic arguments to `read -t`/`-k` which zsh evaluates in arithmetic context."""
+    """Reject dynamic or math-expression arguments to `read -t`/`-k` which zsh evaluates via matheval()."""
     i = 1
     while i < len(tokens):
         tok = tokens[i]
@@ -1806,10 +1873,16 @@ def _is_blocked_read_math(tokens):
         for pos, ch in enumerate(chars):
             rem = chars[pos + 1 :]
             if ch in {"t", "k"}:
-                if not rem and i + 1 < len(tokens):
-                    if _is_control_expansion(tokens[i + 1]):
+                if rem:
+                    if not NUMERIC_RE.fullmatch(rem):
                         return True
-                    if NUMERIC_RE.fullmatch(tokens[i + 1][0]):
+                elif i + 1 < len(tokens):
+                    nxt = tokens[i + 1]
+                    if _is_control_expansion(nxt):
+                        return True
+                    if nxt[0] and nxt[0][0] in "0123456789+-.":
+                        if not NUMERIC_RE.fullmatch(nxt[0]):
+                            return True
                         step = 2
                 break
             if ch in {"a", "A", "p", "d", "i"}:
@@ -1929,26 +2002,23 @@ def _find_matching_brace(raw, open_idx):
 
 
 def _find_zsh_param_flags_end(expr):
-    """Return (close_idx, saw_indirect_P, saw_eval_flag) for zsh `${(flags)...}`, validating math flags."""
+    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, allowing only known non-evaluating flags."""
     pairs = {"(": ")", "[": "]", "{": "}", "<": ">"}
-    saw_indirect = False
-    saw_eval = False
+    saw_unsafe = False
     i = 1
     n = len(expr)
     while i < n:
         ch = expr[i]
         if ch == ")":
-            return i, saw_indirect, saw_eval
-        if ch == "P":
-            saw_indirect = True
-        elif ch in {"e", "%", "#"}:
-            saw_eval = True
+            return i, saw_unsafe
+        if ch not in SAFE_ZSH_PARAM_FLAGS:
+            saw_unsafe = True
         if ch in {"g", "j", "s", "Z", "_", "I", "l", "r"}:
             max_groups = 3 if ch in {"l", "r"} else 1
             is_math_first = ch in {"l", "r", "I"}
             i += 1
             if i >= n:
-                return -1, saw_indirect, saw_eval
+                return -1, saw_unsafe
             open_delim = expr[i]
             close_delim = pairs.get(open_delim, open_delim)
             for grp in range(max_groups):
@@ -1965,19 +2035,19 @@ def _find_zsh_param_flags_end(expr):
                             depth -= 1
                         i += 1
                     if depth != 0:
-                        return -1, saw_indirect, saw_eval
+                        return -1, saw_unsafe
                     arg_body = expr[arg_start : i - 1]
                 else:
                     end = expr.find(close_delim, i)
                     if end == -1:
-                        return -1, saw_indirect, saw_eval
+                        return -1, saw_unsafe
                     arg_body = expr[arg_start:end]
                     i = end + 1
                 if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(arg_body):
-                    saw_eval = True
+                    saw_unsafe = True
             continue
         i += 1
-    return -1, saw_indirect, saw_eval
+    return -1, saw_unsafe
 
 
 def _validate_param_subscript_chain(rest):
@@ -1994,43 +2064,46 @@ def _validate_param_subscript_chain(rest):
 
 
 def _record_param_expr_assignment(expr, target_env):
-    """Inspect `${...}` for eval/glob flags, dynamic/chained subscripts/slices, and variable assignments."""
-    saw_indirect = False
+    """Allowlist safe `${...}` shapes: reject eval/indirect/glob flags, nested/quoted forms, and dynamic subscripts/slices."""
     body = expr
     if expr.startswith("("):
-        flag_end, saw_indirect, saw_eval = _find_zsh_param_flags_end(expr)
-        if saw_eval:
-            raise PolicyError("Zsh parameter evaluation flags (e/%/#/math) cannot be checked safely")
+        flag_end, saw_unsafe = _find_zsh_param_flags_end(expr)
+        if saw_unsafe:
+            raise PolicyError("Zsh parameter evaluation flags (e/%/#/~/P/math) cannot be checked safely")
         if flag_end == -1:
             raise PolicyError("Malformed parameter expansion flags")
         body = expr[flag_end + 1 :]
-    if body.startswith("~"):
+    prefix = ""
+    while body and body[0] in {"~", "=", "^", "+", "#", "!"}:
+        prefix += body[0]
+        body = body[1:]
+    if "~" in prefix:
         raise PolicyError("Zsh ~ glob-substitution expansion cannot be checked safely")
-    if body.startswith("${"):
-        inner_close = _find_matching_brace(body, 1)
-        tail = _validate_param_subscript_chain(body[inner_close + 1 :])
-        if tail.startswith(":") and not tail.startswith((":-", ":+", ":?", ":=", "::=")) and not SAFE_SLICE_RE.fullmatch(tail):
-            raise PolicyError("Dynamic parameter slice or modifier cannot be checked safely")
-        if "::=" in body or (saw_indirect and (":=" in body or "=" in body)):
-            target_env.add(ENV_EXEC_WILDCARD)
+    if not body and prefix in {"#", "!"}:
         return
+    if not prefix and body in {"?", "$", "-"}:
+        return
+    if body.startswith(("${", '"', "'")):
+        raise PolicyError("Nested or quoted parameter expansion cannot be checked safely")
     match = PARAM_VAR_PREFIX_RE.match(body)
-    if match:
-        var, subscript, rest = match.group(1), match.group(2), match.group(3)
-        if subscript is not None and not SAFE_SUBSCRIPT_RE.fullmatch(subscript):
-            raise PolicyError("Dynamic array subscript inside parameter expansion cannot be checked safely")
-        rest = _validate_param_subscript_chain(rest)
-        if PARAM_ASSIGN_OP_RE.match(rest):
-            if var[0].isalpha() or var[0] == "_":
-                target_env.add(var)
-            if saw_indirect:
-                target_env.add(ENV_EXEC_WILDCARD)
-            return
-        if rest.startswith(":") and not rest.startswith((":-", ":+", ":?", ":=", "::=")) and not SAFE_SLICE_RE.fullmatch(rest):
-            raise PolicyError("Dynamic parameter slice or modifier cannot be checked safely")
+    if not match:
+        raise PolicyError("Unsupported parameter expansion syntax cannot be checked safely")
+    var, subscript, rest = match.group(1), match.group(2), match.group(3)
+    if subscript is not None and not SAFE_SUBSCRIPT_RE.fullmatch(subscript):
+        raise PolicyError("Dynamic array subscript inside parameter expansion cannot be checked safely")
+    rest = _validate_param_subscript_chain(rest)
+    if "!" in prefix:
+        is_safe_keys = subscript in {"@", "*"} and rest == ""
+        is_safe_prefix_list = subscript is None and rest in {"@", "*"}
+        if not (is_safe_keys or is_safe_prefix_list):
+            raise PolicyError("Indirect parameter expansion ${!var} cannot be checked safely")
         return
-    if "::=" in body or (saw_indirect and (":=" in body or "=" in body)):
-        target_env.add(ENV_EXEC_WILDCARD)
+    if PARAM_ASSIGN_OP_RE.match(rest):
+        if var[0].isalpha() or var[0] == "_":
+            target_env.add(var)
+        return
+    if rest.startswith(":") and not rest.startswith((":-", ":+", ":?", ":=", "::=")) and not SAFE_SLICE_RE.fullmatch(rest):
+        raise PolicyError("Dynamic parameter slice or modifier cannot be checked safely")
 
 
 def _collect_param_assignments(raw, target_env):
@@ -2248,9 +2321,11 @@ def _collect_script_env(tokens, script_env):
         return
     if exe == "unset":
         for tok in tokens[1:]:
+            if _is_control_expansion(tok):
+                raise PolicyError("Dynamic unset option or target cannot be checked safely")
             if tok[0].startswith("-"):
                 continue
-            _validate_var_target(tok[0], _is_control_expansion(tok), "unset")
+            _validate_var_target(tok[0], False, "unset")
             script_env.add(tok[0].split("[", 1)[0])
 
 
