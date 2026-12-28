@@ -20,7 +20,7 @@ Co-author substantial documents in four stages so structure settles before prose
 
 ### 1. Local context
 
-- Offer the four stages and ask for the essentials in turn one (document type, audience, target decision, language, output path or chat-only, and template) so the user can skip stages.
+- Offer the four stages and ask for the essentials in turn one (document type, audience, target decision, explicit scope/non-goals or threat model when relevant, language, output path or chat-only, and template) so the user can skip stages.
 - Use local sources only (notes, repo code, docs, and git history). Ask the user to paste external excerpts instead of requesting SaaS connectors.
 - Offer missing image alt text because text-only readers and non-multimodal tools cannot inspect raw images; draft alt text from descriptions, local files, or attached images.
 - Ask numbered gap and trade-off questions until core facts settle.
