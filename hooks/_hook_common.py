@@ -288,14 +288,15 @@ def _check_pkg_dangerous_flag(runner, word, next_word=None):
         raise PolicyError(f"Inline {runner} option {word} is not allowed")
 
 
-def pnpm_candidate_subcommands(tokens, start_idx, is_word_tuple=True):
-    """Return ordered unique candidate subcommand indices after pnpm flags from `start_idx`.
+def pkg_candidate_subcommands(runner, tokens, start_idx, is_word_tuple=True):
+    """Return ordered unique candidate subcommand indices after package-runner flags from `start_idx`.
 
     Branches over both 0-arg and 1-arg interpretations of any unknown leading flag while memoizing
     visited indices so runtime stays linear in token count.
     """
-    value_flags = PKG_VALUE_FLAGS_BY_RUNNER["pnpm"]
-    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER["pnpm"]
+    runner = canonical_pkg_runner(runner)
+    value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(runner, set())
+    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(runner, set())
     word_of = (lambda idx: tokens[idx][0]) if is_word_tuple else (lambda idx: tokens[idx])
     found = []
     visited = set()
@@ -315,7 +316,7 @@ def pnpm_candidate_subcommands(tokens, start_idx, is_word_tuple=True):
                     found.append(i)
                 return
             next_word = word_of(i + 1) if i + 1 < len(tokens) else None
-            step, matched = step_pkg_option("pnpm", word, next_word, value_flags, bool_flags)
+            step, matched = step_pkg_option(runner, word, next_word, value_flags, bool_flags)
             if matched:
                 i += step
                 continue
@@ -326,6 +327,10 @@ def pnpm_candidate_subcommands(tokens, start_idx, is_word_tuple=True):
 
     walk(start_idx)
     return found
+
+
+def pnpm_candidate_subcommands(tokens, start_idx, is_word_tuple=True):
+    return pkg_candidate_subcommands("pnpm", tokens, start_idx, is_word_tuple=is_word_tuple)
 
 
 def pkg_exec_option_flags(runner, sub=None):
@@ -778,6 +783,7 @@ SHELL_INT_VARS = {
     "COLUMNS", "EGID", "ERRNO", "EUID", "FUNCNEST", "GID", "HISTCMD", "HISTSIZE",
     "KEYTIMEOUT", "LINENO", "LINES", "LISTMAX", "MAILCHECK", "OPTIND", "RANDOM",
     "SAVEHIST", "SECONDS", "SHLVL", "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "UID",
+    "ZLE_RPROMPT_INDENT",
 }
 SHELL_TARGET_DANGEROUS_ENV = {"ENV", "FPATH", "fpath", "CDPATH", "cdpath", "HOME", "XDG_CONFIG_HOME"}
 PKG_DANGEROUS_CONFIG_SUFFIXES = {"call", *PKG_DANGEROUS_CLI_OPTIONS}
@@ -800,9 +806,9 @@ GIT_SAFE_CONFIG_PREFIXES = (
     "rebase.", "rerere.", "format.", "column.",
 )
 SIMPLE_BRACED_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
-SAFE_ZSH_PARAM_FLAGS = set("aAbcCDfFgijkLlnoOqQrRstUuvVwWzZ@0_I")
+SAFE_ZSH_PARAM_FLAGS = set("aAbcCDfFgijkLlnoOpqQrRstUuvVwWzZ@0_I")
 PARAM_VAR_PREFIX_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*|\d+|@|\*)(?:\[([^\]]*)\])?(.*)$", re.DOTALL)
-UNBRACED_SUB_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|@|\*)(?=\[)")
+UNBRACED_SUB_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|\d+|[?$#!@*-])(?=\[)")
 PARAM_ASSIGN_OP_RE = re.compile(r"^(?:::=|:=|=)")
 SAFE_SUBSCRIPT_RE = re.compile(r"^(?:@|\*|[+-]?\d+)$")
 SAFE_INT_RE = re.compile(r"^[+-]?\d+$")
@@ -1185,7 +1191,7 @@ def _extract_posix_shell_scripts(tokens):
         raise PolicyError(f"Missing {exe} -c command string")
     if _is_control_expansion(tokens[index]):
         raise PolicyError(f"Use a literal {exe} -c command string")
-    return [tokens[index][0]], exports_env
+    return [_decode_posix_word(tokens[index][2])], exports_env
 
 
 def _is_npm_call_flag(tok):
@@ -1893,6 +1899,7 @@ def _printf_math_args_unsafe(fmt, arg_tokens):
 def _is_blocked_print_or_printf(exe, tokens):
     """Reject zsh `print -P`, dynamic leading flags, and numeric format specifiers with non-literal args."""
     val_chars = {"f", "u", "C", "x", "X", "v"} if exe == "print" else {"v"}
+    fmt_str = None
     fmt_tok = None
     ended_opts = False
     i = 1
@@ -1916,7 +1923,13 @@ def _is_blocked_print_or_printf(exe, tokens):
                 return True
             if ch in val_chars:
                 if ch == "f" and exe == "print":
-                    fmt_tok = (rem, False, rem) if rem else (tokens[i + 1] if i + 1 < len(tokens) else None)
+                    if rem:
+                        decoded = _decode_posix_word(tok[2])
+                        fmt_str = decoded[pos + 2 :]
+                        fmt_tok = None
+                    else:
+                        fmt_tok = tokens[i + 1] if i + 1 < len(tokens) else None
+                        fmt_str = None
                 if not rem:
                     step = 2
                 break
@@ -1927,14 +1940,16 @@ def _is_blocked_print_or_printf(exe, tokens):
         if i >= len(tokens):
             return False
         fmt_tok = tokens[i]
+        fmt_str = None
         arg_tokens = tokens[i + 1 :]
     else:
         arg_tokens = tokens[i:]
-    if fmt_tok is None:
-        return False
-    if _is_control_expansion(fmt_tok) and arg_tokens:
-        return True
-    fmt_str = _decode_posix_word(fmt_tok[2]) if not fmt_tok[1] else fmt_tok[0]
+    if fmt_str is None:
+        if fmt_tok is None:
+            return False
+        if _is_control_expansion(fmt_tok) and arg_tokens:
+            return True
+        fmt_str = _decode_posix_word(fmt_tok[2]) if not fmt_tok[1] else fmt_tok[0]
     return _printf_math_args_unsafe(fmt_str, arg_tokens)
 
 
@@ -2047,8 +2062,12 @@ def _record_assigned_var(tok, script_env, context="shell builtin"):
     script_env.add(lhs.split("[", 1)[0])
 
 
-def _find_matching_brace(raw, open_idx):
-    """Return index of the `}` closing `${` at `open_idx`, or len(raw) if unmatched."""
+def _find_matching_brace(raw, open_idx, outer_double=False):
+    """Return index of the `}` closing `${` at `open_idx`, or len(raw) if unmatched.
+
+    When `outer_double` is True (inside double-quoted `"${...}"`), single quotes are literal and do
+    not suppress `}` or nested expansions, while nested `"..."` inside `${...}` still quote `}`.
+    """
     depth = 1
     in_single = False
     in_double = False
@@ -2068,7 +2087,7 @@ def _find_matching_brace(raw, open_idx):
             in_double = not in_double
             i += 1
             continue
-        if not in_double and ch == "'":
+        if not outer_double and not in_double and ch == "'":
             in_single = True
             i += 1
             continue
@@ -2076,7 +2095,7 @@ def _find_matching_brace(raw, open_idx):
             depth += 1
             i += 2
             continue
-        if ch == "}":
+        if not in_double and ch == "}":
             depth -= 1
             if depth == 0:
                 return i
@@ -2085,7 +2104,7 @@ def _find_matching_brace(raw, open_idx):
 
 
 def _find_zsh_param_flags_end(expr):
-    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, matching zsh non-nesting delimiters."""
+    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, matching zsh non-nesting delimiters and `\\` escapes."""
     pairs = {"(": ")", "[": "]", "{": "}", "<": ">"}
     saw_unsafe = False
     i = 1
@@ -2108,12 +2127,20 @@ def _find_zsh_param_flags_end(expr):
                 if grp > 0 and (i >= n or expr[i] != open_delim):
                     break
                 i += 1
-                end = expr.find(close_delim, i)
-                if end == -1:
+                arg_start = i
+                j = i
+                while j < n:
+                    if expr[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if expr[j] == close_delim:
+                        break
+                    j += 1
+                if j >= n:
                     return -1, saw_unsafe
-                if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(expr[i:end]):
+                if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(expr[arg_start:j]):
                     saw_unsafe = True
-                i = end + 1
+                i = j + 1
             continue
         i += 1
     return -1, saw_unsafe
@@ -2173,14 +2200,25 @@ def _record_param_expr_assignment(expr, target_env):
             target_env.add(var)
             _validate_int_var_assignment(var, rest[assign_op.end() :], "parameter assignment")
         return
-    if rest.startswith(":") and not rest.startswith((":-", ":+", ":?", ":=", "::=")) and not SAFE_SLICE_RE.fullmatch(rest):
-        raise PolicyError("Dynamic parameter slice or modifier cannot be checked safely")
+    if not rest:
+        return
+    if rest.startswith(":"):
+        if not rest.startswith((":-", ":+", ":?", ":=", "::=")) and not SAFE_SLICE_RE.fullmatch(rest):
+            raise PolicyError("Dynamic parameter slice or modifier cannot be checked safely")
+        return
+    if rest[0] not in {"-", "+", "?", "#", "%", "/", "^", ","}:
+        raise PolicyError("Unsupported parameter expansion operator cannot be checked safely")
 
 
 def _check_unbraced_dollar(raw, start_idx):
-    """Reject unbraced zsh `$~var` / `$^~var` glob-substitution and non-integer `$var[expr]` subscripts."""
-    j = start_idx
+    """Reject unbraced zsh `$~var` / `$^~var` glob-substitution and non-integer `$var[expr]` / `$$[expr]` subscripts."""
     n = len(raw)
+    if start_idx >= n:
+        return 0
+    if raw[start_idx] in {"$", "?", "#", "-", "!", "@", "*"} and start_idx + 1 < n and raw[start_idx + 1] == "[":
+        _validate_param_subscript_chain(raw[start_idx + 1 :])
+        return 1 if raw[start_idx] == "$" else 0
+    j = start_idx
     saw_tilde = False
     while j < n and raw[j] in {"~", "=", "^", "+", "#"}:
         if raw[j] == "~":
@@ -2191,9 +2229,10 @@ def _check_unbraced_dollar(raw, start_idx):
     match = UNBRACED_SUB_RE.match(raw[j:])
     if match:
         _validate_param_subscript_chain(raw[j + match.end() :])
+    return 1 if raw[start_idx] == "$" else 0
 
 
-def _collect_param_assignments(raw, target_env):
+def _collect_param_assignments(raw, target_env, outer_double=False):
     """Inspect every `${...}` and unbraced `$...` outside single quotes for eval/glob flags, subscripts/slices, and assignments."""
     if "$" not in raw:
         return
@@ -2215,16 +2254,22 @@ def _collect_param_assignments(raw, target_env):
             in_double = not in_double
             i += 1
             continue
-        if not in_double and ch == "'":
+        if not outer_double and not in_double and ch == "'":
             in_single = True
             i += 1
             continue
         if ch == "$" and i + 1 < n:
             if raw[i + 1] == "{":
-                close = _find_matching_brace(raw, i + 1)
-                _record_param_expr_assignment(raw[i + 2 : close], target_env)
-            else:
-                _check_unbraced_dollar(raw, i + 1)
+                effective_double = outer_double or in_double
+                close = _find_matching_brace(raw, i + 1, outer_double=effective_double)
+                if close >= n:
+                    raise PolicyError("Unterminated parameter expansion")
+                inner = raw[i + 2 : close]
+                _record_param_expr_assignment(inner, target_env)
+                _collect_param_assignments(inner, target_env, outer_double=effective_double)
+                i = close + 1
+                continue
+            i += _check_unbraced_dollar(raw, i + 1)
         i += 1
 
 

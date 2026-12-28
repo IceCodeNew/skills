@@ -15,8 +15,8 @@ from _hook_common import (
     canonical_pkg_runner,
     commands,
     deny,
+    pkg_candidate_subcommands,
     pkg_exec_option_flags,
-    pnpm_candidate_subcommands,
     run,
     shell_texts,
     step_pkg_option,
@@ -108,7 +108,7 @@ _PNPM_POS_GT0_DEV_TARGETS = {
 
 
 def _is_pnpm_dev_server(args):
-    cands = pnpm_candidate_subcommands(args, 0, is_word_tuple=False)
+    cands = pkg_candidate_subcommands("pnpm", args, 0, is_word_tuple=False)
     if len(cands) == 1 and args[cands[0]] in PKG_NON_DEV_SUBCOMMANDS:
         return False
     first_is_install = bool(cands) and args[cands[0]] in PKG_INSTALL_SUBCOMMANDS
@@ -138,53 +138,22 @@ def _is_pkg_dev_server(exe, args):
     if runner == "pnpm":
         return _is_pnpm_dev_server(args)
     top_actions = DEV_ACTIONS | (NPM_RESTART_ACTIONS if runner == "npm" else set())
-    value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(runner, set())
-    bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(runner, set())
-    index = 0
-    while index < len(args) and args[index].startswith("-"):
-        flag = args[index]
-        if flag == "--":
-            index += 1
-            break
-        next_word = args[index + 1] if index + 1 < len(args) else None
-        step, matched = step_pkg_option(runner, flag, next_word, value_flags, bool_flags)
-        if matched:
-            index += step
+    cands = pkg_candidate_subcommands(runner, args, 0, is_word_tuple=False)
+    if len(cands) == 1 and args[cands[0]] in PKG_NON_DEV_SUBCOMMANDS:
+        return False
+    first_is_install = bool(cands) and args[cands[0]] in PKG_INSTALL_SUBCOMMANDS
+    for pos, cand_idx in enumerate(cands):
+        rest = args[cand_idx:]
+        if not rest:
             continue
-        # Unknown leading flag: check any exec/run subcommand or top-level dev action,
-        # without short-circuiting on `tail[0]` when `tail[1]` could be a subcommand consumed after an unknown value flag.
-        tail = args[index + 1 :]
-        for pos, tok in enumerate(tail):
-            if tok == "--":
-                break
-            if tok in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(tail[pos + 1 :], runner, tok):
-                return True
-            if tok in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server(runner, tail[pos + 1 :]):
-                return True
-            if not tok.startswith("-"):
-                if tok in top_actions:
-                    return True
-                if tok in PKG_INSTALL_SUBCOMMANDS:
-                    if pos > 0:
-                        return False
-                    k = 1
-                    while k < len(tail) and tail[k].startswith("-") and tail[k] != "--":
-                        nxt_w = tail[k + 1] if k + 1 < len(tail) else None
-                        step, matched = step_pkg_option(runner, tail[k], nxt_w, value_flags, bool_flags)
-                        k += step if matched else 1
-                    nxt = tail[k] if k < len(tail) and tail[k] != "--" else None
-                    if nxt not in (PKG_RUN_SUBCOMMANDS | PKG_EXEC_SUBCOMMANDS | (top_actions - {"serve"})):
-                        return False
-        return False
-    rest = args[index:]
-    if not rest:
-        return False
-    if rest[0] in top_actions:
-        return True
-    if rest[0] in PKG_RUN_SUBCOMMANDS:
-        return _is_pkg_run_dev_server(runner, rest[1:])
-    if rest[0] in PKG_EXEC_SUBCOMMANDS:
-        return _is_npx_dev_server(rest[1:], runner, rest[0])
+        if pos > 0 and first_is_install and rest[0] not in (PKG_RUN_SUBCOMMANDS | PKG_EXEC_SUBCOMMANDS | (top_actions - {"serve"})):
+            continue
+        if rest[0] in top_actions:
+            return True
+        if rest[0] in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server(runner, rest[1:]):
+            return True
+        if rest[0] in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(rest[1:], runner, rest[0]):
+            return True
     return False
 
 

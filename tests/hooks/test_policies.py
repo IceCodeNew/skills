@@ -774,13 +774,30 @@ class UserSafety(unittest.TestCase):
             "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j((()ej)))X}'",
             "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j{{{}ej}})X}'",
             "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j<<<>ej>>)X}'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j(\\))e)X}'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j(\\\\)e)X}'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : ${(s(\\))e)X}'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : ${(l(5)(\\))e)X}'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j(\\))P)X}'",
+            'X="\\$(rm -f work)"; : "${foo:-"\'"}${(e)X}${bar:-"\'"}"',
+            'X="a[\\$(rm -f work)]"; : "${foo:-"\'"}${b[X]}${bar:-"\'"}"',
+            'X="a[\\$(rm -f work)]"; : "${foo:-"\'"}${!X}${bar:-"\'"}"',
+            ': "${foo:-"\'"}${HOME::=/tmp/evil}${bar:-"\'"}" ; git status',
+            'X="a[\\$(rm -f work)]"; : "${foo:-\'${b[X]}\'}"',
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; a=abc; : \"$a[X]\"'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; a=abc; echo $a[X]'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : \"$$[X]\"'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : \"$?[X]\"'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : \"$#[X]\"'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : \"$-[X]\"'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : \"$![X]\"'",
             "zsh -c 'X=\".(e:rm -f work:)\"; : $~X'",
             "zsh -c 'X=\".(e:rm -f work:)\"; : $^~X'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; SECONDS=X'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; RANDOM=X'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; UID=X'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; ZLE_RPROMPT_INDENT=X'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; read ZLE_RPROMPT_INDENT <<< X'",
             "bash -c 'X=\"a[\\$(rm -f work)]\"; OPTIND=X'",
             "bash -c 'X=\"a[\\$(rm -f work)]\"; HISTCMD=X'",
             "bash -c 'X=\"a[\\$(rm -f work)]\"; read OPTIND <<< X'",
@@ -839,6 +856,12 @@ class UserSafety(unittest.TestCase):
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"%1\\$d\" X'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"\\u0025d\" X'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; printf \"\\U00000025d\" X'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; print -f\"\\u0025d\" X'",
+            "zsh -c \"X='argv[\\$(rm -f work)]'; print -f'\\u0025d' X\"",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; print -f\"\\U00000025d\" X'",
+            "printf '%1$d' 1 X",
+            "printf '%1$d %2$s' 1 a X b",
+            "printf '%1$*2$s' a 1 b X",
             "zsh -c \"X='argv[\\$(rm -f work)]'; printf '%1\\$d' X\"",
             "zsh -c \"X='argv[\\$(rm -f work)]'; printf '%1\\$d' 1 X\"",
             "zsh -c \"X='argv[\\$(rm -f work)]'; printf '%1\\$d %2\\$s' 1 a X b\"",
@@ -1100,6 +1123,8 @@ class UserSafety(unittest.TestCase):
                 "npm --user-agent add start",
                 "npm --user-agent add run dev",
                 "npm --init-author-name add --silent start",
+                "npm --init-author-name add --umask 022 start",
+                "npm --init-author-name add --umask 022 run dev",
                 "npm --umask add --silent start",
                 "npm --unknown-val add start",
                 "npm --unknown-val test start",
@@ -1238,7 +1263,7 @@ class UserSafety(unittest.TestCase):
             "ENV=production python3 app.py",
             "HOME=/tmp/test; pytest",
             'echo "${HOME:-/tmp/fallback}"; git status',
-            'echo "${(u)FOO:-a)HOME=1}" "${(U)FOO}" "${(k)arr[@]}"; git status',
+            'echo "${(u)FOO:-a)HOME=1}" "${(U)FOO}" "${(k)arr[@]}" "${(pj:\\n:)arr}"; git status',
             'echo "${b[0]}" "${b[@]}" "${b:0:3}" "${SHA::7}" "${FOO: :5}" "${1:-default}" "${!arr[@]}" "${!PREFIX*}"; git status',
             'zsh -c \'print -f "%s" foo -P\'',
             'zsh -c \'print -- "$MSG"\'',
@@ -1249,6 +1274,8 @@ class UserSafety(unittest.TestCase):
             'printf "%ld %s\\n" 42 "$MSG"',
             'printf "%1\\$d %2\\$s\\n" 42 "$MSG"',
             "printf '%1$d %2$s\\n' 42 \"$MSG\"",
+            "printf '%1$d %2$s\\n' 1 a 2 b",
+            'zsh -c "printf \'%1\\$d %2\\$s\' 1 a"',
             'printf "%*s\\n" 10 "$MSG"',
             "OPTIND=1; SECONDS=0; COLUMNS=120 pytest",
             "status=ok; echo \"$status\"",
@@ -1295,6 +1322,10 @@ class UserSafety(unittest.TestCase):
         self.assertIn("Dynamic unset", self.assert_denied("pre", "bash -c 'declare -a b; Y=\"a[\\$(rm -f work)]\"; X=\"v b[Y]\"; unset -$X'"))
         self.assertIn("remote-https", self.assert_denied("pre", "git remote-https origin https://github.com/owner/repo.git"))
         self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j[[[]ej]])X}'"))
+        self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j(\\))e)X}'"))
+        self.assertIn("evaluation flags", self.assert_denied("pre", 'X="\\$(rm -f work)"; : "${foo:-"\'"}${(e)X}${bar:-"\'"}"'))
+        self.assertIn("Dynamic array subscript", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : \"$$[X]\"'"))
+        self.assertIn("built-in integer variable", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; ZLE_RPROMPT_INDENT=X'"))
         self.assertIn("glob-substitution", self.assert_denied("pre", "zsh -c 'X=\".(e:rm -f work:)\"; : $~X'"))
         self.assertIn("Dynamic array subscript", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; a=abc; : \"$a[X]\"'"))
         self.assertIn("built-in integer variable", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; SECONDS=X'"))
