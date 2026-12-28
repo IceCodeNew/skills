@@ -145,7 +145,10 @@ def main():
             marker.touch()
         if not marker.is_file():
             raise SystemExit(f"Refusing to modify an unrelated environment at {venv}")
-        subprocess.run(["uv", "pip", "install", "--python", python, "bashlex==0.18"], check=True)
+        subprocess.run(
+            ["uv", "pip", "install", "--python", python, "tree-sitter==0.27.0", "tree-sitter-bash==0.25.1"],
+            check=True,
+        )
     if args.host == "claude":
         script = HERE / "claude/configure-claude.py"
         cmd = [sys.executable, script, "--uninstall"] if args.uninstall else [python, "-E", "-s", script]

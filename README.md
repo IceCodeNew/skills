@@ -22,7 +22,7 @@ Install from a local checkout (keep the checkout in place because hooks point di
 python3 harness/install.py <claude|pi|alma|dsh> [--config-dir DIR] [--uninstall]
 ```
 
-These hooks are guardrails, not a sandbox. Prerequisites: Python 3 and `uv`, plus `git` and `gh` for branch checks and `@deepseek-ai/dsh-hooks-claude-code` for `dsh`.
+These hooks are accident-prevention guardrails for cooperative coding agents, backed by `tree-sitter-bash`; they do not serve as an adversarial security sandbox against arbitrary scripting runtimes (`python3 -c`, `node -e`) or obscure shell-dialect internals (use OS sandboxes or containers for isolation). Prerequisites: Python 3 and `uv`, plus `git` and `gh` for branch checks and `@deepseek-ai/dsh-hooks-claude-code` for `dsh`.
 
 | Hook ([`hooks/`](hooks/)) | Behavior |
 | --- | --- |
@@ -42,7 +42,7 @@ These hooks are guardrails, not a sandbox. Prerequisites: Python 3 and `uv`, plu
 uv run --script scripts/check_skill_frontmatter.py
 uv run --no-project --python 3.13 --with pyyaml python -B -m unittest discover -s tests/skills
 python3 -m unittest discover -s tests/devflow
-uv run --no-project --python 3.13 --with bashlex==0.18 --with pyyaml --with ruff --with trash-cli python -B -m unittest discover -s tests/hooks
+uv run --no-project --python 3.13 --with tree-sitter==0.27.0 --with tree-sitter-bash==0.25.1 --with pyyaml --with ruff --with trash-cli python -B -m unittest discover -s tests/hooks
 ```
 
 `tests/devflow` requires Git ≥ 2.31, Python ≥ 3.10, `age`, and GNU `rsync` ≥ 3.1.

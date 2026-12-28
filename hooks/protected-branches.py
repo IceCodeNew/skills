@@ -12,7 +12,14 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse, urlsplit
 
-from _hook_common import PolicyError, commands, deny, parse_shell, run, shell_texts
+from _hook_common import (
+    PolicyError,
+    commands,
+    deny,
+    is_single_literal_command,
+    run,
+    shell_texts,
+)
 
 MERGE_VALUE_OPTS = {
     "-R", "--repo", "--match-head-commit", "-t", "--subject", "-b", "--body", "-F", "--body-file", "-A", "--author-email",
@@ -308,12 +315,8 @@ def _resolve_push_cwd(words, cwd, text):
     if words[i] == "push":
         return cwd, i
     # A wrapper or assignment can change which repository Git will use.
-    nodes = parse_shell(text)[1]
     single_literal_git = (
-        len(nodes) == 1
-        and nodes[0].kind == "command"
-        and all(part.kind == "word" and not part.parts for part in nodes[0].parts)
-        and Path(nodes[0].parts[0].word).name == "git"
+        is_single_literal_command(text, "git")
         and not any(any(ch in word for ch in "$`~*?[]{}") for word in words)
     )
     if not single_literal_git:
