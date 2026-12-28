@@ -2,7 +2,6 @@
 
 import json
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -327,10 +326,6 @@ def pkg_candidate_subcommands(runner, tokens, start_idx, is_word_tuple=True):
 
     walk(start_idx)
     return found
-
-
-def pnpm_candidate_subcommands(tokens, start_idx, is_word_tuple=True):
-    return pkg_candidate_subcommands("pnpm", tokens, start_idx, is_word_tuple=is_word_tuple)
 
 
 def pkg_exec_option_flags(runner, sub=None):
@@ -750,15 +745,46 @@ def _has_dynamic_syntax(raw):
     return False
 
 
-def _decode_token(raw):
-    """Decode one bashlex word span into (word, is_dynamic, cleaned_raw)."""
+def _comsub_spans(node):
+    """Return sorted relative `(start, end)` byte spans of direct child `commandsubstitution` nodes."""
+    if node is None:
+        return ()
+    base = node.pos[0]
+    return tuple(
+        sorted(
+            (p.pos[0] - base, p.pos[1] - base)
+            for p in getattr(node, "parts", ())
+            if getattr(p, "kind", None) == "commandsubstitution"
+        )
+    )
+
+
+def _mask_command_substitutions(text, node):
+    """Replace direct child `commandsubstitution` spans in a word/assignment node with `X`."""
+    raw = text[node.pos[0] : node.pos[1]]
+    spans = _comsub_spans(node)
+    if not spans:
+        return raw
+    out = []
+    cursor = 0
+    for start, end in spans:
+        if start >= cursor:
+            out.append(raw[cursor:start])
+            out.append("X")
+            cursor = end
+    out.append(raw[cursor:])
+    return "".join(out)
+
+
+def _decode_token(raw, node=None):
+    """Decode one bashlex word span into (word, is_dynamic, cleaned_raw) using POSIX quoting rules."""
     cleaned = _strip_line_continuations(raw)
     if not cleaned:
         raise PolicyError("Unsupported empty word after line continuation")
-    parts = shlex.split(cleaned)
-    if not parts:
+    if all(ch in " \t\r\n" for ch in cleaned):
         raise PolicyError("Unsupported control whitespace in command")
-    return parts[0], _has_dynamic_syntax(cleaned), cleaned
+    spans = _comsub_spans(node) if cleaned == raw else ()
+    return _decode_posix_word(cleaned, spans), _has_dynamic_syntax(cleaned), cleaned
 
 
 ENV_WILDCARD = "*"
@@ -1191,7 +1217,7 @@ def _extract_posix_shell_scripts(tokens):
         raise PolicyError(f"Missing {exe} -c command string")
     if _is_control_expansion(tokens[index]):
         raise PolicyError(f"Use a literal {exe} -c command string")
-    return [_decode_posix_word(tokens[index][2])], exports_env
+    return [tokens[index][0]], exports_env
 
 
 def _is_npm_call_flag(tok):
@@ -1410,7 +1436,7 @@ def _validate_pkg_leading_options(runner, context, tokens, start, value_flags=No
 
 def _pnpm_trailing_scan_end(tokens, start_idx, sep):
     """Return the index up to which trailing pnpm rc/config flags should be scanned (stopping only at exec/dlx)."""
-    cands = [idx for idx in pnpm_candidate_subcommands(tokens, start_idx) if idx < sep]
+    cands = [idx for idx in pkg_candidate_subcommands("pnpm", tokens, start_idx) if idx < sep]
     if not cands or any(tokens[idx][0] in PNPM_BUILTIN_SUBCOMMANDS for idx in cands):
         return sep
     end = 0
@@ -1572,7 +1598,7 @@ def _expand_pnpm_after(tokens, start_idx, context, depth, pre_chdir, pre_shell):
     _validate_pkg_leading_options("pnpm", context, tokens, start_idx)
     expanded = []
     changed_dir = pre_chdir
-    cands = pnpm_candidate_subcommands(tokens, start_idx)
+    cands = pkg_candidate_subcommands("pnpm", tokens, start_idx)
     first_is_builtin = bool(cands) and tokens[cands[0]][0] in PNPM_BUILTIN_SUBCOMMANDS
     for pos, cand_idx in enumerate(cands):
         sub_word = tokens[cand_idx][0]
@@ -1727,11 +1753,7 @@ def _validate_int_var_assignment(var, rhs_raw, context):
         return
     if _has_dynamic_syntax(rhs_raw):
         raise PolicyError(f"Dynamic assignment to built-in integer variable {var} ({context}) cannot be checked safely")
-    try:
-        parts = shlex.split(rhs_raw)
-    except ValueError as error:
-        raise PolicyError(f"Invalid assignment to built-in integer variable {var}") from error
-    val = parts[0] if len(parts) == 1 else ""
+    val = _decode_posix_word(rhs_raw)
     if not SAFE_INT_RE.fullmatch(val):
         raise PolicyError(f"Non-integer assignment to built-in integer variable {var} ({context}) cannot be checked safely")
 
@@ -1795,14 +1817,34 @@ def _is_non_numeric_arg(tok):
     return _is_control_expansion(tok) or not NUMERIC_RE.fullmatch(tok[0])
 
 
-def _decode_posix_word(raw):
-    """Decode a shell word like shlex while also unescaping POSIX `\\$` and `` \\` `` inside double quotes."""
+def _skip_ansi_c_quote(raw, start_idx):
+    """Return index of the closing `'` for an ANSI-C `$'...'` starting at `start_idx` (index of `$`), or len(raw)."""
+    i = start_idx + 2
+    n = len(raw)
+    while i < n:
+        if raw[i] == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if raw[i] == "'":
+            return i
+        i += 1
+    return n
+
+
+def _decode_posix_word(raw, cs_spans=()):
+    """Decode a POSIX shell word (unescaping `\\$`/`` \\` `` in double quotes and handling nested `${...}` / `$'...'`)."""
+    span_map = dict(cs_spans) if cs_spans else None
     out = []
     in_single = False
     in_double = False
     i = 0
     n = len(raw)
     while i < n:
+        if not in_single and span_map and i in span_map:
+            end = span_map[i]
+            out.append(raw[i:end])
+            i = end
+            continue
         ch = raw[i]
         if in_single:
             if ch == "'":
@@ -1816,6 +1858,13 @@ def _decode_posix_word(raw):
                 out.append(raw[i + 1])
                 i += 2
                 continue
+            if ch == "$" and i + 1 < n and raw[i + 1] == "{":
+                close = _find_matching_brace(raw, i + 1, outer_double=True)
+                if close >= n:
+                    raise PolicyError("Unterminated parameter expansion")
+                out.append(raw[i : close + 1])
+                i = close + 1
+                continue
             if ch == '"':
                 in_double = False
             else:
@@ -1826,6 +1875,20 @@ def _decode_posix_word(raw):
             out.append(raw[i + 1])
             i += 2
             continue
+        if ch == "$" and i + 1 < n and raw[i + 1] == "'":
+            close = _skip_ansi_c_quote(raw, i)
+            if close >= n:
+                raise PolicyError("Unterminated ANSI-C quotation")
+            out.append(raw[i : close + 1])
+            i = close + 1
+            continue
+        if ch == "$" and i + 1 < n and raw[i + 1] == "{":
+            close = _find_matching_brace(raw, i + 1, outer_double=False)
+            if close >= n:
+                raise PolicyError("Unterminated parameter expansion")
+            out.append(raw[i : close + 1])
+            i = close + 1
+            continue
         if ch == "'":
             in_single = True
         elif ch == '"':
@@ -1833,6 +1896,8 @@ def _decode_posix_word(raw):
         else:
             out.append(ch)
         i += 1
+    if in_single or in_double:
+        raise PolicyError("No closing quotation")
     return "".join(out)
 
 
@@ -1924,8 +1989,7 @@ def _is_blocked_print_or_printf(exe, tokens):
             if ch in val_chars:
                 if ch == "f" and exe == "print":
                     if rem:
-                        decoded = _decode_posix_word(tok[2])
-                        fmt_str = decoded[pos + 2 :]
+                        fmt_str = rem
                         fmt_tok = None
                     else:
                         fmt_tok = tokens[i + 1] if i + 1 < len(tokens) else None
@@ -1949,7 +2013,7 @@ def _is_blocked_print_or_printf(exe, tokens):
             return False
         if _is_control_expansion(fmt_tok) and arg_tokens:
             return True
-        fmt_str = _decode_posix_word(fmt_tok[2]) if not fmt_tok[1] else fmt_tok[0]
+        fmt_str = fmt_tok[0]
     return _printf_math_args_unsafe(fmt_str, arg_tokens)
 
 
@@ -1983,7 +2047,11 @@ def _is_blocked_read_math(tokens):
                             return True
                         step = 2
                 break
-            if ch in {"a", "A", "p", "d", "i"}:
+            if ch in {"a", "A"}:
+                if not rem and i + 1 < len(tokens) and not tokens[i + 1][0].startswith("-"):
+                    step = 2
+                break
+            if ch in {"p", "d", "i"}:
                 if not rem:
                     step = 2
                 break
@@ -1992,6 +2060,34 @@ def _is_blocked_read_math(tokens):
                     step = 2
                 break
         i += step
+    return False
+
+
+def _is_blocked_test_math(exe, tokens):
+    """Reject non-integer or dynamic operands to `test -t` / `[ -t ... ]` (zsh evaluates `-t` via matheval())."""
+    args = tokens[1:-1] if exe == "[" and len(tokens) > 1 and tokens[-1][0] == "]" else tokens[1:]
+    unary_ops = {
+        "-b", "-c", "-d", "-e", "-f", "-g", "-G", "-h", "-k", "-L",
+        "-n", "-N", "-O", "-p", "-r", "-s", "-S", "-u", "-v", "-w", "-x", "-z", "-R",
+    }
+    binary_ops = {"=", "==", "!=", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-ef", "-nt", "-ot"}
+    i = 0
+    while i < len(args):
+        word = args[i][0]
+        if word == "-t" and i + 1 < len(args):
+            if not (i + 2 < len(args) and args[i + 2][0] in binary_ops):
+                op = args[i + 1]
+                if _is_control_expansion(op) or not SAFE_INT_RE.fullmatch(op[0]):
+                    return True
+            i += 2
+            continue
+        if word in unary_ops or word in binary_ops:
+            i += 2
+            continue
+        if i + 1 < len(args) and args[i + 1][0] in binary_ops:
+            i += 3
+            continue
+        i += 1
     return False
 
 
@@ -2007,6 +2103,8 @@ def _is_blocked_shell_builtin(exe, tokens):
     if exe in {"print", "printf"} and _is_blocked_print_or_printf(exe, tokens):
         return True
     if exe == "read" and _is_blocked_read_math(tokens):
+        return True
+    if exe in {"test", "["} and _is_blocked_test_math(exe, tokens):
         return True
     if exe in {"exit", "return", "shift", "break", "continue"} and _is_blocked_numeric_builtin(tokens):
         return True
@@ -2087,6 +2185,10 @@ def _find_matching_brace(raw, open_idx, outer_double=False):
             in_double = not in_double
             i += 1
             continue
+        if not outer_double and not in_double and ch == "$" and i + 1 < n and raw[i + 1] == "'":
+            close = _skip_ansi_c_quote(raw, i)
+            i = close + 1 if close < n else n
+            continue
         if not outer_double and not in_double and ch == "'":
             in_single = True
             i += 1
@@ -2104,7 +2206,7 @@ def _find_matching_brace(raw, open_idx, outer_double=False):
 
 
 def _find_zsh_param_flags_end(expr):
-    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, matching zsh non-nesting delimiters and `\\` escapes."""
+    """Return (close_idx, saw_unsafe_flag) for zsh `${(flags)...}`, matching zsh paired vs non-paired delimiter rules."""
     pairs = {"(": ")", "[": "]", "{": "}", "<": ">"}
     saw_unsafe = False
     i = 1
@@ -2123,19 +2225,27 @@ def _find_zsh_param_flags_end(expr):
                 return -1, saw_unsafe
             open_delim = expr[i]
             close_delim = pairs.get(open_delim, open_delim)
+            honors_backslash = open_delim in {"(", "[", "{"}
             for grp in range(max_groups):
                 if grp > 0 and (i >= n or expr[i] != open_delim):
                     break
                 i += 1
                 arg_start = i
-                j = i
-                while j < n:
-                    if expr[j] == "\\" and j + 1 < n:
-                        j += 2
-                        continue
-                    if expr[j] == close_delim:
-                        break
-                    j += 1
+                if honors_backslash:
+                    j = i
+                    while j < n:
+                        if expr[j] == "\\" and j + 1 < n:
+                            j += 2
+                            continue
+                        if expr[j] == close_delim:
+                            break
+                        j += 1
+                else:
+                    j = expr.find(close_delim, i)
+                    if j == -1:
+                        j = n
+                    elif open_delim == "<" and j > arg_start and expr[j - 1] == "\\":
+                        saw_unsafe = True
                 if j >= n:
                     return -1, saw_unsafe
                 if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(expr[arg_start:j]):
@@ -2253,6 +2363,12 @@ def _collect_param_assignments(raw, target_env, outer_double=False):
         if ch == '"':
             in_double = not in_double
             i += 1
+            continue
+        if not outer_double and not in_double and ch == "$" and i + 1 < n and raw[i + 1] == "'":
+            close = _skip_ansi_c_quote(raw, i)
+            if close >= n:
+                raise PolicyError("Unterminated ANSI-C quotation")
+            i = close + 1
             continue
         if not outer_double and not in_double and ch == "'":
             in_single = True
@@ -2473,11 +2589,11 @@ def commands(text, depth=0):
 
     def visit(node):
         if node.kind == "word":
-            _collect_param_assignments(_strip_line_continuations(text[node.pos[0] : node.pos[1]]), standalone_env)
+            _collect_param_assignments(_strip_line_continuations(_mask_command_substitutions(text, node)), standalone_env)
         elif node.kind == "for":
             for part in node.parts:
                 if part.kind == "word":
-                    var_tok = _decode_token(text[part.pos[0] : part.pos[1]])
+                    var_tok = _decode_token(text[part.pos[0] : part.pos[1]], part)
                     _validate_var_target(var_tok[0], _is_control_expansion(var_tok), "for")
                     standalone_env.add(var_tok[0])
                     break
@@ -2486,10 +2602,11 @@ def commands(text, depth=0):
             prefix_env = set()
             for part in node.parts:
                 if part.kind == "word":
-                    tokens.append(_decode_token(text[part.pos[0] : part.pos[1]]))
+                    tokens.append(_decode_token(text[part.pos[0] : part.pos[1]], part))
                 elif part.kind == "assignment":
+                    masked_assign = _strip_line_continuations(_mask_command_substitutions(text, part))
+                    _collect_param_assignments(masked_assign, standalone_env)
                     assign = _strip_line_continuations(text[part.pos[0] : part.pos[1]])
-                    _collect_param_assignments(assign, standalone_env)
                     var_name, rhs_raw = assign.split("=", 1)
                     var_name = var_name.rstrip("+")
                     _validate_int_var_assignment(var_name, rhs_raw, "assignment")

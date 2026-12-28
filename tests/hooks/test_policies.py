@@ -779,11 +779,35 @@ class UserSafety(unittest.TestCase):
             "zsh -c 'X=\"\\$(rm -f work)\"; : ${(s(\\))e)X}'",
             "zsh -c 'X=\"\\$(rm -f work)\"; : ${(l(5)(\\))e)X}'",
             "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j(\\))P)X}'",
+            "zsh -c 'a=\"\\$(rm -f work)\"; : ${(j:\\:e)a#x:)b}'",
+            "zsh -c 'a=\"\\$(rm -f work)\"; : \"${(j:\\:e)a#x:)b}\"'",
+            "zsh -c 'a=\"\\$(rm -f work)\"; : ${(s:\\:e)a#x:)b}'",
+            "zsh -c 'a=\"\\$(rm -f work)\"; : ${(j/\\/e)a#x/)b}'",
+            "zsh -c 'a=\"\\$(rm -f work)\"; : ${(l:5::\\:e)a#x:)b}'",
             'X="\\$(rm -f work)"; : "${foo:-"\'"}${(e)X}${bar:-"\'"}"',
             'X="a[\\$(rm -f work)]"; : "${foo:-"\'"}${b[X]}${bar:-"\'"}"',
             'X="a[\\$(rm -f work)]"; : "${foo:-"\'"}${!X}${bar:-"\'"}"',
             ': "${foo:-"\'"}${HOME::=/tmp/evil}${bar:-"\'"}" ; git status',
             'X="a[\\$(rm -f work)]"; : "${foo:-\'${b[X]}\'}"',
+            'X="a[\\$(rm -f work)]"; : $\'\\\'\'${b[X]}\\\'',
+            ': $\'\\\'\'${HOME::=/tmp/evil}\\\'; git status',
+            'X="a[\\$(rm -f work)]"; : "$(echo "\'")"${b[X]}"$(echo "\'")"',
+            'X="a[\\$(rm -f work)]"; : "$(echo \'"\')${b[X]}$(echo \'"\')"',
+            'X="a[\\$(rm -f work)]"; : "`echo "\'"`"${b[X]}"`echo "\'"`"',
+            'npx --no -c ": \\`rm -f work\\`"',
+            'npx --no -c ": \\"\\$(rm -f work)\\""',
+            'npm exec -c ": \\`rm -f work\\`"',
+            'npm exec --call=": \\`rm -f work\\`"',
+            'pnpm exec -c ": \\`rm -f work\\`"',
+            'pnpx -c ": \\`rm -f work\\`"',
+            'bun exec "echo \\"\\$(rm -f work)\\""',
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; test -t X'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; [ -t X ]'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; test -t \"$X\"'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; [ -t \"$X\" ]'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; [ -f a -a -t X ]'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; read -A -t 0+X y <<< hi'",
+            "zsh -c 'X=\"argv[\\$(rm -f work)]\"; read -A -t0+X y <<< hi'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; a=abc; : \"$a[X]\"'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; a=abc; echo $a[X]'",
             "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : \"$$[X]\"'",
@@ -1263,7 +1287,12 @@ class UserSafety(unittest.TestCase):
             "ENV=production python3 app.py",
             "HOME=/tmp/test; pytest",
             'echo "${HOME:-/tmp/fallback}"; git status',
-            'echo "${(u)FOO:-a)HOME=1}" "${(U)FOO}" "${(k)arr[@]}" "${(pj:\\n:)arr}"; git status',
+            'echo "${(u)FOO:-a)HOME=1}" "${(U)FOO}" "${(k)arr[@]}" "${(pj:\\n:)arr}" "${(pj:\\\\:)arr}"; git status',
+            'echo "${foo:-"don\'t"}" "${foo:-don\'t}"',
+            '[ -t 1 ] && echo tty',
+            'test -t 0 && echo stdin',
+            '[ "$x" = "-t" ] && echo ok',
+            '[ -z -t ] && echo ok',
             'echo "${b[0]}" "${b[@]}" "${b:0:3}" "${SHA::7}" "${FOO: :5}" "${1:-default}" "${!arr[@]}" "${!PREFIX*}"; git status',
             'zsh -c \'print -f "%s" foo -P\'',
             'zsh -c \'print -- "$MSG"\'',
@@ -1323,8 +1352,15 @@ class UserSafety(unittest.TestCase):
         self.assertIn("remote-https", self.assert_denied("pre", "git remote-https origin https://github.com/owner/repo.git"))
         self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j[[[]ej]])X}'"))
         self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"\\$(rm -f work)\"; : ${(j(\\))e)X}'"))
+        self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'a=\"\\$(rm -f work)\"; : ${(j:\\:e)a#x:)b}'"))
         self.assertIn("evaluation flags", self.assert_denied("pre", 'X="\\$(rm -f work)"; : "${foo:-"\'"}${(e)X}${bar:-"\'"}"'))
+        self.assertIn("Dynamic array subscript", self.assert_denied("pre", 'X="a[\\$(rm -f work)]"; : "$(echo "\'")"${b[X]}"$(echo "\'")"'))
+        self.assertIn("Dynamic array subscript", self.assert_denied("pre", 'X="a[\\$(rm -f work)]"; : $\'\\\'\'${b[X]}\\\''))
         self.assertIn("Dynamic array subscript", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; : \"$$[X]\"'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; print -f\"\\u0025d\" X'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "printf '%1$d' 1 X"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; test -t X'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; read -A -t 0+X y <<< hi'"))
         self.assertIn("built-in integer variable", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; ZLE_RPROMPT_INDENT=X'"))
         self.assertIn("glob-substitution", self.assert_denied("pre", "zsh -c 'X=\".(e:rm -f work:)\"; : $~X'"))
         self.assertIn("Dynamic array subscript", self.assert_denied("pre", "zsh -c 'X=\"argv[\\$(rm -f work)]\"; a=abc; : \"$a[X]\"'"))
