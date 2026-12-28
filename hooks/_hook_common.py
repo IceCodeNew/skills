@@ -107,18 +107,32 @@ BUN_EXEC_VALUE_FLAGS = {
     "--watch-kill-signal", "--cpu-prof-name", "--cpu-prof-dir", "--cpu-prof-interval",
 }
 PKG_VALUE_FLAGS_BY_RUNNER = {
-    "npm": {"--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel", "--omit", "--include"},
-    "npx": {"--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel", "--omit", "--include", "-p", "--package", "-c", "--call"},
+    "npm": {
+        "--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel",
+        "--omit", "--include", "--tag", "--access", "--otp", "--scope",
+        "--ca", "--cafile", "--proxy", "--https-proxy", "--noproxy", "--location",
+        "--os", "--cpu", "--libc", "--audit-level", "--depth", "--install-strategy",
+        "--before", "--min-release-age",
+    },
+    "npx": {
+        "--prefix", "-C", "--workspace", "-w", "--cache", "--registry", "--loglevel",
+        "--omit", "--include", "--tag", "--access", "--otp", "--scope",
+        "--ca", "--cafile", "--proxy", "--https-proxy", "--noproxy", "--location",
+        "--os", "--cpu", "--libc", "--audit-level", "--depth", "--install-strategy",
+        "--before", "--min-release-age", "-p", "--package", "-c", "--call",
+    },
     "pnpm": {
         "--dir", "-C", "--filter", "-F", "--filter-prod", "--reporter", "--loglevel",
-        "--config", "--env-file", "--store-dir", "--state-dir", "--registry",
-        "--https-proxy", "--http-proxy", "--no-proxy", "--workspace-packages",
+        "--config", "--env-file", "--store-dir", "--state-dir", "--cache-dir",
+        "--modules-dir", "--virtual-store-dir", "--lockfile-dir", "--global-dir", "--global-bin-dir",
+        "--registry", "--https-proxy", "--http-proxy", "--no-proxy", "--workspace-packages",
         "--test-pattern", "--changed-files-ignore-pattern", "--workspace-concurrency",
     },
     "pnpx": {
         "--dir", "-C", "--filter", "-F", "--filter-prod", "--reporter", "--loglevel",
-        "--config", "--env-file", "--store-dir", "--state-dir", "--registry",
-        "--https-proxy", "--http-proxy", "--no-proxy", "--workspace-packages",
+        "--config", "--env-file", "--store-dir", "--state-dir", "--cache-dir",
+        "--modules-dir", "--virtual-store-dir", "--lockfile-dir", "--global-dir", "--global-bin-dir",
+        "--registry", "--https-proxy", "--http-proxy", "--no-proxy", "--workspace-packages",
         "--test-pattern", "--changed-files-ignore-pattern", "--workspace-concurrency", "--package",
     },
     # Only bun flags that unconditionally consume a separate positional token belong here;
@@ -737,8 +751,8 @@ ENV_WILDCARD = "*"
 ENV_EXEC_WILDCARD = "**"
 SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 BLOCKED_SHELL_BUILTINS = {
-    "eval", "source", ".", "fc", "r", "getln", "let", "compgen", "complete", "enable", "bind", "sched",
-    "zmodload", "zpty", "autoload", "zformat", "zparseopts", "zregexparse", "zstyle", "zle", "bindkey",
+    "eval", "source", ".", "fc", "r", "getln", "let", "integer", "float", "compgen", "complete", "enable", "bind",
+    "sched", "zmodload", "zpty", "autoload", "zformat", "zparseopts", "zregexparse", "zstyle", "zle", "bindkey",
     "vared", "private", "compctl", "compcall", "compadd", "compset", "comparguments", "compdescribe",
     "compfiles", "compgroups", "compquote", "comptags", "comptry", "compvalues",
 }
@@ -749,6 +763,7 @@ GIT_DANGEROUS_ENV_EXACT = {
 GH_EXEC_ENV = {"GH_CONFIG_DIR", "HOME", "XDG_CONFIG_HOME"}
 SHELL_ALWAYS_DANGEROUS_ENV = {
     "SHELLOPTS", "BASHOPTS", "BASH_ENV", "ZDOTDIR", "BASH_EXECUTION_STRING", "BASH_LOADABLES_PATH",
+    "PS4", "PROMPT_COMMAND",
 }
 SHELL_TARGET_DANGEROUS_ENV = {"ENV", "FPATH", "fpath", "CDPATH", "cdpath", "HOME", "XDG_CONFIG_HOME"}
 PKG_DANGEROUS_CONFIG_SUFFIXES = {"call", *PKG_DANGEROUS_CLI_OPTIONS}
@@ -771,11 +786,14 @@ GIT_SAFE_CONFIG_PREFIXES = (
     "rebase.", "rerere.", "format.", "column.",
 )
 SIMPLE_BRACED_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
-PARAM_VAR_PREFIX_RE = re.compile(r"^[~=^+#!]*([A-Za-z_][A-Za-z0-9_]*|\d+|@|\*)(?:\[([^\]]*)\])?(.*)$", re.DOTALL)
+PARAM_VAR_PREFIX_RE = re.compile(r"^[=^+#!]*([A-Za-z_][A-Za-z0-9_]*|\d+|@|\*)(?:\[([^\]]*)\])?(.*)$", re.DOTALL)
 PARAM_ASSIGN_OP_RE = re.compile(r"^(?:::=|:=|=)")
 SAFE_SUBSCRIPT_RE = re.compile(r"^(?:@|\*|[+-]?\d+)$")
-SAFE_SLICE_RE = re.compile(r"^:[ \t]*[+-]?\d+(?::[ \t]*[+-]?\d+)?$")
-NUMERIC_RE = re.compile(r"\d+(?:\.\d+)?")
+SAFE_INT_RE = re.compile(r"^[+-]?\d+$")
+SAFE_SLICE_RE = re.compile(r"^:[ \t]*(?:[+-]?\d+(?::[ \t]*[+-]?\d+)?|:[ \t]*[+-]?\d+)$")
+SAFE_VAR_TARGET_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[+-]?\d+\])?$")
+PRINTF_MATH_SPEC_RE = re.compile(r"(?<!%)(?:%%)*%(?:[-+ #0])*(?:\*(?:\.(?:\d+|\*))?|(?:\d+)?\.\*|(?:\d+)?(?:\.\d+)?[diouxXfFeEgGaA])")
+NUMERIC_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
 
 
 def _scan_word_expansions(raw):
@@ -1291,8 +1309,12 @@ def _validate_git_tokens(tokens):
             raise PolicyError(f"Unsupported git global option: {opt}")
 
     sub_idx = _skip_cli_options(tokens, 1, GIT_GLOBAL_VALUE_OPTS, "git", on_git_opt)
-    if sub_idx < len(tokens) and tokens[sub_idx][0] == "subtree":
-        _skip_cli_options(tokens, sub_idx + 1, GIT_SUBTREE_VALUE_OPTS, "git subtree")
+    if sub_idx < len(tokens):
+        sub = tokens[sub_idx][0]
+        if sub in {"send-pack", "http-push", "remote-ext"}:
+            raise PolicyError(f"Use explicit git push/fetch instead of git {sub}")
+        if sub == "subtree":
+            _skip_cli_options(tokens, sub_idx + 1, GIT_SUBTREE_VALUE_OPTS, "git subtree")
 
 
 def _validate_gh_tokens(tokens):
@@ -1358,22 +1380,21 @@ def _validate_pkg_leading_options(runner, context, tokens, start, value_flags=No
 
 
 def _pnpm_trailing_scan_end(tokens, start_idx, sep):
-    """Return the index up to which trailing pnpm rc/config flags should be scanned."""
+    """Return the index up to which trailing pnpm rc/config flags should be scanned (stopping only at exec/dlx)."""
     cands = [idx for idx in pnpm_candidate_subcommands(tokens, start_idx) if idx < sep]
-    if not cands:
-        return sep
-    # Never truncate if any candidate is a pnpm builtin (e.g. `pnpm --cache-dir /tmp/c install --config...`).
-    if any(tokens[idx][0] in PNPM_BUILTIN_SUBCOMMANDS for idx in cands):
+    if not cands or any(tokens[idx][0] in PNPM_BUILTIN_SUBCOMMANDS for idx in cands):
         return sep
     end = 0
     for idx in cands:
         word = tokens[idx][0]
-        if word in {"recursive", "multi", "m"}:
+        if word in {"exec", "dlx"}:
+            cand_end = idx
+        elif word in {"recursive", "multi", "m"}:
             cand_end = _pnpm_trailing_scan_end(tokens, idx + 1, sep)
         elif word == "with" and idx + 1 < sep:
             cand_end = _pnpm_trailing_scan_end(tokens, idx + 2, sep)
         else:
-            cand_end = idx
+            cand_end = sep
         end = max(end, cand_end)
     return end
 
@@ -1511,6 +1532,12 @@ def _expand_pkg_exec_tail(runner, sub, tokens, start_idx, depth, initial_shell_m
     return _expand_parsed_command(rest, depth + 1), changed_dir
 
 
+_PNPM_ALWAYS_EXPAND_NAMES = {
+    "exec", "dlx", "recursive", "multi", "m", "with", "rm", "git", "gh", "find", "corepack",
+    *POSIX_SHELLS, "fish", *WRAPPERS, *PKG_RUNNERS, *NPX_RUNNERS,
+}
+
+
 def _expand_pnpm_after(tokens, start_idx, context, depth, pre_chdir, pre_shell):
     """Validate and expand pnpm subcommands starting after flags at `start_idx`."""
     _validate_pkg_leading_options("pnpm", context, tokens, start_idx)
@@ -1520,12 +1547,7 @@ def _expand_pnpm_after(tokens, start_idx, context, depth, pre_chdir, pre_shell):
     first_is_builtin = bool(cands) and tokens[cands[0]][0] in PNPM_BUILTIN_SUBCOMMANDS
     for pos, cand_idx in enumerate(cands):
         sub_word = tokens[cand_idx][0]
-        if (
-            pos > 0
-            and first_is_builtin
-            and sub_word not in {"exec", "dlx", "recursive", "multi", "m", "with"}
-            and Path(sub_word).name not in {"rm", "git", "gh", *POSIX_SHELLS, "fish"}
-        ):
+        if pos > 0 and first_is_builtin and sub_word not in _PNPM_ALWAYS_EXPAND_NAMES and Path(sub_word).name not in _PNPM_ALWAYS_EXPAND_NAMES:
             continue
         inner_chdir, inner_shell = _scan_pkg_pre_flags("pnpm", tokens, cand_idx, start=start_idx)
         entries, tail_chdir = _expand_pnpm_subcommand(
@@ -1670,24 +1692,132 @@ def _check_env_overrides(entries, env_names):
             raise PolicyError("Run gh merge or api commands without inline GitHub environment overrides")
 
 
-def _print_uses_prompt_flag(tokens):
-    """Return True if zsh `print` passes `-P` (prompt expansion) in its leading options."""
-    val_chars = {"f", "u", "C", "x", "X", "v"}
+def _validate_var_target(name, is_dynamic, context):
+    """Reject dynamic or non-integer bracketed variable targets that trigger arithmetic evaluation."""
+    if is_dynamic:
+        raise PolicyError(f"Dynamic {context} variable target cannot be checked safely")
+    if ("[" in name or "]" in name) and not SAFE_VAR_TARGET_RE.fullmatch(name):
+        raise PolicyError(f"Non-integer array subscript in {context} target cannot be checked safely")
+
+
+def _is_blocked_typeset(tokens):
+    """Return True if `typeset`/`declare`/`local`/`readonly`/`export` uses autoload, numeric-eval, or unsafe target syntax."""
+    flag_chars = set()
+    after_dd = False
+    has_non_flag = False
+    for t in tokens[1:]:
+        word = t[0]
+        if not after_dd and word == "--":
+            after_dd = True
+            continue
+        if not after_dd and word.startswith("-"):
+            if _is_control_expansion(t):
+                return True
+            if not word.startswith("--"):
+                flag_chars.update(word[1:])
+            continue
+        has_non_flag = True
+        lhs = word.split("=", 1)[0].rstrip("+")
+        raw_lhs = t[2].split("=", 1)[0] if "=" in t[2] else t[2]
+        if _has_dynamic_syntax(raw_lhs) or ("=" not in word and _is_control_expansion(t)):
+            return True
+        if ("[" in lhs or "]" in lhs) and not SAFE_VAR_TARGET_RE.fullmatch(lhs):
+            return True
+    if "i" in flag_chars:
+        return True
+    if ("F" in flag_chars or "E" in flag_chars) and has_non_flag:
+        return True
+    return "f" in flag_chars and ("u" in flag_chars or "M" in flag_chars)
+
+
+def _is_blocked_numeric_builtin(tokens):
+    """Reject non-integer/dynamic arguments to `exit`/`return`/`shift`/`break`/`continue` (zsh evaluates them as math)."""
+    args = tokens[2:] if len(tokens) > 1 and tokens[1][0] == "--" else tokens[1:]
+    for tok in args:
+        if tok[2] in {"$?", '"$?"'}:
+            continue
+        if _is_control_expansion(tok) or not tok[0].isdigit():
+            return True
+    return False
+
+
+def _is_blocked_print_or_printf(exe, tokens):
+    """Reject zsh `print -P`, dynamic leading flags, and numeric format specifiers with non-literal args."""
+    val_chars = {"f", "u", "C", "x", "X", "v"} if exe == "print" else {"v"}
+    fmt_tok = None
     i = 1
     while i < len(tokens) and tokens[i][0].startswith("-"):
-        word = tokens[i][0]
+        tok = tokens[i]
+        word = tok[0]
         if word in {"--", "-"}:
-            return False
+            i += 1
+            break
+        if _is_control_expansion(tok):
+            return True
         if word.startswith("--"):
             i += 1
             continue
         chars = word[1:]
         step = 1
         for pos, ch in enumerate(chars):
-            if ch == "P":
+            rem = chars[pos + 1 :]
+            if exe == "print" and ch == "P":
                 return True
             if ch in val_chars:
-                if pos == len(chars) - 1:
+                if ch == "f" and exe == "print":
+                    fmt_tok = (rem, False, rem) if rem else (tokens[i + 1] if i + 1 < len(tokens) else None)
+                if not rem:
+                    step = 2
+                break
+        i += step
+    if exe == "print" and i < len(tokens) and _is_control_expansion(tokens[i]):
+        return True
+    if exe == "printf":
+        if i >= len(tokens):
+            return False
+        fmt_tok = tokens[i]
+        arg_tokens = tokens[i + 1 :]
+    else:
+        arg_tokens = tokens[i:]
+    if fmt_tok is None:
+        return False
+    if _is_control_expansion(fmt_tok) and arg_tokens:
+        return True
+    if PRINTF_MATH_SPEC_RE.search(fmt_tok[0]):
+        return any(_is_control_expansion(a) or not NUMERIC_RE.fullmatch(a[0]) for a in arg_tokens)
+    return False
+
+
+def _is_blocked_read_math(tokens):
+    """Reject dynamic arguments to `read -t`/`-k` which zsh evaluates in arithmetic context."""
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        word = tok[0]
+        if word == "--" or not word.startswith("-") or len(word) == 1:
+            break
+        if word.startswith("--"):
+            i += 1
+            continue
+        if _is_control_expansion(tok):
+            return True
+        chars = word[1:]
+        step = 1
+        for pos, ch in enumerate(chars):
+            rem = chars[pos + 1 :]
+            if ch in {"t", "k"}:
+                if not rem and i + 1 < len(tokens):
+                    if _is_control_expansion(tokens[i + 1]):
+                        return True
+                    if NUMERIC_RE.fullmatch(tokens[i + 1][0]):
+                        step = 2
+                break
+            if ch in {"a", "A", "p", "d", "i"}:
+                if not rem:
+                    step = 2
+                break
+            if ch in {"n", "N", "u"}:
+                if not rem and i + 1 < len(tokens) and NUMERIC_RE.fullmatch(tokens[i + 1][0]):
                     step = 2
                 break
         i += step
@@ -1703,22 +1833,16 @@ def _is_blocked_shell_builtin(exe, tokens):
         return True
     if exe == "functions" and any(t[0].startswith(("-", "+")) or _is_control_expansion(t) for t in tokens[1:]):
         return True
-    if exe == "print" and _print_uses_prompt_flag(tokens):
+    if exe in {"print", "printf"} and _is_blocked_print_or_printf(exe, tokens):
+        return True
+    if exe == "read" and _is_blocked_read_math(tokens):
+        return True
+    if exe in {"exit", "return", "shift", "break", "continue"} and _is_blocked_numeric_builtin(tokens):
         return True
     if exe in {"set", "setopt", "unsetopt", "emulate", "shopt"} and any(_is_dangerous_shell_opt(t[0]) for t in tokens[1:]):
         return True
-    if exe in {"typeset", "declare", "local", "readonly", "export"}:
-        flag_chars = set()
-        for t in tokens[1:]:
-            if t[0] == "--":
-                break
-            is_literal_assign = bool(SHELL_ASSIGNMENT.match(t[0])) and not _has_dynamic_syntax(t[2].split("=", 1)[0])
-            if not is_literal_assign and _is_control_expansion(t):
-                return True
-            if t[0].startswith("-") and not t[0].startswith("--"):
-                flag_chars.update(t[0][1:])
-        if "i" in flag_chars or ("f" in flag_chars and ("u" in flag_chars or "M" in flag_chars)):
-            return True
+    if exe in {"typeset", "declare", "local", "readonly", "export"} and _is_blocked_typeset(tokens):
+        return True
     if exe == "emulate" and any(
         t[0] == "-c" or (t[0].startswith("-") and not t[0].startswith("--") and "c" in t[0][1:]) or _is_control_expansion(t)
         for t in tokens[1:]
@@ -1761,11 +1885,10 @@ def _expand_parsed_command(raw_tokens, depth, prefix_env=(), script_env=None):
     return entries
 
 
-def _record_assigned_var(tok, script_env):
-    if _is_control_expansion(tok):
-        script_env.add(ENV_EXEC_WILDCARD)
-    else:
-        script_env.add(tok[0].split("?", 1)[0].split("=", 1)[0].split("[", 1)[0].rstrip("+"))
+def _record_assigned_var(tok, script_env, context="shell builtin"):
+    lhs = tok[0].split("?", 1)[0].split("=", 1)[0].rstrip("+")
+    _validate_var_target(lhs, _is_control_expansion(tok), context)
+    script_env.add(lhs.split("[", 1)[0])
 
 
 def _find_matching_brace(raw, open_idx):
@@ -1806,7 +1929,7 @@ def _find_matching_brace(raw, open_idx):
 
 
 def _find_zsh_param_flags_end(expr):
-    """Return (close_idx, saw_indirect_P, saw_eval_flag) for zsh `${(flags)...}`, skipping delimited arguments."""
+    """Return (close_idx, saw_indirect_P, saw_eval_flag) for zsh `${(flags)...}`, validating math flags."""
     pairs = {"(": ")", "[": "]", "{": "}", "<": ">"}
     saw_indirect = False
     saw_eval = False
@@ -1818,10 +1941,11 @@ def _find_zsh_param_flags_end(expr):
             return i, saw_indirect, saw_eval
         if ch == "P":
             saw_indirect = True
-        elif ch in {"e", "%"}:
+        elif ch in {"e", "%", "#"}:
             saw_eval = True
         if ch in {"g", "j", "s", "Z", "_", "I", "l", "r"}:
             max_groups = 3 if ch in {"l", "r"} else 1
+            is_math_first = ch in {"l", "r", "I"}
             i += 1
             if i >= n:
                 return -1, saw_indirect, saw_eval
@@ -1831,6 +1955,7 @@ def _find_zsh_param_flags_end(expr):
                 if grp > 0 and (i >= n or expr[i] != open_delim):
                     break
                 i += 1
+                arg_start = i
                 if open_delim in pairs:
                     depth = 1
                     while i < n and depth > 0:
@@ -1841,32 +1966,60 @@ def _find_zsh_param_flags_end(expr):
                         i += 1
                     if depth != 0:
                         return -1, saw_indirect, saw_eval
+                    arg_body = expr[arg_start : i - 1]
                 else:
                     end = expr.find(close_delim, i)
                     if end == -1:
                         return -1, saw_indirect, saw_eval
+                    arg_body = expr[arg_start:end]
                     i = end + 1
+                if grp == 0 and is_math_first and not SAFE_INT_RE.fullmatch(arg_body):
+                    saw_eval = True
             continue
         i += 1
     return -1, saw_indirect, saw_eval
 
 
+def _validate_param_subscript_chain(rest):
+    """Validate any chained `[sub]` suffixes at the start of `rest` and return the remaining tail."""
+    while rest.startswith("["):
+        close = rest.find("]", 1)
+        if close == -1:
+            raise PolicyError("Malformed array subscript inside parameter expansion")
+        sub = rest[1:close]
+        if not SAFE_SUBSCRIPT_RE.fullmatch(sub):
+            raise PolicyError("Dynamic array subscript inside parameter expansion cannot be checked safely")
+        rest = rest[close + 1 :]
+    return rest
+
+
 def _record_param_expr_assignment(expr, target_env):
-    """Inspect `${...}` for eval flags (`e`/`%`), dynamic subscripts/slices, and variable assignments."""
+    """Inspect `${...}` for eval/glob flags, dynamic/chained subscripts/slices, and variable assignments."""
     saw_indirect = False
     body = expr
     if expr.startswith("("):
         flag_end, saw_indirect, saw_eval = _find_zsh_param_flags_end(expr)
         if saw_eval:
-            raise PolicyError("Zsh parameter evaluation flags (e/%) cannot be checked safely")
+            raise PolicyError("Zsh parameter evaluation flags (e/%/#/math) cannot be checked safely")
         if flag_end == -1:
             raise PolicyError("Malformed parameter expansion flags")
         body = expr[flag_end + 1 :]
+    if body.startswith("~"):
+        raise PolicyError("Zsh ~ glob-substitution expansion cannot be checked safely")
+    if body.startswith("${"):
+        inner_close = _find_matching_brace(body, 1)
+        tail = _validate_param_subscript_chain(body[inner_close + 1 :])
+        if tail.startswith(":") and not tail.startswith((":-", ":+", ":?", ":=", "::=")) and not SAFE_SLICE_RE.fullmatch(tail):
+            raise PolicyError("Dynamic parameter slice or modifier cannot be checked safely")
+        if "::=" in body or (saw_indirect and (":=" in body or "=" in body)):
+            target_env.add(ENV_EXEC_WILDCARD)
+        return
     match = PARAM_VAR_PREFIX_RE.match(body)
     if match:
         var, subscript, rest = match.group(1), match.group(2), match.group(3)
         if subscript is not None and not SAFE_SUBSCRIPT_RE.fullmatch(subscript):
             raise PolicyError("Dynamic array subscript inside parameter expansion cannot be checked safely")
+        rest = _validate_param_subscript_chain(rest)
         if PARAM_ASSIGN_OP_RE.match(rest):
             if var[0].isalpha() or var[0] == "_":
                 target_env.add(var)
@@ -1881,7 +2034,7 @@ def _record_param_expr_assignment(expr, target_env):
 
 
 def _collect_param_assignments(raw, target_env):
-    """Inspect every `${...}` outside single quotes for eval flags, dynamic subscripts/slices, and assignments."""
+    """Inspect every `${...}` outside single quotes for eval flags, subscripts/slices, and assignments."""
     if "${" not in raw:
         return
     in_single = False
@@ -1931,9 +2084,11 @@ def _collect_read_env(tokens, script_env):
                 rem = chars[pos + 1 :]
                 if ch in {"a", "A"}:
                     if rem:
-                        script_env.add(rem.split("?", 1)[0].split("[", 1)[0])
+                        lhs = rem.split("?", 1)[0]
+                        _validate_var_target(lhs, _is_control_expansion(tok), "read")
+                        script_env.add(lhs.split("[", 1)[0])
                     elif i + 1 < len(tokens) and not tokens[i + 1][0].startswith("-"):
-                        _record_assigned_var(tokens[i + 1], script_env)
+                        _record_assigned_var(tokens[i + 1], script_env, "read")
                         step = 2
                     break
                 if ch in {"t", "k", "n", "N", "u"}:
@@ -1971,9 +2126,10 @@ def _collect_print_env(exe, tokens, script_env):
             rem = chars[pos + 1 :]
             if ch == "v":
                 if rem:
+                    _validate_var_target(rem, _is_control_expansion(tok), exe)
                     script_env.add(rem.split("[", 1)[0])
                 elif i + 1 < len(tokens):
-                    _record_assigned_var(tokens[i + 1], script_env)
+                    _record_assigned_var(tokens[i + 1], script_env, exe)
                     step = 2
                 break
             if ch in val_chars:
@@ -2017,24 +2173,30 @@ def _collect_var_builtin_env(exe, tokens, script_env):
         _record_assigned_var(tok, script_env)
 
 
+def _collect_set_env(tokens, script_env):
+    """Collect zsh `set -A` array targets and shell export options from `set`."""
+    for idx in range(1, len(tokens)):
+        word = tokens[idx][0]
+        if word == "--":
+            break
+        if word in {"-A", "+A"} and idx + 1 < len(tokens):
+            _record_assigned_var(tokens[idx + 1], script_env, "set -A")
+        elif word.startswith(("-", "+")) and not word.startswith(("--", "++")) and "A" in word[1:]:
+            pos = word.find("A", 1)
+            rem = word[pos + 1 :]
+            if rem:
+                _validate_var_target(rem, _is_control_expansion(tokens[idx]), "set -A")
+                script_env.add(rem.split("[", 1)[0])
+            elif idx + 1 < len(tokens):
+                _record_assigned_var(tokens[idx + 1], script_env, "set -A")
+
+
 def _collect_script_env(tokens, script_env):
     """Collect variable names affected by shell option/export/assignment builtins (`set`, `read`, `printf -v`, `print -v`, etc.)."""
     exe = Path(tokens[0][0]).name
     if exe in {"set", "setopt", "emulate"}:
         if exe == "set":
-            for idx in range(1, len(tokens)):
-                word = tokens[idx][0]
-                if word == "--":
-                    break
-                if word in {"-A", "+A"} and idx + 1 < len(tokens):
-                    _record_assigned_var(tokens[idx + 1], script_env)
-                elif word.startswith(("-", "+")) and not word.startswith(("--", "++")) and "A" in word[1:]:
-                    pos = word.find("A", 1)
-                    rem = word[pos + 1 :]
-                    if rem:
-                        script_env.add(rem)
-                    elif idx + 1 < len(tokens):
-                        _record_assigned_var(tokens[idx + 1], script_env)
+            _collect_set_env(tokens, script_env)
         if any(
             _enables_export_opt(t[0])
             or (t[0].startswith("-") and not t[0].startswith("--") and any(ch in "ak" for ch in t[0][1:]))
@@ -2088,7 +2250,8 @@ def _collect_script_env(tokens, script_env):
         for tok in tokens[1:]:
             if tok[0].startswith("-"):
                 continue
-            script_env.add(ENV_WILDCARD if _is_control_expansion(tok) else tok[0])
+            _validate_var_target(tok[0], _is_control_expansion(tok), "unset")
+            script_env.add(tok[0].split("[", 1)[0])
 
 
 def commands(text, depth=0):

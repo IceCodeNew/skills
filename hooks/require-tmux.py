@@ -23,8 +23,9 @@ from _hook_common import (
 
 DEV_ACTIONS = {"dev", "start", "serve"}
 NPM_RESTART_ACTIONS = {"restart", "res", "rest", "resta", "restar"}
+PKG_INSTALL_SUBCOMMANDS = {"install", "i", "add", "remove", "rm", "uninstall", "un", "update", "up"}
 PKG_NON_DEV_SUBCOMMANDS = {
-    "install", "i", "add", "remove", "rm", "uninstall", "un", "update", "up",
+    *PKG_INSTALL_SUBCOMMANDS,
     "test", "t", "tst", "build", "lint", "typecheck", "check", "ci", "pack",
     "publish", "info", "view", "list", "ls", "why", "outdated", "audit", "init", "create",
 }
@@ -101,11 +102,14 @@ def _is_pkg_run_dev_server(exe, args):
 
 def _is_pnpm_dev_server(args):
     cands = pnpm_candidate_subcommands(args, 0, is_word_tuple=False)
-    if cands and args[cands[0]] in PKG_NON_DEV_SUBCOMMANDS:
+    if len(cands) == 1 and args[cands[0]] in PKG_NON_DEV_SUBCOMMANDS:
         return False
-    for cand_idx in cands:
+    first_is_install = bool(cands) and args[cands[0]] in PKG_INSTALL_SUBCOMMANDS
+    for pos, cand_idx in enumerate(cands):
         rest = args[cand_idx:]
         if not rest:
+            continue
+        if pos > 0 and first_is_install and rest[0] not in {"run", "exec", "dlx", "recursive", "multi", "m", "with", "dev", "start"}:
             continue
         if rest[0] in {"recursive", "multi", "m"} and _is_pnpm_dev_server(rest[1:]):
             return True
@@ -140,7 +144,8 @@ def _is_pkg_dev_server(exe, args):
         if matched:
             index += step
             continue
-        # Unknown leading flag: check any exec/run subcommand or top-level dev action before a known non-dev subcommand.
+        # Unknown leading flag: check any exec/run subcommand or top-level dev action,
+        # stopping early only on package-install subcommands (so `--unknown-val test start` still catches `start`).
         tail = args[index + 1 :]
         for pos, tok in enumerate(tail):
             if tok == "--":
@@ -152,7 +157,7 @@ def _is_pkg_dev_server(exe, args):
             if not tok.startswith("-"):
                 if tok in top_actions:
                     return True
-                if tok in PKG_NON_DEV_SUBCOMMANDS:
+                if tok in PKG_INSTALL_SUBCOMMANDS:
                     return False
         return False
     rest = args[index:]
