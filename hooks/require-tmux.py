@@ -10,10 +10,12 @@ from _hook_common import (
     PKG_RUN_SUBCOMMANDS,
     PKG_RUNNERS,
     PKG_VALUE_FLAGS_BY_RUNNER,
+    PNPM_BUILTIN_SUBCOMMANDS,
     canonical_pkg_runner,
     commands,
     deny,
     pkg_exec_option_flags,
+    pnpm_candidate_subcommands,
     run,
     shell_texts,
     step_pkg_option,
@@ -99,9 +101,27 @@ def _is_pkg_run_dev_server(exe, args):
 
 def _is_pkg_dev_server(exe, args):
     runner = canonical_pkg_runner(exe)
+    top_actions = DEV_ACTIONS | (NPM_RESTART_ACTIONS if runner == "npm" else set())
+    if runner == "pnpm":
+        for cand_idx in pnpm_candidate_subcommands(args, 0, is_word_tuple=False):
+            rest = args[cand_idx:]
+            if not rest:
+                continue
+            if rest[0] in {"recursive", "multi", "m"} and _is_pkg_dev_server("pnpm", rest[1:]):
+                return True
+            if rest[0] == "with" and len(rest) > 1 and _is_pkg_dev_server("pnpm", rest[2:]):
+                return True
+            if rest[0] in top_actions:
+                return True
+            if rest[0] in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server("pnpm", rest[1:]):
+                return True
+            if rest[0] in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(rest[1:], "pnpm", rest[0]):
+                return True
+            if rest[0] not in PNPM_BUILTIN_SUBCOMMANDS and _is_dev_server(rest):
+                return True
+        return False
     value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(runner, set())
     bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(runner, set())
-    top_actions = DEV_ACTIONS | (NPM_RESTART_ACTIONS if runner == "npm" else set())
     index = 0
     while index < len(args) and args[index].startswith("-"):
         flag = args[index]
@@ -131,11 +151,6 @@ def _is_pkg_dev_server(exe, args):
     rest = args[index:]
     if not rest:
         return False
-    if runner == "pnpm":
-        if rest[0] in {"recursive", "multi", "m"}:
-            return _is_pkg_dev_server("pnpm", rest[1:])
-        if rest[0] == "with" and len(rest) > 1:
-            return _is_pkg_dev_server("pnpm", rest[2:])
     if rest[0] in top_actions:
         return True
     if rest[0] in PKG_RUN_SUBCOMMANDS:
