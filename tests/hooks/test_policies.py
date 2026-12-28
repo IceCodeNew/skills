@@ -646,6 +646,11 @@ class UserSafety(unittest.TestCase):
             "pnpm --env-file=/tmp/evil.env test",
             "pnpm --env-file /tmp/evil.env git x",
             "pnpm test --env-file /tmp/evil.env",
+            "pnpx --env-file /tmp/evil.env echo hi",
+            "pnpm --cache-dir /tmp/c install --config.script-shell=/tmp/evil.sh",
+            "pnpm --cache-dir /tmp/c install --env-file /tmp/evil.env",
+            "pnpm m --filter exec install --config.script-shell=/tmp/evil.sh",
+            "pnpm m --filter exec install --env-file /tmp/evil.env",
             "bun -c run rm -f work",
             "bun --inspect run rm -f work",
             "bun -c run git push origin main",
@@ -747,6 +752,28 @@ class UserSafety(unittest.TestCase):
             "zsh -c ': ${(s:)a:)XDG_CONFIG_HOME:=/tmp/evil}; git x'",
             "zsh -c 'X=HOME; : ${(j:)a/:P)X::=/tmp/evil}; git x'",
             "zsh -c ': ${(l:5::):)HOME::=/tmp/evil}; git x'",
+            "zsh -c 'X=\"\\$(rm -f work)\"; : ${(e)X}'",
+            "zsh -c 'X=\"\\${HOME::=/tmp/evil}\"; : ${(e)X}; git x'",
+            "zsh -c 'setopt promptsubst; X=\"\\$(rm -f work)\"; : ${(%%)X}'",
+            "zsh -c 'setopt promptvars; print -P \"\\$(rm -f work)\"'",
+            "zsh -c 'setopt promptsubst; print -P \"\\$(rm -f work)\"'",
+            "zsh -o promptsubst -c 'print -P \"\\$(rm -f work)\"'",
+            "zsh -c 'unsetopt nopromptsubst; print -P \"\\$(rm -f work)\"'",
+            "zsh -c 'setopt globsubst; X=\".(e:rm -f work:)\"; : $X'",
+            "zsh -c 'HISTSIZE=10; print -s \"rm -f work\"; print -s \"true\"; r 1'",
+            "zsh -c 'print -z /tmp/evil; getln HOME; git x'",
+            "zsh -c 'set -A fpath /tmp/evil; zsh -c true'",
+            "zsh -c 'read -A fpath <<< /tmp/evil; zsh -c true'",
+            "bash -c 'X=\"a[\\$(rm -f work)]\"; let \"$X\"'",
+            "bash -c 'X=\"a[\\$(rm -f work)]\"; declare -i y=\"$X\"'",
+            "bash -c 'X=\"a[\\$(rm -f work)]\"; typeset -i y=X'",
+            "bash -c 'X=\"a[\\$(rm -f work)]\"; local -i y=\"$X\"'",
+            "bash -c 'X=\"a[\\$(rm -f work)]\"; : ${b[$X]}'",
+            "bash -c 'X=\"a[\\$(rm -f work)]\"; : ${b[X]}'",
+            "bash -c 'b=abc; X=\"a[\\$(rm -f work)]\"; : ${b:$X}'",
+            "bash -c 'b=abc; X=\"a[\\$(rm -f work)]\"; : ${b:0:$X}'",
+            "bash -c 'b=abc; X=\"a[\\$(rm -f work)]\"; : ${b:X}'",
+            "bash -c 'set -- abc; X=\"a[\\$(rm -f work)]\"; : \"${1:$X}\"'",
             "mapfile -t HOME <<< /tmp/evil; git x",
             "readarray -t HOME <<< /tmp/evil; git x",
             "zsh -c 'vared -p x HOME; git x'",
@@ -1047,6 +1074,9 @@ class UserSafety(unittest.TestCase):
                 "pnpm --offline test",
                 "pnpm -D add serve",
                 "pnpm --frozen-lockfile install serve",
+                "pnpm --no-lockfile add serve",
+                "pnpm --strict-peer-dependencies install serve",
+                "pnpm --some-unlisted-bool add serve",
                 "pnpm -C /tmp --ignore-scripts install serve",
                 "pnpm rm react",
                 "pnpm --color exec echo ok",
@@ -1094,6 +1124,9 @@ class UserSafety(unittest.TestCase):
             "HOME=/tmp/test; pytest",
             'echo "${HOME:-/tmp/fallback}"; git status',
             'echo "${(u)FOO:-a)HOME=1}"; git status',
+            'echo "${b[0]}" "${b[@]}" "${b:0:3}" "${1:-default}"; git status',
+            'zsh -c \'print -f "%s" foo -P\'',
+            'declare -r x="$1"; git status',
             'printf "$MSG"; git status',
             "read -r line <<< hi; git status",
             "for f in a b; do git status; done",
@@ -1120,6 +1153,14 @@ class UserSafety(unittest.TestCase):
         ):
             self.assertEqual(self.invoke("pre", benign), {}, benign)
             self.assertEqual(self.portable(benign), {"decision": "allow"}, benign)
+
+        # Verify targeted guard reasons (not incidental bashlex syntax errors) for shell/param checks.
+        self.assertIn("evaluation flags", self.assert_denied("pre", "zsh -c 'X=\"\\$(rm -f work)\"; : ${(e)X}'"))
+        self.assertIn("promptsubst", self.assert_denied("pre", "zsh -o promptsubst -c 'print -P \"\\$(rm -f work)\"'"))
+        self.assertIn("Dynamic shell execution", self.assert_denied("pre", "zsh -c 'print -P \"\\$(rm -f work)\"'"))
+        self.assertIn("Dynamic array subscript", self.assert_denied("pre", "bash -c 'X=\"a[\\$(rm -f work)]\"; : ${b[$X]}'"))
+        self.assertIn("Dynamic parameter slice", self.assert_denied("pre", "bash -c 'b=abc; X=\"a[\\$(rm -f work)]\"; : ${b:$X}'"))
+        self.assertIn("shell-control", self.assert_denied("pre", "zsh -c 'set -A fpath /tmp/evil; zsh -c true'"))
 
         # 3. Non-vacuous PR merge flag spoofing, bundled short flags, chdir, and gh api bypasses.
         self.prompt("允许合并 PR #12")

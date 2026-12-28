@@ -99,27 +99,34 @@ def _is_pkg_run_dev_server(exe, args):
     return bool(index < len(args) and args[index] in DEV_ACTIONS)
 
 
+def _is_pnpm_dev_server(args):
+    cands = pnpm_candidate_subcommands(args, 0, is_word_tuple=False)
+    if cands and args[cands[0]] in PKG_NON_DEV_SUBCOMMANDS:
+        return False
+    for cand_idx in cands:
+        rest = args[cand_idx:]
+        if not rest:
+            continue
+        if rest[0] in {"recursive", "multi", "m"} and _is_pnpm_dev_server(rest[1:]):
+            return True
+        if rest[0] == "with" and len(rest) > 1 and _is_pnpm_dev_server(rest[2:]):
+            return True
+        if rest[0] in DEV_ACTIONS:
+            return True
+        if rest[0] in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server("pnpm", rest[1:]):
+            return True
+        if rest[0] in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(rest[1:], "pnpm", rest[0]):
+            return True
+        if rest[0] not in PNPM_BUILTIN_SUBCOMMANDS and _is_dev_server(rest):
+            return True
+    return False
+
+
 def _is_pkg_dev_server(exe, args):
     runner = canonical_pkg_runner(exe)
-    top_actions = DEV_ACTIONS | (NPM_RESTART_ACTIONS if runner == "npm" else set())
     if runner == "pnpm":
-        for cand_idx in pnpm_candidate_subcommands(args, 0, is_word_tuple=False):
-            rest = args[cand_idx:]
-            if not rest:
-                continue
-            if rest[0] in {"recursive", "multi", "m"} and _is_pkg_dev_server("pnpm", rest[1:]):
-                return True
-            if rest[0] == "with" and len(rest) > 1 and _is_pkg_dev_server("pnpm", rest[2:]):
-                return True
-            if rest[0] in top_actions:
-                return True
-            if rest[0] in PKG_RUN_SUBCOMMANDS and _is_pkg_run_dev_server("pnpm", rest[1:]):
-                return True
-            if rest[0] in PKG_EXEC_SUBCOMMANDS and _is_npx_dev_server(rest[1:], "pnpm", rest[0]):
-                return True
-            if rest[0] not in PNPM_BUILTIN_SUBCOMMANDS and _is_dev_server(rest):
-                return True
-        return False
+        return _is_pnpm_dev_server(args)
+    top_actions = DEV_ACTIONS | (NPM_RESTART_ACTIONS if runner == "npm" else set())
     value_flags = PKG_VALUE_FLAGS_BY_RUNNER.get(runner, set())
     bool_flags = PKG_BOOL_FLAGS_BY_RUNNER.get(runner, set())
     index = 0
