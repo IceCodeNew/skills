@@ -19,6 +19,6 @@ Except docs-only, match changes, traced paths, shebangs or explicit requests onl
 - [shell](languages/shell.md): sh/bash/zsh/Make/Ninja/CMake/CI scripts
 - [typescript](languages/typescript.md): TS/JS/TSX/JSX/Node/frontend/package.json
 
-Load matching magpie-skills by phase except self, code-review-page, manual-only or redundant coding-protocol/keel/karpathy-guidelines.
+Load relevant skills for this phase. Skip self, code-review-page, manual-only skills and duplicate guidance.
 GitHub owner/repo/tree/main/skills/SKILL: eos=IceCodeNew/the-elements-of-style, psiace=IceCodeNew/psiace-skills; tob=trailofbits/skills/tree/main/plugins/SKILL/skills/SKILL.
 Prefer trusted local copies; preserve edits; keep private code local. Report missing URLs/skips; continue. Installs/updates in writable development only: approval, fresh external directory, pin/verify version (skills: clone at full SHA).
