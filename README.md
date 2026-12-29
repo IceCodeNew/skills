@@ -30,9 +30,27 @@ Prerequisites: Python 3 and `uv`, plus `git` and `gh` for branch checks and `@de
 | Hook ([`hooks/`](hooks/)) | Behavior |
 | --- | --- |
 | `block-rm` | Rejects shell `rm` across permission modes; directs callers to `trash-put` or `trash`. |
-| `protected-branches` | Blocks direct pushes to protected branches and unauthorized PR merges (Claude Code bypass mode accepts `允许合并 PR #12`; other harnesses block recognized merges). |
+| `protected-branches` | Blocks protected pushes without a [push grant](#authorize-a-protected-push). Claude Code bypass mode accepts `允许合并 PR #12` for merges. Other harnesses block recognized merges. |
 | `require-tmux` | Keeps common development servers inside a `tmux` session. |
 | `post-edit-check` | Runs bounded file-local diagnostics (`ruff`, `oxlint`, `rustfmt`, `gofmt`) after edits. |
+
+### Authorize a protected push
+
+In Claude Code or Alma, send one instruction as a standalone text message. Existing Alma installations need to rerun `python3 harness/install.py alma` and restart Alma to register the message hook.
+
+| Message | Scope |
+| --- | --- |
+| `允许 push main 分支` | The workspace's `origin` push destination, branch `main`. |
+| `允许 push main 分支 到 fork` | The push destination of the workspace's `fork` remote. |
+| `允许 push release/v2 分支 到 owner/repo` | Branch `release/v2` in `github.com/owner/repo`, including from another checkout. |
+| `撤销 push main 分支` | Revoke `main` for every destination in this session. |
+| `撤销所有推送授权` | Revoke all push grants in this session. |
+
+For example, after granting `main` on `fork`, the agent can run `git -C '/path/to/checkout' push fork main:refs/heads/main` as a standalone command. The hook resolves the remote again in that checkout. The host, repository and case-sensitive branch must match the grant.
+
+Grants last until revoked within the same session or Alma thread. They cover ordinary pushes to one branch at one destination. They exclude force pushes, deletions, bulk updates and PR merges. GitHub still enforces its own branch rules.
+
+The hooks trust the host's user-message events. Alma does not distinguish automated text from typed text in this event, so use grants only in threads with trusted senders. Pi and dsh have no grant intake and continue to block protected pushes.
 
 ## Subagents and system prompt
 
