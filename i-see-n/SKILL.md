@@ -1,6 +1,6 @@
 ---
 name: i-see-n
-description: "Use when reviewing files/diffs/branches/PRs/stacks or designing, writing, fixing or refactoring code/docs (including Safe C/C++ ports/compiler fixes). Not for HTML walkthroughs (code-review-page)."
+description: "Find defects read-only. Use when reviewing files/diffs/branches/PRs/stacks or designing, writing, fixing or refactoring code/docs, including Safe C/C++. Not for HTML walkthroughs (code-review-page)."
 when_to_use: "i-see-n, fast 套件, 设计代码, 开发代码, 修复代码, 修 bug, 重构代码, 写文档, 代码评审, 评审 PR, 看看 diff, 审查分支, 堆叠 PR 评审, 消融实验, safecc, safec++, Safe C, Safe C++, code review, review PR, fast profile, fix bug, ablation"
 dispatch_intent: "Route reviews and development"
 ---
