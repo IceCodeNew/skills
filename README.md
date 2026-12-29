@@ -36,21 +36,33 @@ Prerequisites: Python 3 and `uv`, plus `git` and `gh` for branch checks and `@de
 
 ### Authorize a protected push
 
-In Claude Code or Alma, send one instruction as a standalone text message. Existing Alma installations need to rerun `python3 harness/install.py alma` and restart Alma to register the message hook.
+Send one instruction as a standalone text message. Both `推送` and `push` work with or without `允许`. A direct instruction grants access until you revoke it in that session. The hook does not run Git for you.
 
 | Message | Scope |
 | --- | --- |
-| `允许 push main 分支` | The workspace's `origin` push destination, branch `main`. |
-| `允许 push main 分支 到 fork` | The push destination of the workspace's `fork` remote. |
-| `允许 push release/v2 分支 到 owner/repo` | Branch `release/v2` in `github.com/owner/repo`, including from another checkout. |
-| `撤销 push main 分支` | Revoke `main` for every destination in this session. |
+| `允许推送 master 分支` | Grant `master` at the workspace's `origin` push destination. |
+| `推送 release 分支` | Grant `release` at `origin`. |
+| `允许 push main 分支 到 fork` | Grant `main` at the push destination of the workspace's `fork` remote. |
+| `推送 release/v2 分支 到 owner/repo` | Grant `release/v2` in `github.com/owner/repo`, including from another checkout. |
+| `撤销推送 master 分支` | Revoke `master` for every destination in this session. |
 | `撤销所有推送授权` | Revoke all push grants in this session. |
 
 For example, after granting `main` on `fork`, the agent can run `git -C '/path/to/checkout' push fork main:refs/heads/main` as a standalone command. The hook resolves the remote again in that checkout. The host, repository and case-sensitive branch must match the grant.
 
-Grants last until revoked within the same session or Alma thread. They cover ordinary pushes to one branch at one destination. They exclude force pushes, deletions, bulk updates and PR merges. GitHub still enforces its own branch rules.
+Grants cover ordinary pushes to one branch at one destination. They exclude force pushes, deletions, bulk updates and PR merges. GitHub still enforces its own branch rules.
 
-The hooks trust the host's user-message events. Alma does not distinguish automated text from typed text in this event, so use grants only in threads with trusted senders. Pi and dsh have no grant intake and continue to block protected pushes.
+### Connect a harness
+
+The bundled adapters share one policy. Rerun the installer and restart your harness after upgrading to register the prompt event. Pi accepts interactive input only. Use grants only in sessions with trusted senders: a harness may flatten attachments or forward automated messages as plain text.
+
+For a custom adapter, send one JSON event per invocation of `harness/policy-cli.py` on stdin. Supply a stable, host-qualified `session_id` from the harness on both events. Only label a standalone user message as `source: "user"`. Never take that label or the session ID from tool arguments.
+
+```jsonl
+{"event":"user_prompt","source":"user","session_id":"editor:42","cwd":"/work/repo","input":{"text":"推送 release 分支"}}
+{"event":"pre_tool","session_id":"editor:42","cwd":"/work/repo","tool":"bash","input":{"command":"git push origin release"}}
+```
+
+An `allow` response to `user_prompt` lets the message through. Check the separate `pre_tool` decision before running the command. Without a matching session grant the hook denies protected pushes.
 
 ## Subagents and system prompt
 
