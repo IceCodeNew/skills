@@ -5,8 +5,6 @@
 - **Creating or modifying a skill:** You must follow the [skill-creator specification](https://github.com/anthropics/skills/blob/main/skills/skill-creator/SKILL.md) in full.
 - **Every change, including documentation:** Before submitting, you must review the entire diff with the full [i-see-n](i-see-n/SKILL.md) review suite. Load [fast](i-see-n/profiles/fast.md), then complete both read-only phases in order: [review](i-see-n/profiles/review.md) and [deep](i-see-n/profiles/deep.md).
 
-When changing `i-see-n` checks, update the [review source map](docs/i-see-n-sources.md) with the rule's origin and comparison revision.
-
 ## Run the checks
 
 From the repository root, run the checks for the files you changed. The [Skills workflow](.github/workflows/skills.yml) specifies the CI environment for each suite.
