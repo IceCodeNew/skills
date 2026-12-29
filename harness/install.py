@@ -48,12 +48,19 @@ def _configure_alma(directory, python, uninstall):
     data = json.loads(path.read_text()) if path.exists() else {}
     hooks = data.setdefault("hooks", {})
     run_cmd = shlex.join([str(python), "-E", "-s", str(POLICY), "--host", "alma"])
-    for event, matcher in (("tool.willExecute", f"^(?:Bash|{MCP})$"), ("tool.didExecute", "^(?:Write|Edit)$")):
+    for event, matcher in (
+        ("chat.message.willSend", r"^(?:(?:允许|撤销|推送|push )[^\r\n]*分支|撤销所有推送授权)"),
+        ("tool.willExecute", f"^(?:Bash|{MCP})$"),
+        ("tool.didExecute", "^(?:Write|Edit)$"),
+    ):
         groups = []
         for group in hooks.get(event, []):
-            remaining = [item for item in group.get("hooks", []) if item.get("command") != run_cmd]
-            if remaining:
-                groups.append({**group, "hooks": remaining} if len(remaining) != len(group.get("hooks", [])) else group)
+            commands = group.get("hooks", [])
+            remaining = [item for item in commands if item.get("command") != run_cmd]
+            if len(remaining) == len(commands):
+                groups.append(group)
+            elif remaining:
+                groups.append({**group, "hooks": remaining})
         if not uninstall:
             groups.append({"matcher": matcher, "hooks": [{"command": run_cmd, "timeout": 35000, "enabled": True}]})
         if groups:
@@ -69,14 +76,13 @@ def _configure_alma(directory, python, uninstall):
 def _configure_dsh(directory, python, uninstall):
     config = directory / "safety-hooks.json"
     hook = {"type": "command", "command": shlex.join([str(python), "-E", "-s", str(POLICY), "--host", "dsh"]), "timeout": 35}
-    content = json.dumps(
-        {
-            "PreToolUse": [{"matcher": f"^(?:bash|mcp__{MCP})$", "hooks": [hook]}],
-            "PostToolUse": [{"matcher": "^(?:edit|write|apply_patch)$", "hooks": [hook]}],
-        },
-        indent=2,
-    ) + "\n"
-    if config.exists() and config.read_text() != content:
+    tool_hooks = {
+        "PreToolUse": [{"matcher": f"^(?:bash|mcp__{MCP})$", "hooks": [hook]}],
+        "PostToolUse": [{"matcher": "^(?:edit|write|apply_patch)$", "hooks": [hook]}],
+    }
+    content = json.dumps({**tool_hooks, "UserPromptSubmit": [{"hooks": [hook]}]}, indent=2) + "\n"
+    # Only migrate the exact tool-only config written by the previous installer.
+    if config.exists() and config.read_text() not in (content, json.dumps(tool_hooks, indent=2) + "\n"):
         raise SystemExit(f"Refusing to overwrite unrelated hooks in {config}")
     # Re-serializing the whole profile can discard comments or change !!js values.
     block = (

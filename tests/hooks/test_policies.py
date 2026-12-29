@@ -121,7 +121,9 @@ class UserSafety(unittest.TestCase):
         return self.invoke("record", hook_event_name="UserPromptSubmit", prompt=text, **values)
 
     def portable(self, command=None, **fields):
-        event = {"event": "pre_tool", "tool": "bash", "input": {"command": command}, "cwd": str(self.root), **fields}
+        event = {"cwd": str(self.root), **fields}
+        if event.get("event") != "user_prompt":
+            event = {"event": "pre_tool", "tool": "bash", "input": {"command": command}, **event}
         res = subprocess.run(
             [PYTHON, "-E", "-s", HOOKS.parent / "harness/policy-cli.py"],
             input=json.dumps(event), text=True, capture_output=True, check=True, env=self.env, timeout=15,
@@ -283,6 +285,106 @@ class UserSafety(unittest.TestCase):
         for url in ("https://github.com/owner/repo.git", "https://github.com/other/repo.git"):
             self.git("remote", "set-url", "--add", "--push", "origin", url)
         self.assert_denied("pre", "git push origin feature")
+
+    def test_chinese_push_instructions_grant_only_the_named_branch(self):
+        for branch, text in (("master", "允许推送 master 分支"), ("release", "推送 release 分支")):
+            with self.subTest(text=text):
+                cmd = f"git -C . push origin HEAD:refs/heads/{branch}"
+                for other in (f"不要{text}", f"例如：{text}", f"{text}吗？", f"{text}\n还有其他任务", f"`{text}`"):
+                    self.prompt(other)
+                self.assert_denied("pre", cmd)
+                self.prompt(text)
+                self.assert_allowed("pre", cmd)
+                self.assert_denied("pre", "git push origin main")
+                self.prompt(f"撤销推送 {branch} 分支")
+                self.assert_denied("pre", cmd)
+
+    def test_dsh_prompt_and_pre_tool_use_the_same_session(self):
+        def send(kind, session, **fields):
+            payload = {"hook_event_name": kind, "session_id": session, "cwd": str(self.root), **fields}
+            return subprocess.run(
+                [PYTHON, "-E", "-s", HOOKS.parent / "harness/policy-cli.py", "--host", "dsh"],
+                input=json.dumps(payload), text=True, capture_output=True, env=self.env, timeout=15, check=False,
+            ).returncode
+
+        for branch, text in (("master", "允许推送 master 分支"), ("release", "推送 release 分支")):
+            with self.subTest(text=text):
+                tool = {"tool_name": "bash", "tool_input": {"command": f"git push origin {branch}"}}
+                self.assertEqual(send("PreToolUse", "one", **tool), 2)
+                self.assertEqual(send("UserPromptSubmit", "one", prompt=text), 0)
+                self.assertEqual(send("PreToolUse", "one", **tool), 0)
+                self.assertEqual(send("PreToolUse", "two", **tool), 2)
+                self.assertEqual(self.portable(tool["tool_input"]["command"], session_id="one")["decision"], "deny")
+                self.assertEqual(send("UserPromptSubmit", "one", prompt="撤销所有推送授权"), 0)
+                self.assertEqual(send("PreToolUse", "one", **tool), 2)
+
+    def test_portable_push_events_require_a_user_message_and_same_session(self):
+        cmd = "git push origin release"
+        message = {"event": "user_prompt", "source": "user", "input": {"text": "推送 release 分支"}, "session_id": "one"}
+        for extra in ({"source": "agent"}, {"source": None}, {"agent_id": "child"}, {"session_id": " "},
+                      {"input": {**message["input"], "attachments": ["note"]}}):
+            self.portable(**{**message, **extra})
+        self.assertEqual(self.portable(cmd, session_id="one")["decision"], "deny")
+        self.assertEqual(self.portable(**message)["decision"], "allow")
+        self.assertEqual(self.portable(cmd, session_id="one")["decision"], "allow")
+        self.assertEqual(self.portable(cmd, session_id="two")["decision"], "deny")
+        self.assert_denied("pre", cmd, session_id="one")
+        self.assertEqual(self.portable(**{**message, "input": {"text": "撤销所有推送授权"}})["decision"], "allow")
+        self.assertEqual(self.portable(cmd, session_id="one")["decision"], "deny")
+
+    def test_push_grant_follows_the_destination_of_git_C(self):
+        self.git("remote", "add", "fork", "git@github.com:me/repo.git")
+        self.git("init", "-q", "-b", "main", "other checkout")
+        self.git("-C", "other checkout", "remote", "add", "fork", "https://github.com/owner/repo.git")
+        push = "git -C 'other checkout' push fork main:refs/heads/main"
+        self.assert_denied("pre", push)
+        self.prompt("允许 push main 分支 到 fork")
+        self.assert_allowed("pre", "git -C . push fork main:main")
+        self.assert_denied("pre", push)
+        self.assert_denied("pre", "git push origin main")
+        self.git("-C", "other checkout", "remote", "set-url", "--push", "fork", "https://github.com/Me/Repo.git")
+        self.assert_allowed("pre", push)
+        self.assert_denied("pre", push, session_id="other-session")
+        self.assert_denied("pre", push.replace("heads/main", "heads/Main"))
+        self.git("-C", "other checkout", "remote", "set-url", "--add", "--push", "fork", "https://github.com/owner/repo.git")
+        self.assert_denied("pre", push)
+
+    def test_push_and_merge_grants_are_independent(self):
+        push = "git push origin main"
+        merge = "gh pr merge 12 -R owner/repo"
+        self.prompt("允许 push main 分支")
+        self.assert_allowed("pre", push)
+        self.assert_denied("merge", merge)
+        self.prompt("允许合并 PR #12")
+        self.prompt("撤销所有合并授权")
+        self.assert_allowed("pre", push)
+        self.prompt("允许合并 PR #12")
+        self.prompt("允许 push release/Next 分支 到 owner/repo")
+        self.git("remote", "remove", "origin")
+        self.prompt("撤销 push main 分支")
+        self.git("remote", "add", "origin", "https://github.com/owner/repo.git")
+        self.assert_denied("pre", push)
+        self.assert_allowed("pre", "git push origin HEAD:refs/heads/release/Next")
+        self.prompt("撤销所有推送授权")
+        self.assert_denied("pre", "git push origin HEAD:refs/heads/release/Next")
+        self.assert_allowed("merge", merge)
+
+    def test_push_grant_requires_a_standalone_prompt_and_an_ordinary_push(self):
+        prompt = "允许 push main 分支"
+        self.prompt("Example: " + prompt)
+        self.prompt(prompt + "\ncontinued")
+        self.prompt(prompt, agent_id="child")
+        self.prompt(prompt, source="automation")
+        self.prompt(prompt, origin={"kind": "agent"})
+        self.assert_denied("pre", "git push origin main")
+        self.prompt(prompt, source="user")
+        self.assert_allowed("pre", "git push -u origin HEAD:refs/heads/main")
+        for args in (
+            "--force origin main", "-uf origin main", "--force-with-lease origin main", "origin +HEAD:main",
+            "origin :refs/heads/main", "--delete origin main", "origin main master", "--tags origin main",
+            "origin main && git status", "origin HEAD:refs/heads/master",
+        ):
+            self.assert_denied("pre", "git push " + args)
 
     def test_push_directory_options(self):
         checkout = self.root / "worktree with spaces"
