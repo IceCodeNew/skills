@@ -54,10 +54,24 @@ class Installation(unittest.TestCase):
 
     def test_alma(self):
         path = self.root / "hooks.json"
-        original = {"hooks": {"tool.willExecute": [{"matcher": "Read", "hooks": [{"command": "true"}]}]}}
+        original = {"hooks": {
+            "tool.willExecute": [{"matcher": "Read", "hooks": [{"command": "true"}]}],
+            "chat.message.willSend": [{"matcher": "^note", "hooks": [{"command": "true"}]}, {"matcher": "^draft", "hooks": []}],
+        }}
         path.write_text(json.dumps(original))
         remove = self.install("alma", path)
         groups = json.loads(path.read_text())["hooks"]
+
+        event = "chat.message.willSend"
+        self.assertEqual(groups[event][:-1], original["hooks"][event])
+        chat = groups[event][-1]
+        grant = "允许 push main 分支"
+        for text in (grant, grant + " 到 fork", grant + " 到 owner/repo", "撤销 push main 分支", "撤销所有推送授权"):
+            self.assertRegex(text, chat["matcher"])
+        for text in ("允许合并 PR #12", "例如：" + grant, "允许 pushy", "请帮我 push main 分支", "撤销所有合并授权"):
+            self.assertNotRegex(text, chat["matcher"])
+        message = {"threadId": "", "content": grant, "parts": [{"type": "text", "text": grant}], "model": "m", "providerId": "p"}
+        self.assertEqual(self.call(["sh", "-c", chat["hooks"][0]["command"]], {"hook": event, "input": message, "matcher": grant}), {})
 
         def send(event, tool, args):
             (group,) = [g for g in groups[event] if re.search(g["matcher"], tool)]

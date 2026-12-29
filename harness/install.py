@@ -48,12 +48,19 @@ def _configure_alma(directory, python, uninstall):
     data = json.loads(path.read_text()) if path.exists() else {}
     hooks = data.setdefault("hooks", {})
     run_cmd = shlex.join([str(python), "-E", "-s", str(POLICY), "--host", "alma"])
-    for event, matcher in (("tool.willExecute", f"^(?:Bash|{MCP})$"), ("tool.didExecute", "^(?:Write|Edit)$")):
+    for event, matcher in (
+        ("chat.message.willSend", r"^(?:(?:允许|撤销) push |撤销所有推送授权)"),
+        ("tool.willExecute", f"^(?:Bash|{MCP})$"),
+        ("tool.didExecute", "^(?:Write|Edit)$"),
+    ):
         groups = []
         for group in hooks.get(event, []):
-            remaining = [item for item in group.get("hooks", []) if item.get("command") != run_cmd]
-            if remaining:
-                groups.append({**group, "hooks": remaining} if len(remaining) != len(group.get("hooks", [])) else group)
+            commands = group.get("hooks", [])
+            remaining = [item for item in commands if item.get("command") != run_cmd]
+            if len(remaining) == len(commands):
+                groups.append(group)
+            elif remaining:
+                groups.append({**group, "hooks": remaining})
         if not uninstall:
             groups.append({"matcher": matcher, "hooks": [{"command": run_cmd, "timeout": 35000, "enabled": True}]})
         if groups:

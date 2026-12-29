@@ -21,7 +21,7 @@ def _text(value, field):
     return value
 
 
-def evaluate(event):
+def evaluate(event, *, session_id):
     if not isinstance(event, dict) or not isinstance(event.get("input"), dict):
         raise PolicyError("Expected a JSON event with an input object")
     tool = _text(event.get("tool"), "tool")
@@ -43,14 +43,15 @@ def evaluate(event):
             if res := import_module(name).check(payload):
                 return {"decision": "deny", "reason": res["hookSpecificOutput"]["permissionDecisionReason"]}
         branches = import_module("protected-branches")
+        payload["session_id"] = session_id
         parsed = branches.check_pushes(payload)
         if not any(branches.merge_target(words, cwd) for _, entries in parsed for words in entries):
             return {"decision": "allow"}
     return {"decision": "deny", "reason": "此处不能合并 PR，请用户自行合并。"}
 
 
-def _eval_host(kind, tool, args, cwd):
-    res = evaluate({"event": kind, "tool": tool, "input": args, "cwd": str(cwd)})
+def _eval_host(kind, tool, args, cwd, *, session_id):
+    res = evaluate({"event": kind, "tool": tool, "input": args, "cwd": str(cwd)}, session_id=session_id)
     if res["decision"] == "deny":
         raise ValueError(res["reason"])
     if res["decision"] == "diagnostic" and kind == "post_edit":
@@ -88,14 +89,43 @@ def _resolve_alma_cwd(ctx):
     return _alma_api("workspaces/" + quote(workspace_id, safe=""))["path"]
 
 
+def _alma_session(ctx):
+    thread = ctx.get("threadId")
+    return "alma:" + thread if isinstance(thread, str) and thread.strip() else None
+
+
+def _record_alma_push(event):
+    call = event["input"]
+    # Trust only Alma's single user text, not attachments, agent messages or tool arguments.
+    if event.keys() - {"hook", "input", "matcher"} or not isinstance(call, dict):
+        return {}
+    if call.keys() - {"threadId", "content", "parts", "model", "providerId", "source", "origin"}:
+        return {}
+    session_id = _alma_session(call)
+    prompt = call.get("content")
+    if not session_id or not isinstance(prompt, str) or call.get("parts") != [{"type": "text", "text": prompt}]:
+        return {}
+    if call.get("source") not in (None, "user") or call.get("origin") not in (None, {"kind": "human"}):
+        return {}
+    # Revocation is session-wide and must work when Alma's workspace API is offline.
+    cwd = _resolve_alma_cwd(call) if prompt.startswith("允许 push ") else Path.cwd()
+    return import_module("protected-branches").record_push({
+        "prompt": prompt, "session_id": session_id, "cwd": str(cwd),
+        "source": call.get("source"), "origin": call.get("origin"),
+    })
+
+
 def _handle_alma(event):
+    if event["hook"] == "chat.message.willSend":
+        return _record_alma_push(event)
     call = event["input"]
     tool, args = call["tool"], call["args"]
-    cwd = _resolve_alma_cwd(call.get("context") or {})
+    ctx = call.get("context") or {}
+    cwd = _resolve_alma_cwd(ctx)
     if event["hook"] == "tool.willExecute":
-        _eval_host("pre_tool", tool, args, cwd)
+        _eval_host("pre_tool", tool, args, cwd, session_id=_alma_session(ctx))
         return {"decision": "allow"}
-    if not (msg := _eval_host("post_edit", tool, args, cwd)):
+    if not (msg := _eval_host("post_edit", tool, args, cwd, session_id=None)):
         return {}
     res = call["result"]
     if isinstance(res, dict):
@@ -107,13 +137,13 @@ def _handle_dsh(event):
     tool, args, cwd = event["tool_name"], event["tool_input"], Path(event["cwd"])
     if event["hook_event_name"] == "PreToolUse":
         target_cwd = cwd / (args.get("workdir") or ".") if tool == "bash" else cwd
-        _eval_host("pre_tool", tool, args, target_cwd)
+        _eval_host("pre_tool", tool, args, target_cwd, session_id=None)
         return {}
     if tool == "apply_patch":
         paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE)
     else:
         paths = [args["file_path"]]
-    msgs = [msg for path in dict.fromkeys(paths) if (msg := _eval_host("post_edit", "edit", {"path": path}, cwd))]
+    msgs = [msg for path in dict.fromkeys(paths) if (msg := _eval_host("post_edit", "edit", {"path": path}, cwd, session_id=None))]
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(msgs)}} if msgs else {}
 
 
@@ -121,7 +151,7 @@ if __name__ == "__main__":
     host = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--host" else None
     try:
         data = json.load(sys.stdin)
-        output = {"alma": _handle_alma, "dsh": _handle_dsh}[host](data) if host else evaluate(data)
+        output = {"alma": _handle_alma, "dsh": _handle_dsh}[host](data) if host else evaluate(data, session_id=None)
     except (PolicyError, OSError, ValueError, KeyError, TypeError, HTTPException, subprocess.SubprocessError) as error:
         if host == "dsh":
             print(error, file=sys.stderr)
