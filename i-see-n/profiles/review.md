@@ -8,7 +8,7 @@ Flag scope creep, mixed optimization/behavior, speculative config/deps, churn an
 
 ## Code only
 
-Apply fast and language checks. Enforce project instructions, lint and formatter per item. For uncovered items require module style for the target version/dialect. Cite violations. Add only compatible safety guidance.
+Apply fast and language checks by version/dialect. Project rules win per item. Apply compatible safety checks. Skip pure formatting. Require style rules only for distinct, concrete error risks. Report overlaps once.
 
 Check names, dense expressions, long conditions, complexity, helper boundaries, redundant guards, parameter count, preserved rationale and one-line reasons near subtle invariants. Check resource bounds, sibling survival on item errors, default/feature-off parity, primitive reuse, heuristic errors on valid/short/reordered inputs, stubs, unset/empty/invalid/sentinel config, filter symmetry, truthful status, atomic writes, validated appends and flush/close errors.
 

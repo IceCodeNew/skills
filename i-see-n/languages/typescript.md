@@ -1,4 +1,4 @@
-Prettier defaults. Validate external data at runtime.
+Validate external data; TS assertions do not.
 
 - RPC/JSON/forms: distinguish absent/undefined/null/{}/blank before encoding to avoid overwrites.
 - Check form reinit/cache refresh after fetch errors/saves. Sync generated clients to schemas.

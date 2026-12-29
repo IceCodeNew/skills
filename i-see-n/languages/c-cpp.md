@@ -1,4 +1,4 @@
-# LLVM style; SEI CERT C/C++
+# SEI CERT C/C++
 
 Review statically. Safe C/C++ only (`safecc`, `safec++`, `-fsafe-c`, `-fsafe-cxx`): flag `__unsafe` misuse, annotation/bounds/span mismatches and weaker flags. Safe dev: load `safe-c`/`safe-cxx` (safe-c-project/safe-c-skill). Follow mode prompt; unanswered: Assess read-only; stop unless explicitly fixing errors. Fix causes. Avoid `[&]` on mutated locals under `-fsafe-cxx`.
 

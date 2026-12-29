@@ -1,4 +1,4 @@
-Follow PEP 8. Load friendly-python (psiace); for Pydantic add pydantic (pydantic/skills). In dev load modern-python (tob).
+Flag swallowed errors. Load friendly-python (psiace); for Pydantic add pydantic (pydantic/skills). In dev load modern-python (tob).
 Review pyproject.toml/lockfiles statically; no PATH shims.
 
 `spawn`: importable top-level workers; `__main__` guards startup only.
