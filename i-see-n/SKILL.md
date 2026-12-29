@@ -7,7 +7,7 @@ dispatch_intent: "Route reviews and development"
 
 Load [fast](profiles/fast.md) throughout from the specified skill checkout.
 
-- Default review: [Phase 1](profiles/review.md), then [Phase 2](profiles/deep.md) unless fast-only. Read-only: no checkout changes, patching, installs or untrusted builds/execution. Scratch outside; if fetch/temp forbidden use local objects in memory. Finish review before fast development for explicitly approved fixes.
+- Review: read and run [Phase 1](profiles/review.md), then [Phase 2](profiles/deep.md) unless fast-only. Read-only: no checkout changes, patching, installs or untrusted builds/execution. Scratch outside; if fetch/temp forbidden use local objects in memory. Finish review before fast development for explicitly approved fixes.
 - Development: fast only; add [code](profiles/code.md) unless docs-only. Design read-only.
 
 Except docs-only, match changes, traced paths, shebangs or explicit requests only. Project rules override module defaults per item in both modes:

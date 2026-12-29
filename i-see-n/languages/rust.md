@@ -1,3 +1,3 @@
-Check discarded errors. Load fast-rust (psiace). Justify unsafe invariants.
-Check locks across .await, executor blocking, update/persist cancellation/drop, contract parity (all/no-default where supported) and trait/macro dispatch before deletion.
+Load fast-rust (psiace).
+Check stale writes, partial restores and restart consistency after cancellation. Verify failures leave independent items usable.
 Deep: unsafe/FFI/concurrency/untrusted panics → rust-review (tob), main thread.

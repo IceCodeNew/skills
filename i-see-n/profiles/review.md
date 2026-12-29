@@ -8,9 +8,9 @@ Flag scope creep, mixed optimization/behavior, speculative config/deps and churn
 
 ## Code only
 
-Apply fast and language checks by version/dialect. Project rules win per item. Add compatible safety checks. Skip pure formatting. Cite style rules only for distinct risks; explain effects once.
+Apply fast and language checks by version/dialect. Project rules win per item. Skip pure formatting. Check equivalent entry points and supported runtimes against the same contract.
 
-Check names, dense expressions, long conditions, complexity, helper boundaries, redundant guards, parameter count, preserved rationale and one-line reasons near subtle invariants. Check resource bounds, sibling survival on item errors, default/feature-off parity, primitive reuse, heuristic errors on valid/short/reordered inputs, stubs, unset/empty/invalid/sentinel config, filter symmetry, truthful status, atomic writes, validated appends and flush/close errors.
+Check stale config after reload. Verify object and attempt before async writes; retries must restore listeners. Compare failures with same-environment base results when allowed; report gaps. Check resource bounds, sibling survival on item errors, default/feature-off parity, primitive reuse, heuristic errors on valid/short/reordered inputs, stubs, unset/empty/invalid/sentinel config, filter symmetry, truthful status, atomic writes, validated appends and flush/close errors.
 
 Sketch simpler equivalents for new/extended abstractions from callers, values, ownership, errors and extensions. Check dynamic dispatch before removal; preserve behavior. Measure changed functions statically both sides: complexity/LOC deltas, split/merged totals, additions and gaps. Size alone is no defect.
 
