@@ -49,7 +49,7 @@ def _configure_alma(directory, python, uninstall):
     hooks = data.setdefault("hooks", {})
     run_cmd = shlex.join([str(python), "-E", "-s", str(POLICY), "--host", "alma"])
     for event, matcher in (
-        ("chat.message.willSend", r"^(?:(?:允许|撤销) push |撤销所有推送授权)"),
+        ("chat.message.willSend", r"^(?:(?:允许|撤销|推送|push )[^\r\n]*分支|撤销所有推送授权)"),
         ("tool.willExecute", f"^(?:Bash|{MCP})$"),
         ("tool.didExecute", "^(?:Write|Edit)$"),
     ):
@@ -76,14 +76,13 @@ def _configure_alma(directory, python, uninstall):
 def _configure_dsh(directory, python, uninstall):
     config = directory / "safety-hooks.json"
     hook = {"type": "command", "command": shlex.join([str(python), "-E", "-s", str(POLICY), "--host", "dsh"]), "timeout": 35}
-    content = json.dumps(
-        {
-            "PreToolUse": [{"matcher": f"^(?:bash|mcp__{MCP})$", "hooks": [hook]}],
-            "PostToolUse": [{"matcher": "^(?:edit|write|apply_patch)$", "hooks": [hook]}],
-        },
-        indent=2,
-    ) + "\n"
-    if config.exists() and config.read_text() != content:
+    tool_hooks = {
+        "PreToolUse": [{"matcher": f"^(?:bash|mcp__{MCP})$", "hooks": [hook]}],
+        "PostToolUse": [{"matcher": "^(?:edit|write|apply_patch)$", "hooks": [hook]}],
+    }
+    content = json.dumps({**tool_hooks, "UserPromptSubmit": [{"hooks": [hook]}]}, indent=2) + "\n"
+    # Only migrate the exact tool-only config written by the previous installer.
+    if config.exists() and config.read_text() not in (content, json.dumps(tool_hooks, indent=2) + "\n"):
         raise SystemExit(f"Refusing to overwrite unrelated hooks in {config}")
     # Re-serializing the whole profile can discard comments or change !!js values.
     block = (

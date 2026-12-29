@@ -144,8 +144,10 @@ def merge_target(words, cwd):
 
 def state(payload, change=None, *, push):
     session = payload.get("session_id")
-    if not isinstance(session, str) or not session:
+    if not isinstance(session, str) or not session.strip():
         raise PolicyError("Missing session identity")
+    if push:
+        session = json.dumps([payload["push_host"], session])
     state_root = Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state"))
     directory = state_root / "claude-safety"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -183,21 +185,34 @@ def _push_key(host, repo, branch):
     return f"{host}/{repo}".lower() + ":" + branch
 
 
-def record_push(payload):
-    """Trust standalone host prompts for accident prevention, not as proof of the sender's identity."""
+PUSH_INSTRUCTION = re.compile(
+    r"(?:(?P<action>允许|撤销) *)?(?:推送|push) +(?P<branch>\S+) +分支"
+    r"(?: +到 +(?P<remote>[\w.][\w.-]*(?:/[\w.-]+)?))?\n?"
+)
+
+
+def record_push(payload, *, get_cwd):
+    """Trust a standalone host prompt, never tool text. Only named remotes need workspace discovery."""
     if not _user_prompt(payload) or payload.get("source") not in {None, "user"}:
         return {}
     prompt = payload.get("prompt", "")
     if re.fullmatch(r"撤销所有推送授权\n?", prompt):
         state(payload, list.clear, push=True)
-    elif revoke := re.fullmatch(r"撤销 push (\S+) 分支\n?", prompt):
+        return {}
+    instruction = PUSH_INSTRUCTION.fullmatch(prompt)
+    if not instruction:
+        return {}
+    branch = instruction["branch"]
+    if instruction["action"] == "撤销":
+        if instruction["remote"]:
+            return {}
         # Revocation covers this branch across destinations even if a remote disappeared.
         def remove(data):
-            data[:] = [key for key in data if not key.endswith(":" + revoke[1])]
+            data[:] = [key for key in data if not key.endswith(":" + branch)]
 
         state(payload, remove, push=True)
-    elif grant := re.fullmatch(r"允许 push (\S+) 分支(?: 到 ([\w.][\w.-]*(?:/[\w.-]+)?))?\n?", prompt):
-        branch, remote = grant[1], grant[2] or "origin"
+    else:
+        remote = instruction["remote"] or "origin"
         if branch.startswith(("-", "refs/")) or branch == "HEAD" or subprocess.run(
             ["git", "check-ref-format", "refs/heads/" + branch], check=False,
         ).returncode:
@@ -205,7 +220,7 @@ def record_push(payload):
         if "/" in remote:
             host, repo = "github.com", remote
         else:
-            targets = push_destinations(remote, payload["cwd"])
+            targets = push_destinations(remote, get_cwd())
             if len(targets) != 1:
                 raise PolicyError("请指定只有一个推送地址的远端。")
             host, repo = targets[0]
@@ -233,7 +248,7 @@ def record(payload):
         host, repo = repository(payload["cwd"])
         _grant(payload, f"{host}/{repo}#{int(match[2])}".lower(), push=False)
     else:
-        return record_push(payload)
+        return record_push(payload, get_cwd=lambda: payload["cwd"])
     return {}
 
 
@@ -415,6 +430,7 @@ def check_pushes(payload):
 
 
 def check(payload):
+    payload = {**payload, "push_host": "claude"}
     if payload.get("hook_event_name") == "UserPromptSubmit":
         return record(payload)
     return check_merge(payload, check_pushes(payload))

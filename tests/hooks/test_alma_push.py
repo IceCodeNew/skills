@@ -104,6 +104,15 @@ class AlmaPush(unittest.TestCase):
         self.message(GRANT)
         self.assertEqual(self.tool("one"), {"decision": "allow"})
 
+    def test_chinese_push_in_workspace_outside_hook_cwd(self):
+        for text, branch in (("允许推送 master 分支", "master"), ("推送 release 分支", "release")):
+            with self.subTest(text=text):
+                cmd = f"git push origin {branch}"
+                self.message(text)
+                self.assertEqual(self.tool("one", cmd)["decision"], "allow")
+                self.message(f"撤销推送 {branch} 分支", offline=True)
+                self.assertEqual(self.tool("one", cmd)["decision"], "block")
+
     def test_remote_grants_and_offline_revocation(self):
         fork = "git push fork main"
         for target, revoke in (("fork", "撤销 push main 分支"), ("other/repo", "撤销所有推送授权")):

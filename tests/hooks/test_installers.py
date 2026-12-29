@@ -66,7 +66,10 @@ class Installation(unittest.TestCase):
         self.assertEqual(groups[event][:-1], original["hooks"][event])
         chat = groups[event][-1]
         grant = "允许 push main 分支"
-        for text in (grant, grant + " 到 fork", grant + " 到 owner/repo", "撤销 push main 分支", "撤销所有推送授权"):
+        for text in (
+            grant, grant + " 到 fork", grant + " 到 owner/repo", "撤销 push main 分支", "撤销所有推送授权",
+            "允许推送 master 分支", "推送 release 分支", "撤销推送 master 分支", "push release 分支",
+        ):
             self.assertRegex(text, chat["matcher"])
         for text in ("允许合并 PR #12", "例如：" + grant, "允许 pushy", "请帮我 push main 分支", "撤销所有合并授权"):
             self.assertNotRegex(text, chat["matcher"])
@@ -105,6 +108,17 @@ class Installation(unittest.TestCase):
             self.assertEqual(plugin["name"], "@deepseek-ai/dsh-hooks-claude-code")
             self.assertEqual(Path(plugin["config"]["configPath"]), path.resolve())
         groups = json.loads(path.read_text())
+        tools = {key: group for key, group in groups.items() if key != "UserPromptSubmit"}
+        path.write_text(json.dumps(tools, indent=2) + "\n")
+        self.install("dsh", path, *profiles)
+        self.assertEqual(json.loads(path.read_text()), groups)
+        self.assertIn("UserPromptSubmit", groups)
+        custom = json.dumps({**tools, "Stop": []}, indent=2) + "\n"
+        path.write_text(custom)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install("dsh", path, *profiles)
+        self.assertEqual(path.read_text(), custom)
+        path.write_text(json.dumps(groups, indent=2) + "\n")
 
         def send(event, tool, args, code=0):
             (group,) = [g for g in groups[event] if re.search(g["matcher"], tool)]
@@ -150,6 +164,10 @@ class Installation(unittest.TestCase):
                 self.assertFalse((self.root / "safety-hooks.json").exists())
 
     def test_pi(self):
+        import os
+
+        from test_policies import GH_FIXTURE
+
         ext = self.root / "extensions/pi-safety.ts"
         ext.parent.mkdir()
         existing = ext.with_name("keep.ts")
@@ -158,8 +176,8 @@ class Installation(unittest.TestCase):
         script = (
             "import { readFileSync } from 'node:fs'; import { pathToFileURL } from 'node:url';"
             "const { hooks } = await import(pathToFileURL(process.argv[1]));"
-            "const { phase, event } = JSON.parse(readFileSync(0, 'utf8'));"
-            "console.log(JSON.stringify((await hooks[phase](event, process.cwd())) ?? null));"
+            "const { phase, event, session } = JSON.parse(readFileSync(0, 'utf8'));"
+            "console.log(JSON.stringify((await hooks[phase](event, process.cwd(), session)) ?? null));"
         )
         cmd = ["node", "--experimental-strip-types", "--input-type=module", "-e", script, ext]
         event = {"toolName": "bash", "input": {"command": "npm run build"}}
@@ -172,6 +190,53 @@ class Installation(unittest.TestCase):
         res = self.call(cmd, {"phase": "after", "event": event})
         self.assertIn("F401", res["content"].pop()["text"])
         self.assertEqual(res, event)
+
+        gh = self.root / "gh"
+        gh.write_text(GH_FIXTURE)
+        gh.chmod(0o755)
+        isolated = [
+            "env", "-i", f"HOME={self.root}", f"XDG_STATE_HOME={self.root / 'state'}",
+            f"PATH={self.root}{os.pathsep}{os.environ['PATH']}", f"GH_FIXTURE_CWD={self.root}",
+            f"GIT_CONFIG_GLOBAL={os.devnull}", "GIT_CONFIG_NOSYSTEM=1",
+        ]
+        subprocess.run([*isolated, "git", "init", "-q", "-b", "main"], cwd=self.root, check=True)
+        subprocess.run([*isolated, "git", "remote", "add", "origin", "https://github.com/owner/repo.git"], cwd=self.root, check=True)
+
+        def message(text, **fields):
+            event = {"type": "input", "text": text, **fields}
+            self.assertIsNone(self.call([*isolated, *cmd], {"phase": "input", "event": event, "session": "one"}))
+
+        def before(session, command, **args):
+            event = {"toolName": "bash", "input": {"command": command, **args}}
+            return self.call([*isolated, *cmd], {"phase": "before", "event": event, "session": session})
+
+        grant = "推送 release 分支"
+        for fields in (
+            {}, {"source": "rpc"}, {"source": "extension"},
+            {"source": "interactive", "images": [{"type": "image", "mimeType": "image/png", "data": "AA=="}]},
+            {"source": "interactive", "attachments": ["note"]},
+        ):
+            with self.subTest(fields=fields):
+                message(grant, **fields)
+                self.assertTrue(before("one", "git push origin release")["block"])
+        message(grant + "\n还有其他任务", source="interactive")
+        message("允许合并 PR #12", source="interactive")
+        cli = [*isolated, self.root / "safety-hooks-venv/bin/python", "-E", "-s", INSTALL.with_name("policy-cli.py")]
+        for text, branch in ((grant, "release"), ("允许推送 master 分支", "master")):
+            with self.subTest(text=text):
+                push = f"git push origin {branch}"
+                self.assertTrue(before("one", push)["block"])
+                message(text, source="interactive", images=[])
+                self.assertIsNone(before("one", push))
+                check = {"event": "pre_tool", "cwd": str(self.root), "tool": "bash", "session_id": "one", "input": {"command": push}}
+                self.assertEqual(self.call([*cli, "--host", "pi"], check)["decision"], "allow")
+                self.assertEqual(self.call(cli, check)["decision"], "deny")
+                self.assertTrue(before("two", push)["block"])
+                self.assertTrue(before("two", push, session_id="one", prompt=text)["block"])
+                self.assertTrue(before("one", "git push origin main")["block"])
+                self.assertTrue(before("one", "gh pr merge 12 -R owner/repo")["block"])
+                message(f"撤销推送 {branch} 分支", source="interactive")
+                self.assertTrue(before("one", push)["block"])
         self.uninstall(remove)
         self.assertFalse(ext.exists())
         self.assertEqual(existing.read_text(), "export default function keep() {}")
