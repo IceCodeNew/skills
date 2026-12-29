@@ -284,6 +284,60 @@ class UserSafety(unittest.TestCase):
             self.git("remote", "set-url", "--add", "--push", "origin", url)
         self.assert_denied("pre", "git push origin feature")
 
+    def test_push_grant_follows_the_destination_of_git_C(self):
+        self.git("remote", "add", "fork", "git@github.com:me/repo.git")
+        self.git("init", "-q", "-b", "main", "other checkout")
+        self.git("-C", "other checkout", "remote", "add", "fork", "https://github.com/owner/repo.git")
+        push = "git -C 'other checkout' push fork main:refs/heads/main"
+        self.assert_denied("pre", push)
+        self.prompt("允许 push main 分支 到 fork")
+        self.assert_allowed("pre", "git -C . push fork main:main")
+        self.assert_denied("pre", push)
+        self.assert_denied("pre", "git push origin main")
+        self.git("-C", "other checkout", "remote", "set-url", "--push", "fork", "https://github.com/Me/Repo.git")
+        self.assert_allowed("pre", push)
+        self.assert_denied("pre", push, session_id="other-session")
+        self.assert_denied("pre", push.replace("heads/main", "heads/Main"))
+        self.git("-C", "other checkout", "remote", "set-url", "--add", "--push", "fork", "https://github.com/owner/repo.git")
+        self.assert_denied("pre", push)
+
+    def test_push_and_merge_grants_are_independent(self):
+        push = "git push origin main"
+        merge = "gh pr merge 12 -R owner/repo"
+        self.prompt("允许 push main 分支")
+        self.assert_allowed("pre", push)
+        self.assert_denied("merge", merge)
+        self.prompt("允许合并 PR #12")
+        self.prompt("撤销所有合并授权")
+        self.assert_allowed("pre", push)
+        self.prompt("允许合并 PR #12")
+        self.prompt("允许 push release/Next 分支 到 owner/repo")
+        self.git("remote", "remove", "origin")
+        self.prompt("撤销 push main 分支")
+        self.git("remote", "add", "origin", "https://github.com/owner/repo.git")
+        self.assert_denied("pre", push)
+        self.assert_allowed("pre", "git push origin HEAD:refs/heads/release/Next")
+        self.prompt("撤销所有推送授权")
+        self.assert_denied("pre", "git push origin HEAD:refs/heads/release/Next")
+        self.assert_allowed("merge", merge)
+
+    def test_push_grant_requires_a_standalone_prompt_and_an_ordinary_push(self):
+        prompt = "允许 push main 分支"
+        self.prompt("Example: " + prompt)
+        self.prompt(prompt + "\ncontinued")
+        self.prompt(prompt, agent_id="child")
+        self.prompt(prompt, source="automation")
+        self.prompt(prompt, origin={"kind": "agent"})
+        self.assert_denied("pre", "git push origin main")
+        self.prompt(prompt, source="user")
+        self.assert_allowed("pre", "git push -u origin HEAD:refs/heads/main")
+        for args in (
+            "--force origin main", "-uf origin main", "--force-with-lease origin main", "origin +HEAD:main",
+            "origin :refs/heads/main", "--delete origin main", "origin main master", "--tags origin main",
+            "origin main && git status", "origin HEAD:refs/heads/master",
+        ):
+            self.assert_denied("pre", "git push " + args)
+
     def test_push_directory_options(self):
         checkout = self.root / "worktree with spaces"
         checkout.mkdir()

@@ -264,7 +264,7 @@ def run(check):
         result = check(payload)
     except (PolicyError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         if payload.get("hook_event_name") == "UserPromptSubmit":
-            print(f"Merge authorization was not recorded: {error}", file=sys.stderr)
+            print(f"Authorization was not recorded: {error}", file=sys.stderr)
             sys.exit(2)
         result = deny(f"Hook 无法安全判断此次操作：{error}。请使用明确命令，并继续其他不受阻塞的任务。")
     print(json.dumps(result, ensure_ascii=False))
