@@ -200,11 +200,22 @@ def _handle_dsh(event):
         target_cwd = cwd / (args.get("workdir") or ".") if tool == "bash" else cwd
         _eval_host("pre_tool", tool, args, target_cwd, host="dsh", session_id=event.get("session_id"))
         return {}
+    from time import monotonic
+
+    # dsh allows 35 seconds for the whole hook, including startup and the JSON response.
+    deadline = monotonic() + 30
     if tool == "apply_patch":
         paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE)
     else:
         paths = [args["file_path"]]
-    msgs = [msg for path in dict.fromkeys(paths) if (msg := _eval_host("post_edit", "edit", {"path": path}, cwd, host="dsh", session_id=None))]
+    check_file = import_module("post-edit-check").check_file
+    msgs = []
+    for path in dict.fromkeys(paths):
+        if msg := check_file(cwd, _text(path, "input.path"), deadline=deadline):
+            msgs.append(msg)
+        if monotonic() >= deadline:
+            msgs.append("Post-edit time limit reached. Run the project check explicitly.")
+            break
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(msgs)}} if msgs else {}
 
 
