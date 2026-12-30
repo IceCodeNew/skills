@@ -14,12 +14,12 @@ When invoked during a read-only review, inherit the caller's read-only permissio
 
 - **Run in tiers**: run tests touched by the edit on every change, and run the full suite at milestones so feedback stays fast without letting regressions accumulate.
 - **Vertical slices and bug-fix order**: reproduce existing bugs with a failing regression test before fixing; write intent tests for new requirements once a slice settles so early tests do not pin moving assumptions. Keep existing and settled tests green, and defer unrelated refactors.
-- **Choose experiments by decision risk**: require ablation for a new abstraction, policy boundary, compatibility layer, security guard, or disputed design choice. Do not create an experiment for every edit or parser branch. One structural ablation and one behavioral mutation are sufficient for one decision; stop when the decision is supported, unless new evidence identifies a distinct risk. Record the decision, expected result, actual result, skipped or failed environment step, and remaining risk; a failed or unrun experiment cannot support the decision.
-- **Necessity before new entities**: before adding a skill, plugin, wrapper, button, directory, or compatibility layer, exercise the strongest existing public seam and check built-in/upstream equivalents. Record why reuse fails, who owns the entity, its lifecycle, and its removal condition. A one-time operation does not justify a reusable abstraction by convenience alone.
+- **Risk-based ablation**: run ablation for new abstractions, policy boundaries, compatibility layers, security guards, or disputed decisions, not routine edits. One structural ablation and one behavioral mutation suffice per decision; unrun or inconclusive runs give no support.
 - **Single-variable experiments**: hold requirements and assertions fixed and separate two experiments:
   - **Structural ablation**: remove or inline one abstraction (pair two only when removing one alone is invalid, such as a private writer/reader), re-run baseline tests, and record the outcome.
     - Check for proof gaps (cancellation, restart, races, uncertain commits) before keeping a passing simplification; otherwise revert and re-verify.
   - **Behavioral mutation**: flip one guard, boundary threshold, or ordering rule at a time to prove the targeted assertion fails for the expected reason, then revert and re-verify.
+- **Reuse first**: before adding a wrapper or compatibility layer, show why existing seams or upstream equivalents fail; for compatibility layers, record owner and removal condition.
 
 ## Test types and seams
 
