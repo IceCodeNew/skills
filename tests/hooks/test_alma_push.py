@@ -91,7 +91,8 @@ class AlmaOffline(AlmaCase):
         self.assertEqual(self.invoke(event, CLI, "--host", "alma")["decision"], "block")
         self.message(f"{GRANT} 到 other/repo")
         self.assertEqual(self.tool("one")["decision"], "block")
-        self.assertEqual(self.tool(None, "git push origin feature")["decision"], "block")
+        # The hook's own repository would allow this unprotected branch without a grant.
+        self.assertEqual(self.tool(None, "git push origin topic")["decision"], "block")
 
     def test_offline_edits_preserve_results_and_check_only_absolute_paths(self):
         self.env["ALMA_PORT"] = "0"
