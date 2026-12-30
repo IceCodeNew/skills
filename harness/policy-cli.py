@@ -140,14 +140,6 @@ def _record_alma_push(event):
     )
 
 
-_ALMA_CLEANUP = (
-    "For authorized cleanup, use `trash-put -- <paths>` (or `trash <paths>` if unavailable) and verify the result. "
-    "Hooks block `rm`, not cleanup. If a hook cancels your `rm`, do this yourself only for the original targets "
-    "still authorized. Omit flags like `-rf`. Never bypass conditions or run other parts of the canceled command. "
-    "This does not apply to other cancellations."
-)
-
-
 def _alma_post_edit(call):
     res = call.get("result")
     args = call.get("args")
@@ -172,12 +164,6 @@ def _alma_post_edit(call):
 
 
 def _handle_alma(event):
-    if event["hook"] == "chat.system.transform":
-        call = event.get("input")
-        prompt = call.get("systemPrompt") if isinstance(call, dict) else None
-        if not isinstance(prompt, str) or not prompt.strip() or _ALMA_CLEANUP in prompt:
-            return {}
-        return {"updatedInput": {"systemPrompt": prompt + "\n\n" + _ALMA_CLEANUP}}
     if event["hook"] == "chat.message.willSend":
         return _record_alma_push(event)
     call = event["input"]

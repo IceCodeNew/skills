@@ -2,12 +2,6 @@
 
 [Install the hooks](../README.md#safety-hooks) for Claude Code, Pi, Alma, or dsh. Rerun the installer and restart the agent after updating the checkout to refresh event registrations.
 
-## Cleanup in Alma
-
-Some Alma versions tell the agent only that a tool call was canceled. The local `chat.system.transform` hook reminds the agent to use `trash-put -- <paths>` (or `trash <paths>` if unavailable) for authorized cleanup and verify the result. Blocking `rm` does not change permissions. The hook never rewrites or runs the command.
-
-The adapter appends the reminder once per prompt without logging the prompt or sending it over the network. It leaves the prompt unchanged if it is blank or the encoded response would exceed Alma’s 1 MiB limit. Alma skips this hook in isolated threads.
-
 ## Branch permissions
 
 The hooks protect the repository’s default branch, branches that match the [configured patterns](../hooks/protected-branches.json), and branches GitHub marks as protected.

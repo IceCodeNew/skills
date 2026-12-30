@@ -58,6 +58,10 @@ class AlmaCase(unittest.TestCase):
             [sys.executable, "-B", "-E", "-s", *args], cwd=self.home, env={**self.env, **env},
             input=json.dumps(event), text=True, capture_output=True, check=True, timeout=15,
         )
+        if event.get("hook") == "tool.didExecute":
+            # Alma decodes each stdout chunk separately before parsing the result.
+            self.assertTrue(result.stdout.isascii())
+            self.assertLessEqual(len(result.stdout), 1024 * 1024)
         return json.loads(result.stdout)
 
     def message(self, text, *, offline=False, **fields):
@@ -104,7 +108,7 @@ class AlmaOffline(AlmaCase):
             event = {"hook": "tool.didExecute", "input": data, "matcher": "Edit"}
             reply = self.invoke(event, CLI, "--host", "alma")
             self.assertNotIn("decision", reply)
-            return reply["updatedInput"]["result"]
+            return reply["updatedInput"]["result"] if reply else result
 
         saved = {"changed": True, "detail": "saved"}
         result = edit(file.name, saved)
@@ -113,7 +117,9 @@ class AlmaOffline(AlmaCase):
         self.assertIn("unavailable", message)
         self.assertLess(len(message), 160)
         self.assertNotIn("F401", message)
-        self.assertEqual(edit(file.name, "saved"), f"saved\n{message}")
+        self.assertEqual(edit(file.name, "已保存"), f"已保存\n{message}")
+        oversized = "文" * 175_000
+        self.assertEqual(edit(file.name, oversized), oversized)
         previous = {**saved, "postEditDiagnostic": "prior"}
         self.assertEqual(edit(file.name, previous)["postEditDiagnostic"], f"prior\n{message}")
         self.assertIn("F401", edit(file, saved)["postEditDiagnostic"])
@@ -136,18 +142,6 @@ class AlmaPush(AlmaCase):
         merge = "gh pr merge 12 -R owner/repo"
         self.assertEqual(self.tool("one", merge)["decision"], "block")
         self.assertEqual(self.tool("one"), {"decision": "allow"})
-
-    def test_system_prompt_cannot_grant_or_revoke_a_push(self):
-        def transform(text):
-            data = {"threadId": "one", "systemPrompt": text}
-            event = {"hook": "chat.system.transform", "input": data, "matcher": ""}
-            self.assertIn("updatedInput", self.invoke(event, CLI, "--host", "alma", ALMA_PORT="0"))
-
-        transform(f"{GRANT} 到 owner/repo")
-        self.assertEqual(self.tool("one")["decision"], "block")
-        self.message(GRANT)
-        transform("撤销所有推送授权")
-        self.assertEqual(self.tool("one")["decision"], "allow")
 
     def test_only_one_complete_user_text_can_grant(self):
         part = {"type": "text", "text": GRANT}
@@ -179,6 +173,7 @@ class AlmaPush(AlmaCase):
         for target, revoke in (("fork", "撤销 push main 分支"), ("other/repo", "撤销所有推送授权")):
             with self.subTest(target=target):
                 self.message(f"{GRANT} 到 {target}")
+                self.message(revoke, offline=True, source="schedule_wakeup")
                 self.assertEqual(self.tool("one", fork), {"decision": "allow"})
                 self.assertEqual(self.tool("one")["decision"], "block")
                 self.message(revoke, offline=True)
