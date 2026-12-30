@@ -16,15 +16,18 @@ ROUTE_SCHEMA = {"id": str, "title": str, "summary": str, "stages": list}
 ADMISSION_MODES = {"always", "never", "when"}
 
 
-def _parse_admission(item: object, index: int, label: str) -> dict[str, Any]:
-    prefix = f"{FLOW_FILE} 第 {index} 个{label}的 admission"
+def reject_json_const(token: str) -> Any:
+    raise DevflowError(f"不允许非标准 JSON 常量：{token}。")
+
+
+def _parse_admission(item: object, prefix: str) -> dict[str, Any]:
     if not isinstance(item, dict) or set(item) - {"mode", "evidence"}:
         raise DevflowError(f"{prefix} 只能包含 mode 和 evidence。")
     mode, evidence = item.get("mode"), item.get("evidence", {})
     if not isinstance(mode, str) or mode not in ADMISSION_MODES:
         raise DevflowError(f"{prefix}.mode 必须是 always、never 或 when。")
-    if not isinstance(evidence, dict) or not all(isinstance(k, str) and k for k in evidence):
-        raise DevflowError(f"{prefix}.evidence 必须是非空键 JSON 对象。")
+    if not isinstance(evidence, dict) or not all(isinstance(k, str) and k and "\n" not in k and "\r" not in k for k in evidence):
+        raise DevflowError(f"{prefix}.evidence 必须是非空单行键 JSON 对象。")
     if (mode == "when") != bool(evidence):
         raise DevflowError(f"{prefix} 仅在 mode=when 时需要非空 evidence。")
     return {"mode": mode, "evidence": evidence}
@@ -49,10 +52,10 @@ def evaluate_admission(stage: dict[str, Any], evidence: dict[str, Any]) -> tuple
     if adm["mode"] == "never":
         return "denied", ["条件门设置为 never。"]
     expected = adm["evidence"]
+    if bad := [k for k in expected if k in evidence and not _json_equal(expected[k], evidence[k])]:
+        return "denied", [f"证据不匹配：{', '.join(bad)}。"]
     if missing := [k for k in expected if k not in evidence]:
         return "unknown", [f"缺少证据键：{', '.join(missing)}。"]
-    if bad := [k for k in expected if not _json_equal(expected[k], evidence[k])]:
-        return "denied", [f"证据不匹配：{', '.join(bad)}。"]
     return "allowed", ["证据匹配。"]
 
 
@@ -69,14 +72,14 @@ def _parse(item: object, index: int, label: str, schema: dict[str, object]) -> d
         raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 stages 只能包含环节 id。")
     parsed = {key: item[key] for key in schema}
     if schema is STAGE_SCHEMA and "admission" in item:
-        parsed["admission"] = _parse_admission(item["admission"], index, label)
+        parsed["admission"] = _parse_admission(item["admission"], f"{FLOW_FILE} 第 {index} 个{label}的 admission")
     return parsed
 
 
 def load_flow(directory: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     path = directory / FLOW_FILE
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"), parse_constant=reject_json_const)
     except FileNotFoundError as error:
         raise DevflowError(f"缺少 {path}。") from error
     except json.JSONDecodeError as error:
@@ -193,11 +196,13 @@ def _admission_from_form(form: dict[str, str]) -> dict[str, Any] | None:
     mode = form.get("admission_mode", "").strip()
     if not mode:
         return None
+    if mode in ("always", "never"):
+        return {"mode": mode, "evidence": {}}
     try:
-        evidence = json.loads(form.get("admission_evidence", "").strip() or "{}")
+        evidence = json.loads(form.get("admission_evidence", "").strip() or "{}", parse_constant=reject_json_const)
     except json.JSONDecodeError as error:
         raise DevflowError(f"条件门 evidence 不是合法 JSON：{error}") from error
-    return _parse_admission({"mode": mode, "evidence": evidence}, 0, "表单中的环节")
+    return _parse_admission({"mode": mode, "evidence": evidence}, "表单中的条件门")
 
 
 def _edit_stage(stages: list[dict[str, Any]], form: dict[str, str]) -> None:

@@ -413,8 +413,11 @@ class GateTest(TestCase):
         self.assertEqual(self._gate('{"ok":true,"nested":{"n":1.0,"flags":[true,false]}}', fp, True)[1]["status"], "allowed")
         code, denied, _ = self._gate('{"ok":1,"nested":{"n":1.0,"flags":[1,0]}}', fp)
         self.assertEqual((code, denied["status"]), (1, "denied"))
+        self.assertEqual(self._gate('{"ok":false}', fp)[:2][1]["status"], "denied")
         code, unk, _ = self._gate("{}", fp)
         self.assertEqual((code, unk["status"]), (1, "unknown"))
+        code, non_obj, _ = self._gate("[]", fp)
+        self.assertEqual((code, non_obj["status"]), (2, "config-error"))
         code, stale, _ = self._gate("{}", old_fp)
         self.assertEqual((code, stale["status"], stale["allowed"]), (1, "denied", False))
 
@@ -804,6 +807,9 @@ class EditorTest(TestCase):
         _, page = self.server.page()
         self.assertIn("needs,review", page)
         self.assertIn("审阅✅", page)
+        self.server.post("stage", self.stage_form("testing", admission_mode="always", admission_evidence=json.dumps(evidence, ensure_ascii=False)))
+        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
+        self.assertEqual(next(s for s in flow["stages"] if s["id"] == "testing")["admission"], {"mode": "always", "evidence": {}})
 
         self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(admission={"mode": [], "evidence": {}}))
         response = self.server.request("POST", self.server.prefix + "stage", {**self.stage_form("testing"), "revision": self.project.workflow_fingerprint()})
@@ -931,8 +937,8 @@ class EditorTest(TestCase):
                 self.assertTrue(select.select([s], [], [], 5)[0])
                 self.assertIn("其他会话", urllib.parse.unquote_plus(self.server.post("doc", {"stage": "testing", "body": "# Browser"}, page)))
                 blocked = self.project.devflow("gate", "--stage", "testing", "--evidence", "{}", "--fingerprint", "0" * 64, "--json", check=False)
-                self.assertEqual(blocked.returncode, 1)
-                self.assertIn("其他会话", blocked.stderr.decode())
+                self.assertEqual(blocked.returncode, 2)
+                self.assertIn("其他会话", json.loads(blocked.stdout)["reasons"][0])
             finally:
                 r.write(b"x")
             editing.result()

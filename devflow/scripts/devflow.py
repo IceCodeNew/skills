@@ -109,7 +109,10 @@ def save_workflow(repo: Repo) -> tuple[str, list[str]]:
 def _gate_out(args: argparse.Namespace, status: str, fp: str, reasons: list[str]) -> int:
     allowed = status == "allowed"
     if args.json:
-        print(json.dumps({"status": status, "allowed": allowed, "stage": args.stage, "workflow_fingerprint": fp, "reasons": reasons}, ensure_ascii=False, separators=(",", ":")))
+        print(json.dumps(
+            {"status": status, "allowed": allowed, "stage": args.stage, "workflow_fingerprint": fp, "reasons": reasons},
+            ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ))
     else:
         print(f"条件门：{status}（stage={args.stage}，fingerprint={fp or '不可用'}）")
         for r in reasons:
@@ -131,11 +134,23 @@ def cmd_gate(repo: Repo, args: argparse.Namespace) -> int:
             return _gate_out(args, "config-error", current, found)
         stages, _ = workflow.load_flow(repo.workflow_dir)
         stage = next((s for s in stages if s["id"] == args.stage), None)
-        if stage is None:
-            raise DevflowError(f"找不到环节 {args.stage}。")
-        ev = args.evidence
-        raw = sys.stdin.read() if ev == "-" else (ev if ev.lstrip().startswith("{") else Path(ev).read_text(encoding="utf-8"))
-        evidence = json.loads(raw)
+        if stage is None or not stage["enabled"]:
+            raise DevflowError(f"环节 {args.stage} 不存在或已停用。")
+        ev, limit = args.evidence, storage.MAX_SNAPSHOT_BYTES
+        try:
+            is_file = ev != "-" and Path(ev).is_file()
+        except OSError:
+            is_file = False
+        if ev == "-":
+            raw = sys.stdin.read(limit + 1)
+        elif is_file:
+            with Path(ev).open(encoding="utf-8") as stream:
+                raw = stream.read(limit + 1)
+        else:
+            raw = ev
+        if len(raw.encode("utf-8")) > limit:
+            raise DevflowError("evidence 体积超过上限。")
+        evidence = json.loads(raw, parse_constant=workflow.reject_json_const)
         if not isinstance(evidence, dict):
             raise DevflowError("evidence 必须是 JSON 对象。")
         status, reasons = workflow.evaluate_admission(stage, evidence)
@@ -338,11 +353,13 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         repo = find_repo(Path.cwd())
-        if args.command == "serve" or (args.command == "status" and not repo.data_dir.exists()):
+        if args.command == "serve" or (args.command in ("status", "gate") and not repo.data_dir.exists()):
             return _dispatch(repo, args)
         with repo.edit():
             return _dispatch(repo, args)
     except (DevflowError, OSError, UnicodeError) as error:
+        if args.command == "gate":
+            return _gate_out(args, "config-error", "", [str(error)])
         print(f"devflow：{error}", file=sys.stderr)
         return 1
 
