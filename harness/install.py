@@ -50,6 +50,7 @@ def _configure_alma(directory, python, uninstall):
     run_cmd = shlex.join([str(python), "-E", "-s", str(POLICY), "--host", "alma"])
     for event, matcher in (
         ("chat.message.willSend", r"^(?:(?:允许|撤销|推送|push )[^\r\n]*分支|撤销所有推送授权)"),
+        ("chat.system.transform", "^$"),
         ("tool.willExecute", f"^(?:Bash|{MCP})$"),
         ("tool.didExecute", "^(?:Write|Edit)$"),
     ):

@@ -117,7 +117,20 @@ def _record_alma_push(event):
     )
 
 
+_ALMA_CLEANUP = (
+    "Safety hooks block `rm`, not authorized cleanup. If a hook cancels your `rm` and cleanup is still authorized, "
+    "use `trash-put -- <paths>` yourself (or `trash <paths>` if unavailable) on the original targets only. "
+    "Omit `rm` flags such as `-rf` and verify the result. This does not apply to other cancellations."
+)
+
+
 def _handle_alma(event):
+    if event["hook"] == "chat.system.transform":
+        call = event.get("input")
+        prompt = call.get("systemPrompt") if isinstance(call, dict) else None
+        if not isinstance(prompt, str) or not prompt.strip() or _ALMA_CLEANUP in prompt:
+            return {}
+        return {"updatedInput": {"systemPrompt": prompt + "\n\n" + _ALMA_CLEANUP}}
     if event["hook"] == "chat.message.willSend":
         return _record_alma_push(event)
     call = event["input"]
@@ -166,4 +179,9 @@ if __name__ == "__main__":
             print(error, file=sys.stderr)
             sys.exit(2)
         output = {"decision": "block" if host == "alma" else "deny", "reason": str(error)}
-    print(json.dumps(output, ensure_ascii=False))
+    if host == "alma" and "systemPrompt" in output.get("updatedInput", {}):
+        # Alma decodes each stdout chunk separately and caps output at 1 MiB.
+        line = json.dumps(output, ensure_ascii=True)
+        print(line if len(line) < 1024 * 1024 else "{}")
+    else:
+        print(json.dumps(output, ensure_ascii=False))
