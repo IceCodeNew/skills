@@ -19,7 +19,7 @@ GH_FIXTURE = """#!/usr/bin/python3 -I
 import json, os, sys
 
 args = sys.argv[1:]
-if os.environ.get("GH_FIXTURE_FAIL"):
+if os.environ.get("GH_FIXTURE_FAIL") in ("1", args[0]):
     sys.exit(1)
 if os.environ.get("GH_FIXTURE_CWD") and os.getcwd() != os.environ["GH_FIXTURE_CWD"]:
     sys.exit("wrong cwd")
@@ -53,6 +53,8 @@ elif args == ["symbolic-ref", "--short", "HEAD"]:
 else:
     sys.exit("Unsupported: " + repr(args))
 """
+
+PERMISSION_MODES = ("default", "plan", "auto", "acceptEdits", "dontAsk", "bypassPermissions")
 
 POLICY_MODULES = {
     "pre": ("block-rm", "require-tmux", "protected-branches"),
@@ -138,7 +140,7 @@ class UserSafety(unittest.TestCase):
             "echo $(rm f)", "bash -lc 'rm f'", "bash --norc -c 'rm f'", "bash --rcfile /dev/null -c 'rm f'",
             "find . -exec rm {} +", "printf x | xargs rm", "r\\m f", "'r''m' f",
         ]
-        for mode in ("default", "plan", "auto", "acceptEdits", "dontAsk", "bypassPermissions"):
+        for mode in PERMISSION_MODES:
             for cmd in rm_cmds:
                 self.assert_denied("pre", cmd, mode)
         for cmd in (
@@ -169,7 +171,7 @@ class UserSafety(unittest.TestCase):
         self.assertEqual(saved.read_text(), "recoverable marker")
 
     def test_merge_authorization_scoping_routes_and_revocation(self):
-        cmd = "gh pr merge 12 -R owner/repo --squash"
+        cmd = "gh pr merge 12 -R Owner/Repo --squash"
         res = self.invoke("merge", cmd)
         self.assertTrue(self.denied(res))
         reason = res["hookSpecificOutput"]["permissionDecisionReason"]
@@ -208,8 +210,18 @@ class UserSafety(unittest.TestCase):
         self.assert_allowed("merge", cmd)
         self.assert_allowed("merge", **tool)
         self.assert_denied("merge", cmd, session_id="other-session")
-        for other in ("gh pr merge 12 -R other/repo", "gh pr merge 12 -Rother/repo", "gh pr merge 12 -R owner/repo -R other/repo"):
-            self.assert_denied("merge", other)
+        for other in (
+            {"command": "gh pr merge 12 -R other/repo"},
+            {"command": "gh pr merge 12 -Rother/repo"},
+            {"command": "gh pr merge 12 -R owner/repo -R other/repo"},
+            {"command": "gh pr merge https://ghe.example/owner/repo/pull/12"},
+            {**tool, "tool_input": {**tool["tool_input"], "owner": "other"}},
+        ):
+            with self.subTest(target=other):
+                reason = self.assert_denied("merge", **other)
+                self.assertNotIn("允许合并 PR", reason)
+                self.assertIn("目标仓库", reason)
+                self.assertIn("请用户自行合并", reason)
 
         self.env["GH_FIXTURE_FAIL"] = "1"
         self.prompt("撤销合并 PR #12")
@@ -238,6 +250,13 @@ class UserSafety(unittest.TestCase):
         self.assertEqual(res_xdg.returncode, 0, res_xdg.stderr)
         self.assertFalse((self.root / "claude-safety").exists())
         self.assertTrue((self.root / ".local/state/claude-safety").is_dir())
+
+    def test_merge_without_workspace_repository_does_not_suggest_a_grant(self):
+        self.env["GH_FIXTURE_FAIL"] = "repo"
+        reason = self.assert_denied("merge", "gh pr merge 12 -R owner/repo")
+        self.assertNotIn("允许合并 PR", reason)
+        self.assertIn("请用户自行合并", reason)
+        self.assert_allowed("merge", "gh pr merge 9 -R owner/repo")
 
     def test_pushes_and_branch_protection(self):
         denied_pushes = (
@@ -287,17 +306,22 @@ class UserSafety(unittest.TestCase):
         self.assert_denied("pre", "git push origin feature")
 
     def test_chinese_push_instructions_grant_only_the_named_branch(self):
-        for branch, text in (("master", "允许推送 master 分支"), ("release", "推送 release 分支")):
-            with self.subTest(text=text):
-                cmd = f"git -C . push origin HEAD:refs/heads/{branch}"
+        cases = [(mode, "允许推送", "release", "git push -n -v") for mode in PERMISSION_MODES]
+        cases.append(("bypassPermissions", "允许推送", "master", "git -C . push"))
+        cases.append(("bypassPermissions", "推送", "release", "git -C . push"))
+        for mode, action, branch, push in cases:
+            text = f"{action} {branch} 分支"
+            with self.subTest(mode=mode, text=text):
+                event = {"mode": mode, "session_id": f"{mode}-{action}-{branch}"}
+                cmd = f"{push} origin HEAD:refs/heads/{branch}"
                 for other in (f"不要{text}", f"例如：{text}", f"{text}吗？", f"{text}\n还有其他任务", f"`{text}`"):
-                    self.prompt(other)
-                self.assert_denied("pre", cmd)
-                self.prompt(text)
-                self.assert_allowed("pre", cmd)
-                self.assert_denied("pre", "git push origin main")
-                self.prompt(f"撤销推送 {branch} 分支")
-                self.assert_denied("pre", cmd)
+                    self.prompt(other, **event)
+                self.assert_denied("pre", cmd, **event)
+                self.prompt(text, **event)
+                self.assert_allowed("pre", cmd, **event)
+                self.assert_denied("pre", "git push origin main", **event)
+                self.prompt(f"撤销推送 {branch} 分支", **event)
+                self.assert_denied("pre", cmd, **event)
 
     def test_dsh_prompt_and_pre_tool_use_the_same_session(self):
         def send(kind, session, **fields):
@@ -569,15 +593,22 @@ class UserSafety(unittest.TestCase):
 
     def test_portable_cli_and_cross_harness_invariants(self):
         self.prompt("允许合并 PR #12")
-        denied_merges = (
-            "gh pr merge 12 -R owner/repo", "gh api -X PUT repos/owner/repo/pulls/12/merge",
+        opaque_merges = (
             "gh api graphql -f 'query=mutation {mergePullRequest(input:{})}'",
+            "gh api graphql --input payload.json",
             "curl -X PUT https://api.github.com/repos/owner/repo/pulls/12/merge",
         )
-        for cmd in denied_merges:
-            res = self.portable(cmd, session_id="session-one", permission_mode="default")
-            self.assertEqual(res["decision"], "deny")
-            self.assertTrue(res["reason"])
+        for cmd in opaque_merges:
+            with self.subTest(claude=cmd):
+                reason = self.assert_denied("merge", cmd)
+                self.assertIn("gh pr merge <number> -R owner/repo", reason)
+                self.assertNotIn("请用户自行合并", reason)
+        for cmd in ("gh pr merge 12 -R owner/repo", "gh api -X PUT repos/owner/repo/pulls/12/merge", *opaque_merges):
+            with self.subTest(cmd=cmd):
+                res = self.portable(cmd, session_id="session-one", permission_mode="default")
+                self.assertEqual(res["decision"], "deny")
+                self.assertIn("请用户自行合并", res["reason"])
+                self.assertNotIn("gh pr merge", res["reason"])
         self.assertEqual(self.portable(tool="mcp__github__merge_pull_request", input={})["decision"], "deny")
         self.env.pop("TMUX", None)
         self.assertIn("tmux", self.portable("npm run dev")["reason"])
@@ -632,7 +663,9 @@ class UserSafety(unittest.TestCase):
         for opt in ("--repo o/r", "-R o/r", "--repo=o/r"):
             cmd = f"gh pr {opt} merge 12"
             self.assertIn("请用户自行合并", self.portable(cmd)["reason"])
-            self.assertIn("允许合并 PR #12", self.assert_denied("merge", cmd))
+            reason = self.assert_denied("merge", cmd)
+            self.assertIn("目标仓库", reason)
+            self.assertNotIn("允许合并 PR", reason)
 
         ep = "repos/owner/repo/pulls/12/merge"
         for methods in ("-X GET -X PUT", "-X PUT -X GET", "-X PUT --method GET", "--method GET -X PUT", "--method=GET -XPUT", "-X PUT -X PUT"):

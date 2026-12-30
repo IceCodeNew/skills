@@ -56,7 +56,7 @@ def evaluate(event, *, host):
                 return {"decision": "deny", "reason": res["hookSpecificOutput"]["permissionDecisionReason"]}
         branches = import_module("protected-branches")
         parsed = branches.check_pushes(payload)
-        if not any(branches.merge_target(words, cwd) for _, entries in parsed for words in entries):
+        if not any(branches.merge_target(words, cwd, merge_hint="如需合并，请用户自行合并。") for _, entries in parsed for words in entries):
             return {"decision": "allow"}
     return {"decision": "deny", "reason": "此处不能合并 PR，请用户自行合并。"}
 
