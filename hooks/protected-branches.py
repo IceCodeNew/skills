@@ -96,7 +96,7 @@ def _pr_merge_target(args, cwd):
     return host, selected, int(selector)
 
 
-def _api_merge_target(args):
+def _api_merge_target(args, merge_hint):
     endpoint = next((v for v in args[1:] if v == "graphql" or v.startswith(("repos/", "/repos/", "https://"))), "")
     opaque = any(v == "--input" or "@" in v or v.startswith("--input=") for v in args)
     if endpoint.startswith("https://"):
@@ -106,7 +106,7 @@ def _api_merge_target(args):
         endpoint = parsed.path
     if endpoint == "graphql":
         if opaque or GRAPHQL_MERGE.search(" ".join(args)):
-            raise PolicyError("Use an explicit gh pr merge <number> -R owner/repo; opaque GraphQL merges are blocked")
+            raise PolicyError(f"此 GraphQL 请求可能合并 PR，已阻止。{merge_hint}")
         return None
     match = re.fullmatch(r"/?repos/([^/]+/[^/]+)/pulls/(\d+)/merge", endpoint)
     if not match:
@@ -121,14 +121,14 @@ def _api_merge_target(args):
     return host, match[1], int(match[2])
 
 
-def merge_target(words, cwd):
+def merge_target(words, cwd, *, merge_hint):
     exe, args = Path(words[0]).name, words[1:]
     if exe in {"curl", "wget"} and re.search(rf"/pulls/\d+/merge|{GRAPHQL_MERGE.pattern}", " ".join(words)):
-        raise PolicyError("Use gh pr merge with an explicit PR instead of raw HTTP merge requests")
+        raise PolicyError(f"此 HTTP 请求可能合并 PR，已阻止。{merge_hint}")
     if exe != "gh":
         return None
     if args and args[0].startswith("-") and "merge" in args:
-        raise PolicyError("Put gh options after pr merge and specify the repository explicitly")
+        raise PolicyError(f"无法确认 gh 全局选项指定的合并目标。{merge_hint}")
     if args[:1] == ["pr"]:
         # gh also accepts the repository between pr and its subcommand.
         i = 1
@@ -138,7 +138,7 @@ def merge_target(words, cwd):
     if args[:2] == ["pr", "merge"]:
         return _pr_merge_target(args, cwd)
     if args[:1] == ["api"]:
-        return _api_merge_target(args)
+        return _api_merge_target(args, merge_hint)
     return None
 
 
@@ -260,6 +260,16 @@ def protected_branch(host, repo, branch, default, cwd):
     return any(item["name"] == branch for page in pages for item in page)
 
 
+def _merge_guidance(host, repo, number, cwd):
+    try:
+        cur = repository(cwd)
+    except PolicyError:
+        return "无法确认当前仓库，请用户自行合并。"
+    if f"{cur[0]}/{cur[1]}".lower() != f"{host}/{repo}".lower():
+        return "请在目标仓库中申请授权，或请用户自行合并。"
+    return f"请用普通消息申请用户回复「允许合并 PR #{number}」，不要使用阻塞式 AskUserQuestion；"
+
+
 def check_merge(payload, parsed):
     if payload.get("permission_mode") not in {"bypassPermissions", None}:
         return {}
@@ -270,11 +280,12 @@ def check_merge(payload, parsed):
     if tool.endswith("__merge_pull_request"):
         targets.append(("github.com", f"{values['owner']}/{values['repo']}", int(values["pullNumber"])))
     else:
+        merge_hint = "如需合并，请指定 PR 编号和仓库：gh pr merge <number> -R owner/repo"
         for text, entries in parsed:
             has_gh_env = bool(re.search(r"\b(?:GH_REPO|GH_HOST)=", text))
             if has_gh_env and re.search(r"\bgh\b.*\b(?:merge|api)\b", text, re.DOTALL):
                 raise PolicyError("Run merge commands without inline GitHub environment changes")
-            cmd_targets = [target for words in entries if (target := merge_target(words, cwd))]
+            cmd_targets = [target for words in entries if (target := merge_target(words, cwd, merge_hint=merge_hint))]
             has_context_change = any(
                 Path(words[0]).name in {"cd", "pushd", "export"} or (words[:2] == ["gh", "pr"] and "edit" in words)
                 for words in entries
@@ -291,7 +302,7 @@ def check_merge(payload, parsed):
         if protected_branch(host, repo, base["ref"], base["repo"]["default_branch"], cwd) and not authorized:
             return deny(
                 f"合并 PR #{number} 到受保护分支尚未获授权。"
-                f"请用普通消息申请用户回复「允许合并 PR #{number}」，不要使用阻塞式 AskUserQuestion；"
+                f"{_merge_guidance(host, repo, number, cwd)}"
                 "继续完成不依赖此次合并的其他任务，不要重试或绕过合并限制。"
             )
     return {}

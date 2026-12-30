@@ -25,7 +25,7 @@ class QuietFiles(SimpleHTTPRequestHandler):
             super().log_request(code, size)
 
 
-class AlmaPush(unittest.TestCase):
+class AlmaCase(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.repo = self.home / "checkout"
@@ -58,6 +58,10 @@ class AlmaPush(unittest.TestCase):
             [sys.executable, "-B", "-E", "-s", *args], cwd=self.home, env={**self.env, **env},
             input=json.dumps(event), text=True, capture_output=True, check=True, timeout=15,
         )
+        if event.get("hook") == "tool.didExecute":
+            # Alma decodes each stdout chunk separately before parsing the result.
+            self.assertTrue(result.stdout.isascii())
+            self.assertLessEqual(len(result.stdout), 1024 * 1024)
         return json.loads(result.stdout)
 
     def message(self, text, *, offline=False, **fields):
@@ -71,6 +75,43 @@ class AlmaPush(unittest.TestCase):
         data = {"tool": "Bash", "args": {"command": command, **args}, "context": context}
         return self.invoke({"hook": "tool.willExecute", "input": data, "matcher": "Bash"}, CLI, "--host", "alma")
 
+
+class AlmaOffline(AlmaCase):
+    def test_offline_checks_push_isolation_and_edits(self):
+        self.env.update(ALMA_PORT="0", GH_FIXTURE_CWD=str(self.home))
+        denied = self.tool("one", "test -f item && rm -rf item")
+        self.assertEqual(denied["decision"], "block")
+        self.assertIn("trash", denied["reason"])
+        self.assertNotIn("updatedInput", denied)
+        self.assertIn("tmux", self.tool("one", "npm run dev")["reason"])
+        self.assertEqual(self.tool("one", "pwd"), {"decision": "allow"})
+        for args in (("init", "-q", "-b", "main"), ("remote", "add", "origin", "https://github.com/other/repo.git")):
+            subprocess.run(["git", *args], cwd=self.home, env=self.env, check=True)
+        ev = {"hook": "chat.message.willSend", "input": {"threadId": "one", "content": GRANT, "parts": [{"type": "text", "text": GRANT}]}, "matcher": GRANT}
+        self.assertEqual(self.invoke(ev, CLI, "--host", "alma")["decision"], "block")
+        self.message(f"{GRANT} 到 other/repo")
+        self.assertEqual(self.tool("one")["decision"], "block")
+        self.assertEqual(self.tool(None, "git push origin topic")["decision"], "block")
+
+        file = self.home / "example.py"
+        file.write_text("import os\n")
+
+        def edit(path, result):
+            reply = self.invoke({"hook": "tool.didExecute", "input": {"tool": "Edit", "args": {"file_path": str(path)}, "context": {"threadId": "one"}, "result": result}, "matcher": "Edit"}, CLI, "--host", "alma")
+            self.assertNotIn("decision", reply)
+            return reply["updatedInput"]["result"] if reply else result
+
+        out = edit(file.name, {"changed": True})
+        msg = out.pop("postEditDiagnostic")
+        self.assertEqual(out, {"changed": True})
+        self.assertIn("unavailable", msg)
+        self.assertEqual(edit(file.name, "已保存"), f"已保存\n{msg}")
+        self.assertEqual(edit(file.name, "文" * 175_000), "文" * 175_000)
+        self.assertEqual(edit(file.name, {"changed": True, "postEditDiagnostic": "prior"})["postEditDiagnostic"], f"prior\n{msg}")
+        self.assertIn("F401", edit(file, {"changed": True})["postEditDiagnostic"])
+
+
+class AlmaPush(AlmaCase):
     def test_grant_belongs_to_the_host_thread(self):
         self.assertEqual(self.tool("one")["decision"], "block")
         self.message(GRANT)
@@ -118,6 +159,7 @@ class AlmaPush(unittest.TestCase):
         for target, revoke in (("fork", "撤销 push main 分支"), ("other/repo", "撤销所有推送授权")):
             with self.subTest(target=target):
                 self.message(f"{GRANT} 到 {target}")
+                self.message(revoke, offline=True, source="schedule_wakeup")
                 self.assertEqual(self.tool("one", fork), {"decision": "allow"})
                 self.assertEqual(self.tool("one")["decision"], "block")
                 self.message(revoke, offline=True)

@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hooks"))
 
 from _hook_common import PolicyError
 
+_CHECK_ERRORS = (PolicyError, OSError, ValueError, KeyError, TypeError, HTTPException, subprocess.SubprocessError)
+
 
 def _text(value, field):
     if not isinstance(value, str) or not value:
@@ -24,7 +26,9 @@ def _text(value, field):
 def evaluate(event, *, host):
     if not isinstance(event, dict) or not isinstance(event.get("input"), dict):
         raise PolicyError("Expected a JSON event with an input object")
-    cwd = Path(_text(event.get("cwd"), "cwd"))
+    cwd = event.get("cwd")
+    if not isinstance(cwd, os.PathLike):
+        cwd = Path(_text(cwd, "cwd"))
     args = event["input"]
     session = {"push_host": host, "session_id": event.get("session_id")}
     if event.get("event") == "user_prompt":
@@ -35,7 +39,7 @@ def evaluate(event, *, host):
         )
         return {"decision": "allow"}
     tool = _text(event.get("tool"), "tool")
-    payload = {"tool_name": tool, "tool_input": args, "cwd": str(cwd), **session}
+    payload = {"tool_name": tool, "tool_input": args, "cwd": cwd, **session}
     if event.get("event") == "post_edit" and tool.lower() in {"edit", "write"}:
         raw_path = args.get("path") or args.get("file_path")
         payload["tool_input"] = {"file_path": str(cwd / _text(raw_path, "input.path"))}
@@ -52,13 +56,13 @@ def evaluate(event, *, host):
                 return {"decision": "deny", "reason": res["hookSpecificOutput"]["permissionDecisionReason"]}
         branches = import_module("protected-branches")
         parsed = branches.check_pushes(payload)
-        if not any(branches.merge_target(words, cwd) for _, entries in parsed for words in entries):
+        if not any(branches.merge_target(words, cwd, merge_hint="如需合并，请用户自行合并。") for _, entries in parsed for words in entries):
             return {"decision": "allow"}
     return {"decision": "deny", "reason": "此处不能合并 PR，请用户自行合并。"}
 
 
 def _eval_host(kind, tool, args, cwd, *, host, session_id):
-    event = {"event": kind, "tool": tool, "input": args, "cwd": str(cwd), "session_id": session_id}
+    event = {"event": kind, "tool": tool, "input": args, "cwd": cwd, "session_id": session_id}
     res = evaluate(event, host=host)
     if res["decision"] == "deny":
         raise ValueError(res["reason"])
@@ -83,18 +87,30 @@ def _alma_api(path):
 
 
 def _resolve_alma_cwd(ctx):
-    fallback = ctx.get("cwd") or Path.cwd()
     thread = ctx.get("threadId")
     if not thread:
-        return fallback
-    # The single-thread endpoint also returns the full conversation.
-    current = next((item for item in _alma_api("threads") if item["id"] == thread), None)
-    if current is None:
-        current = _alma_api("threads/" + quote(thread, safe=""))
-    workspace_id = current.get("workspaceId")
-    if not workspace_id:
-        return fallback
-    return _alma_api("workspaces/" + quote(workspace_id, safe=""))["path"]
+        cwd = Path(_text(ctx.get("cwd"), "context.cwd"))
+        if not cwd.is_absolute():
+            raise PolicyError("Alma requires an absolute working directory")
+        return cwd
+    current = next((i for i in _alma_api("threads") if i["id"] == thread), None) or _alma_api("threads/" + quote(thread, safe=""))
+    if not isinstance(current, dict) or current.get("id") != thread or not (wid := current.get("workspaceId")):
+        raise PolicyError("Alma could not resolve the thread workspace")
+    ws = _alma_api("workspaces/" + quote(wid, safe=""))
+    cwd = Path(_text(ws["path"], "workspace.path"))
+    if ws.get("id", wid) != wid or not cwd.is_absolute() or not cwd.is_dir():
+        raise PolicyError("Alma returned an invalid workspace")
+    return cwd
+
+
+class _AlmaCwd:
+    def __init__(self, ctx):
+        self.ctx, self.path = ctx, None
+
+    def __fspath__(self):
+        if self.path is None:
+            self.path = os.fspath(_resolve_alma_cwd(self.ctx))
+        return self.path
 
 
 def _record_alma_push(event):
@@ -117,22 +133,35 @@ def _record_alma_push(event):
     )
 
 
-def _handle_alma(event):
-    if event["hook"] == "chat.message.willSend":
-        return _record_alma_push(event)
-    call = event["input"]
-    tool, args = call["tool"], call["args"]
-    ctx = call.get("context") or {}
-    cwd = _resolve_alma_cwd(ctx)
-    if event["hook"] == "tool.willExecute":
-        _eval_host("pre_tool", tool, args, cwd, host="alma", session_id=ctx.get("threadId"))
-        return {"decision": "allow"}
-    if not (msg := _eval_host("post_edit", tool, args, cwd, host="alma", session_id=None)):
+def _alma_post_edit(call):
+    res, args = call.get("result"), call.get("args")
+    if call.get("tool") not in ("Edit", "Write") or not isinstance(res, (str, dict)) or not isinstance(args, dict):
         return {}
-    res = call["result"]
-    if isinstance(res, dict):
-        return {"updatedInput": {"result": {**res, "postEditDiagnostic": msg}}}
-    return {"updatedInput": {"result": f"{res}\n{msg}"}} if isinstance(res, str) else {}
+    try:
+        path = Path(_text(args.get("path") or args.get("file_path"), "input.path"))
+        cwd = path.parent if path.is_absolute() else _resolve_alma_cwd(call.get("context") or {"cwd": os.getcwd()})
+        msg = _eval_host("post_edit", call["tool"], args, cwd, host="alma", session_id=None)
+    except _CHECK_ERRORS:
+        msg = "Post-edit check unavailable. Run the project check in the workspace."
+    if not msg:
+        return {}
+    if isinstance(res, str):
+        return {"updatedInput": {"result": f"{res}\n{msg}"}}
+    prior = res.get("postEditDiagnostic", "")
+    return {"updatedInput": {"result": {**res, "postEditDiagnostic": f"{prior}\n{msg}" if prior else msg}}} if isinstance(prior, str) else {}
+
+
+def _handle_alma(event):
+    hook, call = event["hook"], event["input"]
+    if hook == "chat.message.willSend":
+        return _record_alma_push(event)
+    if hook == "tool.didExecute":
+        return _alma_post_edit(call)
+    if hook != "tool.willExecute":
+        raise PolicyError("Unexpected Alma hook")
+    ctx = call.get("context") or {}
+    _eval_host("pre_tool", call["tool"], call["args"], _AlmaCwd(ctx), host="alma", session_id=ctx.get("threadId"))
+    return {"decision": "allow"}
 
 
 def _handle_dsh(event):
@@ -145,11 +174,18 @@ def _handle_dsh(event):
         target_cwd = cwd / (args.get("workdir") or ".") if tool == "bash" else cwd
         _eval_host("pre_tool", tool, args, target_cwd, host="dsh", session_id=event.get("session_id"))
         return {}
-    if tool == "apply_patch":
-        paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE)
-    else:
-        paths = [args["file_path"]]
-    msgs = [msg for path in dict.fromkeys(paths) if (msg := _eval_host("post_edit", "edit", {"path": path}, cwd, host="dsh", session_id=None))]
+    from time import monotonic
+
+    deadline = monotonic() + 30
+    paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE) if tool == "apply_patch" else [args["file_path"]]
+    check_file = import_module("post-edit-check").check_file
+    msgs = []
+    for path in dict.fromkeys(paths):
+        if msg := check_file(cwd, _text(path, "input.path"), deadline=deadline):
+            msgs.append(msg)
+        if monotonic() >= deadline:
+            msgs.append("Post-edit time limit reached.")
+            break
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(msgs)}} if msgs else {}
 
 
@@ -161,9 +197,14 @@ if __name__ == "__main__":
             output = evaluate(data, host=host or "portable")
         else:
             output = {"alma": _handle_alma, "dsh": _handle_dsh}[host](data)
-    except (PolicyError, OSError, ValueError, KeyError, TypeError, HTTPException, subprocess.SubprocessError) as error:
+    except _CHECK_ERRORS as error:
         if host == "dsh":
             print(error, file=sys.stderr)
             sys.exit(2)
         output = {"decision": "block" if host == "alma" else "deny", "reason": str(error)}
-    print(json.dumps(output, ensure_ascii=False))
+    if host == "alma" and "updatedInput" in output:
+        # Alma decodes each stdout chunk separately and caps output at 1 MiB.
+        line = json.dumps(output, ensure_ascii=True)
+        print(line if len(line) < 1024 * 1024 else "{}")
+    else:
+        print(json.dumps(output, ensure_ascii=False))
