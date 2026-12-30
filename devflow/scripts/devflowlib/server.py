@@ -230,23 +230,12 @@ def _route_form(stages: list[dict[str, Any]], rev: str, route: dict[str, Any] | 
 def _admission_fields(stage: dict[str, Any]) -> str:
     admission = stage.get("admission")
     modes = _options([
-        ("", "不设置条件门", admission is None),
+        ("", "无", admission is None),
         *((mode, mode, admission is not None and admission["mode"] == mode) for mode in ("always", "never", "when")),
     ])
-    requires = "[]" if admission is None else json.dumps(admission["requires"], ensure_ascii=False, separators=(",", ":"))
-    evidence = "{}" if admission is None else json.dumps(admission["evidence"], ensure_ascii=False, separators=(",", ":"))
-    policies = _options([
-        (policy, policy, admission is not None and admission["on_unknown"] == policy)
-        for policy in ("block", "report")
-    ])
-    requires_input = f'<input type="text" name="admission_requires" value="{escape(requires)}" placeholder="[&quot;reviewed&quot;]">'
-    evidence_input = f'<input type="text" name="admission_evidence" value="{escape(evidence)}" placeholder="{escape(json.dumps({"reviewed": True}, ensure_ascii=False))}">'
-    return (
-        _field("条件门模式", f"<select name=admission_mode>{modes}</select>")
-        + _field("条件门需要的证据键（JSON 数组，可兼容逗号分隔）", requires_input, wide=True)
-        + _field("条件门期望值（JSON 对象）", evidence_input, wide=True)
-        + _field("证据不全时", f"<select name=admission_on_unknown>{policies}</select>")
-    )
+    ev = "{}" if admission is None else json.dumps(admission["evidence"], ensure_ascii=False, separators=(",", ":"))
+    ev_input = f'<input type="text" name="admission_evidence" value="{escape(ev)}" placeholder="{{&quot;reviewed&quot;:true}}">'
+    return _field("条件门", f"<select name=admission_mode>{modes}</select>") + _field("期望证据（JSON）", ev_input, wide=True)
 
 
 def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], directory: Path, rev: str) -> str:

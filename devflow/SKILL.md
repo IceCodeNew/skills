@@ -23,7 +23,7 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 - `edit -- <命令>`：持有写锁在工作副本目录执行命令，成功后自动 `save`。
 - `serve [--port <端口>]`：在后台于 `127.0.0.1` 启动带随机路径令牌的网页编辑器。
 - `add-plugin --stage <id> --template <目录/文件.md>`：从 `assets/plugins/` 复制插件模板到指定环节。
-- `gate --stage <id> --evidence <JSON|文件|-> --fingerprint <fingerprint> [--json]`：读取外部 evidence JSON，检查环节的可选条件门；只有允许时返回 0，证据和判定不会写回流程。
+- `gate --stage <id> --evidence <JSON|文件|-> --fingerprint <sha256> [--json]`：只读检查环节可选条件门，仅允许时返回 0。
 - `load [--rev <版本>] [--force]`：恢复历史版本到工作副本并保存（可用 `git log _local/devflow` 查版本；`--force` 丢弃未保存修改与忽略文件）。
 - `sync [--file <路径>]`：幂等写入固定指引块至仓库根 `AGENTS.md` 以及已存在的 `CLAUDE.md`、`.claude/CLAUDE.md`；仅在用户明确指定目标文件（如 `CLAUDE.local.md` 或用户级文件）时使用 `--file`（修改用户级文件会影响本机多个仓库）。
 
@@ -52,7 +52,6 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 - **网页编辑器**：`serve` 在后台启动，随机令牌等同写权限，仅交付用户。调整完成、手工修改或切换任务前立即停止服务使令牌失效；他人保存后旧页面提交会被拒绝，须刷新重试。跨机访问仅用同端口 SSH 转发（`serve --port 8765` 配合 `ssh -L 127.0.0.1:8765:127.0.0.1:8765 <主机>`），勿暴露到 `127.0.0.1` 以外。
 - **指引块同步**：固定指引块不含流程正文，修改流程后无需重跑 `sync`；默认目标文件软链出仓库时停止提示。指引块按项目约定提交后跨工作树生效；未初始化的机器因入口不存在会静默跳过。
 - **安全边界**：绝不推送 `_local/devflow`，不用 `--no-verify` 或 `git send-pack` 绕过推送保护（两者跳过 `pre-push`，`age` 加密仅作第二道防线）；不将工作副本、生成入口或密钥写入 Git 跟踪文件；不手改 `published/` 与生成的 `AGENTS.md`。
-- **条件门与版本绑定**：`flow.json` 和 published 快照只保存静态 admission 规则，不保存任务证据、确认人、时间或状态。用 `gate` 从外部 JSON 读取证据；未知结果不允许命令成功。验收证据必须绑定入口声明的 workflow fingerprint；候选 fingerprint、代码树或公开交付内容变化后，必须回到本地验证、完整评审和最终验收，不能只等 CI。当前引擎不持久化任务状态，也不自动回退。
 
 ## 汇报与故障排查
 

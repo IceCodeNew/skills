@@ -106,67 +106,42 @@ def save_workflow(repo: Repo) -> tuple[str, list[str]]:
     return _publish(repo, storage.pack(repo.workflow_dir), keys, parent, previous)
 
 
-def _read_evidence(value: str) -> dict[str, object]:
-    if value == "-":
-        text = sys.stdin.read()
-    else:
-        try:
-            path = Path(value)
-            text = path.read_text(encoding="utf-8") if path.is_file() else value
-        except OSError:
-            text = value
-    evidence = json.loads(text)
-    if not isinstance(evidence, dict):
-        raise DevflowError("evidence 必须是 JSON 对象。")
-    return evidence
-
-
-def _gate_report(args: argparse.Namespace, status: str, allowed: bool, stage: str, fingerprint: str, reasons: list[str]) -> int:
+def _gate_out(args: argparse.Namespace, status: str, fp: str, reasons: list[str]) -> int:
+    allowed = status == "allowed"
     if args.json:
-        print(json.dumps({
-            "status": status,
-            "allowed": allowed,
-            "stage": stage,
-            "workflow_fingerprint": fingerprint,
-            "reasons": reasons,
-        }, ensure_ascii=False, separators=(",", ":")))
+        print(json.dumps({"status": status, "allowed": allowed, "stage": args.stage, "workflow_fingerprint": fp, "reasons": reasons}, ensure_ascii=False, separators=(",", ":")))
     else:
-        label = {"allowed": "允许", "denied": "拒绝", "unknown": "未知", "config-error": "配置错误"}[status]
-        print(f"条件门：{label}（stage={stage}，workflow fingerprint={fingerprint or '不可用'}）")
-        for reason in reasons:
-            print(f"- {reason}")
+        print(f"条件门：{status}（stage={args.stage}，fingerprint={fp or '不可用'}）")
+        for r in reasons:
+            print(f"- {r}")
     return 0 if allowed else (2 if status == "config-error" else 1)
 
 
 def cmd_gate(repo: Repo, args: argparse.Namespace) -> int:
     current = ""
-    stage_id = args.stage
     try:
         if not repo.workflow_dir.is_dir():
             raise DevflowError("没有流程工作副本。先运行 init 或 load。")
-        with _staging(repo) as tmp:
-            packed = storage.pack(repo.workflow_dir)
-            current = storage.fingerprint(packed)
-            snapshot = tmp / "workflow"
-            storage.unpack(packed, snapshot)
-            if len(args.fingerprint) != 64 or any(char not in "0123456789abcdef" for char in args.fingerprint):
-                return _gate_report(args, "config-error", False, stage_id, current, ["--fingerprint 必须是 64 位小写 SHA-256。"])
-            if args.fingerprint != current:
-                return _gate_report(
-                    args, "denied", False, stage_id, current,
-                    [f"workflow fingerprint 不匹配：证据绑定 {args.fingerprint}，当前候选为 {current}；必须回到本地验证。"],
-                )
-            if found := workflow.problems(snapshot):
-                found = [error.replace(str(snapshot), str(repo.workflow_dir)) for error in found]
-                return _gate_report(args, "config-error", False, stage_id, current, found)
-            stages, _ = workflow.load_flow(snapshot)
-            stage = next((item for item in stages if item["id"] == stage_id), None)
-            if stage is None:
-                raise DevflowError(f"找不到环节 {stage_id}。")
-            status, reasons = workflow.evaluate_admission(stage, _read_evidence(args.evidence))
-            return _gate_report(args, status, status == "allowed", stage_id, current, reasons)
+        current = storage.fingerprint(storage.pack(repo.workflow_dir))
+        if len(args.fingerprint) != 64 or any(c not in "0123456789abcdef" for c in args.fingerprint):
+            return _gate_out(args, "config-error", current, ["--fingerprint 必须是 64 位小写 SHA-256。"])
+        if args.fingerprint != current:
+            return _gate_out(args, "denied", current, [f"fingerprint 不匹配：期望 {args.fingerprint}，当前 {current}。"])
+        if found := workflow.problems(repo.workflow_dir):
+            return _gate_out(args, "config-error", current, found)
+        stages, _ = workflow.load_flow(repo.workflow_dir)
+        stage = next((s for s in stages if s["id"] == args.stage), None)
+        if stage is None:
+            raise DevflowError(f"找不到环节 {args.stage}。")
+        ev = args.evidence
+        raw = sys.stdin.read() if ev == "-" else (ev if ev.lstrip().startswith("{") else Path(ev).read_text(encoding="utf-8"))
+        evidence = json.loads(raw)
+        if not isinstance(evidence, dict):
+            raise DevflowError("evidence 必须是 JSON 对象。")
+        status, reasons = workflow.evaluate_admission(stage, evidence)
+        return _gate_out(args, status, current, reasons)
     except (DevflowError, OSError, UnicodeError, json.JSONDecodeError) as error:
-        return _gate_report(args, "config-error", False, stage_id, current, [str(error)])
+        return _gate_out(args, "config-error", current, [str(error)])
 
 
 def cmd_init(repo: Repo, args: argparse.Namespace) -> int:
@@ -354,11 +329,11 @@ def main(argv: list[str]) -> int:
     load_p.add_argument("--rev", default=BRANCH_NAME)
     load_p.add_argument("--force", action="store_true")
     sub.add_parser("serve").add_argument("--port", type=int, default=0)
-    gate_p = sub.add_parser("gate", help="读取外部证据并检查环节条件门")
+    gate_p = sub.add_parser("gate")
     gate_p.add_argument("--stage", required=True)
-    gate_p.add_argument("--evidence", required=True, help="JSON 对象、JSON 文件路径或 -（从 stdin 读取）")
-    gate_p.add_argument("--fingerprint", required=True, help="入口中声明的 workflow fingerprint")
-    gate_p.add_argument("--json", action="store_true", help="输出稳定的 JSON 判定")
+    gate_p.add_argument("--evidence", required=True)
+    gate_p.add_argument("--fingerprint", required=True)
+    gate_p.add_argument("--json", action="store_true")
     sub.add_parser("sync").add_argument("--file", type=Path, default=None)
     args = parser.parse_args(argv)
     try:

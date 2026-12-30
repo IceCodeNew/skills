@@ -14,79 +14,46 @@ PLACEHOLDER = re.compile(r"\{\{.*?\}\}", re.DOTALL)
 STAGE_SCHEMA = {"id": str, "title": str, "summary": str, "enabled": bool, "confirm": bool, "on_failure": (str, type(None))}
 ROUTE_SCHEMA = {"id": str, "title": str, "summary": str, "stages": list}
 ADMISSION_MODES = {"always", "never", "when"}
-UNKNOWN_POLICIES = {"block", "report"}
 
 
 def _parse_admission(item: object, index: int, label: str) -> dict[str, Any]:
-    if not isinstance(item, dict):
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 admission 必须是对象。")
-    unknown = set(item).difference({"mode", "requires", "evidence", "on_unknown"})
-    if unknown:
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 admission 含有未知字段：{', '.join(sorted(unknown))}。")
-    mode = item.get("mode")
+    prefix = f"{FLOW_FILE} 第 {index} 个{label}的 admission"
+    if not isinstance(item, dict) or set(item) - {"mode", "evidence"}:
+        raise DevflowError(f"{prefix} 只能包含 mode 和 evidence。")
+    mode, evidence = item.get("mode"), item.get("evidence", {})
     if not isinstance(mode, str) or mode not in ADMISSION_MODES:
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 admission.mode 必须是 always、never 或 when。")
-    requires = item.get("requires", [])
-    if not isinstance(requires, list) or not all(isinstance(key, str) and key for key in requires):
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 admission.requires 必须是非空字符串列表。")
-    if len(set(requires)) != len(requires):
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 admission.requires 不能重复。")
-    evidence = item.get("evidence", {})
-    if not isinstance(evidence, dict) or not all(isinstance(key, str) and key for key in evidence):
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 admission.evidence 必须是 JSON 对象。")
-    if set(requires) != set(evidence):
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 admission.requires 必须与 evidence 的键完全一致。")
-    on_unknown = item.get("on_unknown", "block")
-    if not isinstance(on_unknown, str) or on_unknown not in UNKNOWN_POLICIES:
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 admission.on_unknown 必须是 block 或 report。")
-    if mode == "when" and not requires:
-        raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}为 when 时，admission.requires 不能为空。")
-    return {"mode": mode, "requires": requires, "evidence": evidence, "on_unknown": on_unknown}
+        raise DevflowError(f"{prefix}.mode 必须是 always、never 或 when。")
+    if not isinstance(evidence, dict) or not all(isinstance(k, str) and k for k in evidence):
+        raise DevflowError(f"{prefix}.evidence 必须是非空键 JSON 对象。")
+    if (mode == "when") != bool(evidence):
+        raise DevflowError(f"{prefix} 仅在 mode=when 时需要非空 evidence。")
+    return {"mode": mode, "evidence": evidence}
 
 
-def _admission_values_equal(expected: object, actual: object) -> bool:
-    if isinstance(expected, bool) or isinstance(actual, bool):
-        return isinstance(expected, bool) and isinstance(actual, bool) and expected == actual
-    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
-        return expected == actual
-    if isinstance(expected, dict) or isinstance(actual, dict):
-        return (
-            isinstance(expected, dict)
-            and isinstance(actual, dict)
-            and expected.keys() == actual.keys()
-            and all(_admission_values_equal(expected[key], actual[key]) for key in expected)
-        )
-    if isinstance(expected, list) or isinstance(actual, list):
-        return (
-            isinstance(expected, list)
-            and isinstance(actual, list)
-            and len(expected) == len(actual)
-            and all(_admission_values_equal(wanted, found) for wanted, found in zip(expected, actual))
-        )
-    return type(expected) is type(actual) and expected == actual
+def _json_equal(a: object, b: object) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b
 
 
 def evaluate_admission(stage: dict[str, Any], evidence: dict[str, Any]) -> tuple[str, list[str]]:
-    admission = stage.get("admission")
-    if admission is None:
-        return "allowed", ["未配置条件门，按旧流程允许进入。"]
-    mode = admission["mode"]
-    if mode == "always":
-        return "allowed", ["条件门设置为 always，允许进入。"]
-    if mode == "never":
-        return "denied", ["条件门设置为 never，拒绝进入。"]
-    missing = [key for key in admission["requires"] if key not in evidence]
-    if missing:
-        policy = admission["on_unknown"]
-        action = "阻断" if policy == "block" else "报告并保持未允许"
-        return "unknown", [f"证据缺少键：{', '.join(missing)}；on_unknown={policy}，{action}。"]
-    mismatched = [
-        key for key in admission["requires"]
-        if not _admission_values_equal(admission["evidence"][key], evidence[key])
-    ]
-    if mismatched:
-        return "denied", [f"证据键不匹配：{', '.join(mismatched)}。"]
-    return "allowed", ["条件门所需证据全部匹配，允许进入。"]
+    adm = stage.get("admission")
+    if adm is None or adm["mode"] == "always":
+        return "allowed", ["允许进入。"]
+    if adm["mode"] == "never":
+        return "denied", ["条件门设置为 never。"]
+    expected = adm["evidence"]
+    if missing := [k for k in expected if k not in evidence]:
+        return "unknown", [f"缺少证据键：{', '.join(missing)}。"]
+    if bad := [k for k in expected if not _json_equal(expected[k], evidence[k])]:
+        return "denied", [f"证据不匹配：{', '.join(bad)}。"]
+    return "allowed", ["证据匹配。"]
 
 
 def _parse(item: object, index: int, label: str, schema: dict[str, object]) -> dict[str, Any]:
@@ -101,7 +68,7 @@ def _parse(item: object, index: int, label: str, schema: dict[str, object]) -> d
     if "stages" in schema and not all(isinstance(stage_id, str) for stage_id in item["stages"]):
         raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 stages 只能包含环节 id。")
     parsed = {key: item[key] for key in schema}
-    if "admission" in item:
+    if schema is STAGE_SCHEMA and "admission" in item:
         parsed["admission"] = _parse_admission(item["admission"], index, label)
     return parsed
 
@@ -226,25 +193,11 @@ def _admission_from_form(form: dict[str, str]) -> dict[str, Any] | None:
     mode = form.get("admission_mode", "").strip()
     if not mode:
         return None
-    raw_requires = form.get("admission_requires", "").strip()
-    if raw_requires.startswith("["):
-        try:
-            requires = json.loads(raw_requires)
-        except json.JSONDecodeError as error:
-            raise DevflowError(f"条件门 requires 不是有效的 JSON 数组：{error}") from error
-        if not isinstance(requires, list):
-            raise DevflowError("条件门 requires 必须是 JSON 数组。")
-    else:
-        requires = [key.strip() for key in raw_requires.split(",") if key.strip()]
     try:
-        evidence = json.loads(form.get("admission_evidence", "{}"))
+        evidence = json.loads(form.get("admission_evidence", "").strip() or "{}")
     except json.JSONDecodeError as error:
-        raise DevflowError(f"条件门 evidence 不是有效的 JSON：{error}") from error
-    return _parse_admission(
-        {"mode": mode, "requires": requires, "evidence": evidence, "on_unknown": form.get("admission_on_unknown", "block")},
-        0,
-        "表单中的环节",
-    )
+        raise DevflowError(f"条件门 evidence 不是合法 JSON：{error}") from error
+    return _parse_admission({"mode": mode, "evidence": evidence}, 0, "表单中的环节")
 
 
 def _edit_stage(stages: list[dict[str, Any]], form: dict[str, str]) -> None:
