@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,18 @@ ROUTE_SCHEMA = {"id": str, "title": str, "summary": str, "stages": list}
 ADMISSION_MODES = {"always", "never", "when"}
 
 
-def reject_json_const(token: str) -> Any:
-    raise DevflowError(f"不允许非标准 JSON 常量：{token}。")
+def _strict_float(token: str) -> float:
+    val = float(token)
+    if not math.isfinite(val):
+        raise DevflowError(f"不允许非有限 JSON 数值：{token}。")
+    return val
+
+
+def parse_strict_json(text: str) -> Any:
+    try:
+        return json.loads(text, parse_constant=_strict_float, parse_float=_strict_float)
+    except RecursionError as error:
+        raise DevflowError("JSON 嵌套层数超过限制。") from error
 
 
 def _parse_admission(item: object, prefix: str) -> dict[str, Any]:
@@ -34,15 +45,26 @@ def _parse_admission(item: object, prefix: str) -> dict[str, Any]:
 
 
 def _json_equal(a: object, b: object) -> bool:
-    if isinstance(a, bool) or isinstance(b, bool):
-        return type(a) is type(b) and a == b
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
-        return a == b
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_json_equal(a[k], b[k]) for k in a)
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b))
-    return type(a) is type(b) and a == b
+    stack = [(a, b)]
+    while stack:
+        x, y = stack.pop()
+        if isinstance(x, bool) or isinstance(y, bool):
+            if type(x) is not type(y) or x != y:
+                return False
+        elif isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            if x != y:
+                return False
+        elif isinstance(x, dict) and isinstance(y, dict):
+            if x.keys() != y.keys():
+                return False
+            stack.extend((x[k], y[k]) for k in x)
+        elif isinstance(x, list) and isinstance(y, list):
+            if len(x) != len(y):
+                return False
+            stack.extend(zip(x, y))
+        elif type(x) is not type(y) or x != y:
+            return False
+    return True
 
 
 def evaluate_admission(stage: dict[str, Any], evidence: dict[str, Any]) -> tuple[str, list[str]]:
@@ -79,7 +101,7 @@ def _parse(item: object, index: int, label: str, schema: dict[str, object]) -> d
 def load_flow(directory: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     path = directory / FLOW_FILE
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"), parse_constant=reject_json_const)
+        raw = parse_strict_json(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise DevflowError(f"缺少 {path}。") from error
     except json.JSONDecodeError as error:
@@ -199,7 +221,7 @@ def _admission_from_form(form: dict[str, str]) -> dict[str, Any] | None:
     if mode in ("always", "never"):
         return {"mode": mode, "evidence": {}}
     try:
-        evidence = json.loads(form.get("admission_evidence", "").strip() or "{}", parse_constant=reject_json_const)
+        evidence = parse_strict_json(form.get("admission_evidence", "").strip() or "{}")
     except json.JSONDecodeError as error:
         raise DevflowError(f"条件门 evidence 不是合法 JSON：{error}") from error
     return _parse_admission({"mode": mode, "evidence": evidence}, "表单中的条件门")
@@ -284,7 +306,7 @@ def apply_edit(directory: Path, action: str, form: dict[str, str], stage_ids: li
     else:
         raise DevflowError(f"未知的编辑操作：{action}")
     data: dict[str, Any] = {"stages": stages, **({"routes": routes} if routes else {})}
-    (directory / FLOW_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (directory / FLOW_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def install_template(destination: Path) -> None:

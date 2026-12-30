@@ -23,7 +23,7 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 - `edit -- <命令>`：持有写锁在工作副本目录执行命令，成功后自动 `save`。
 - `serve [--port <端口>]`：在后台于 `127.0.0.1` 启动带随机路径令牌的网页编辑器。
 - `add-plugin --stage <id> --template <目录/文件.md>`：从 `assets/plugins/` 复制插件模板到指定环节。
-- `gate --stage <id> --evidence <JSON|文件|-> --fingerprint <sha256> [--json]`：只读检查环节可选条件门，仅允许时返回 0。
+- `gate --stage <id> (--evidence <JSON> | --evidence-file <路径|->) --fingerprint <sha256> [--json]`：只读检查环节可选条件门，仅允许时返回 0。
 - `load [--rev <版本>] [--force]`：恢复历史版本到工作副本并保存（可用 `git log _local/devflow` 查版本；`--force` 丢弃未保存修改与忽略文件）。
 - `sync [--file <路径>]`：幂等写入固定指引块至仓库根 `AGENTS.md` 以及已存在的 `CLAUDE.md`、`.claude/CLAUDE.md`；仅在用户明确指定目标文件（如 `CLAUDE.local.md` 或用户级文件）时使用 `--file`（修改用户级文件会影响本机多个仓库）。
 

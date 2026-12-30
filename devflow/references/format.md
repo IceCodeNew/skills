@@ -66,7 +66,7 @@
 
 ## 条件门检查
 
-`gate` 只读校验 `--evidence`（JSON 对象、文件路径或 `-`）与 `--fingerprint`（当前工作副本 64 位小写 SHA-256），不写回流程：
+`gate` 只读校验 `--evidence`（JSON 对象）或 `--evidence-file`（文件路径或 `-`）与 `--fingerprint`（当前工作副本 64 位小写 SHA-256），不写回流程：
 `python3 <技能目录>/scripts/devflow.py gate --stage <id> --evidence '{"reviewed":true}' --fingerprint <sha256> [--json]`
 状态：`allowed`（0）、`denied` / `unknown`（1，缺键或版本不匹配均拒绝）或 `config-error`（2）。`--json` 输出 `status`、`allowed`、`stage`、`workflow_fingerprint`、`reasons`。
 

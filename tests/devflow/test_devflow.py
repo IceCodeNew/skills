@@ -414,10 +414,16 @@ class GateTest(TestCase):
         code, denied, _ = self._gate('{"ok":1,"nested":{"n":1.0,"flags":[1,0]}}', fp)
         self.assertEqual((code, denied["status"]), (1, "denied"))
         self.assertEqual(self._gate('{"ok":false}', fp)[:2][1]["status"], "denied")
+        (self.project.path / "{}").write_text('{"ok":true,"nested":{"n":1,"flags":[true,false]}}', encoding="utf-8")
         code, unk, _ = self._gate("{}", fp)
         self.assertEqual((code, unk["status"]), (1, "unknown"))
         code, non_obj, _ = self._gate("[]", fp)
         self.assertEqual((code, non_obj["status"]), (2, "config-error"))
+        self.assertEqual(self._gate('{"ok":1e309}', fp)[:2][0], 2)
+        ev_file = self.project.base / "ev.json"
+        ev_file.write_text('{"ok":true,"nested":{"n":1,"flags":[true,false]}}', encoding="utf-8")
+        by_file = self.project.devflow("gate", "--stage", "testing", "--evidence-file", ev_file, "--fingerprint", fp, "--json")
+        self.assertEqual(json.loads(by_file.stdout)["status"], "allowed")
         code, stale, _ = self._gate("{}", old_fp)
         self.assertEqual((code, stale["status"], stale["allowed"]), (1, "denied", False))
 

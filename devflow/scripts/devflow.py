@@ -136,21 +136,17 @@ def cmd_gate(repo: Repo, args: argparse.Namespace) -> int:
         stage = next((s for s in stages if s["id"] == args.stage), None)
         if stage is None or not stage["enabled"]:
             raise DevflowError(f"环节 {args.stage} 不存在或已停用。")
-        ev, limit = args.evidence, storage.MAX_SNAPSHOT_BYTES
-        try:
-            is_file = ev != "-" and Path(ev).is_file()
-        except OSError:
-            is_file = False
-        if ev == "-":
-            raw = sys.stdin.read(limit + 1)
-        elif is_file:
-            with Path(ev).open(encoding="utf-8") as stream:
-                raw = stream.read(limit + 1)
+        limit = storage.MAX_SNAPSHOT_BYTES
+        if args.evidence is not None:
+            raw_bytes = args.evidence.encode("utf-8")
+        elif args.evidence_file == "-":
+            raw_bytes = sys.stdin.buffer.read(limit + 1)
         else:
-            raw = ev
-        if len(raw.encode("utf-8")) > limit:
+            with Path(args.evidence_file).open("rb") as stream:
+                raw_bytes = stream.read(limit + 1)
+        if len(raw_bytes) > limit:
             raise DevflowError("evidence 体积超过上限。")
-        evidence = json.loads(raw, parse_constant=workflow.reject_json_const)
+        evidence = workflow.parse_strict_json(raw_bytes.decode("utf-8"))
         if not isinstance(evidence, dict):
             raise DevflowError("evidence 必须是 JSON 对象。")
         status, reasons = workflow.evaluate_admission(stage, evidence)
@@ -346,7 +342,9 @@ def main(argv: list[str]) -> int:
     sub.add_parser("serve").add_argument("--port", type=int, default=0)
     gate_p = sub.add_parser("gate")
     gate_p.add_argument("--stage", required=True)
-    gate_p.add_argument("--evidence", required=True)
+    ev_group = gate_p.add_mutually_exclusive_group(required=True)
+    ev_group.add_argument("--evidence")
+    ev_group.add_argument("--evidence-file")
     gate_p.add_argument("--fingerprint", required=True)
     gate_p.add_argument("--json", action="store_true")
     sub.add_parser("sync").add_argument("--file", type=Path, default=None)
