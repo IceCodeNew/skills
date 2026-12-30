@@ -88,6 +88,18 @@ class AlmaPush(unittest.TestCase):
         self.assertEqual(self.tool("one", merge)["decision"], "block")
         self.assertEqual(self.tool("one"), {"decision": "allow"})
 
+    def test_system_prompt_cannot_grant_or_revoke_a_push(self):
+        def transform(text):
+            data = {"threadId": "one", "systemPrompt": text}
+            event = {"hook": "chat.system.transform", "input": data, "matcher": ""}
+            self.assertIn("updatedInput", self.invoke(event, CLI, "--host", "alma", ALMA_PORT="0"))
+
+        transform(f"{GRANT} 到 owner/repo")
+        self.assertEqual(self.tool("one")["decision"], "block")
+        self.message(GRANT)
+        transform("撤销所有推送授权")
+        self.assertEqual(self.tool("one")["decision"], "allow")
+
     def test_only_one_complete_user_text_can_grant(self):
         part = {"type": "text", "text": GRANT}
         file = {"type": "file", "mediaType": "image/png", "url": "file:///image.png"}

@@ -92,6 +92,47 @@ class Installation(unittest.TestCase):
         self.uninstall(remove)
         self.assertEqual(json.loads(path.read_text()), original)
 
+    def test_alma_adds_cleanup_guidance_once_without_replacing_the_prompt(self):
+        event = "chat.system.transform"
+        path = self.root / "hooks.json"
+        other = {"matcher": "^$", "hooks": [{"command": "true"}]}
+        original = {"hooks": {event: [other]}}
+        path.write_text(json.dumps(original))
+        remove = self.install("alma", path)
+        prior, group = json.loads(path.read_text())["hooks"][event]
+        self.assertEqual(prior, other)
+        self.assertRegex("", group["matcher"])
+        (hook,) = group["hooks"]
+        self.assertTrue(hook["enabled"])
+
+        def transform(prompt):
+            data = {"threadId": "one", "model": "m", "providerId": "p", "systemPrompt": prompt}
+            payload = {"hook": event, "input": data, "matcher": ""}
+            result = subprocess.run(
+                ["sh", "-c", hook["command"]], cwd=self.root, env={"HOME": str(self.root), "ALMA_PORT": "0"},
+                input=json.dumps(payload, ensure_ascii=False).encode(), capture_output=True, check=True, timeout=5,
+            )
+            self.assertEqual(result.stderr, b"")
+            self.assertTrue(result.stdout.isascii())
+            self.assertLessEqual(len(result.stdout), 1024 * 1024)
+            self.assertEqual(len(result.stdout.splitlines()), 1)
+            return json.loads(result.stdout)
+
+        for prompt in ("  Prior hook: ask before using trash-put -- here.\r\n", "中文🧹" * 40_000):
+            result = transform(prompt)
+            updated = result["updatedInput"]["systemPrompt"]
+            self.assertEqual(result, {"updatedInput": {"systemPrompt": updated}})
+            self.assertTrue(updated.startswith(prompt))
+            guidance = updated[len(prompt):]
+            self.assertEqual(guidance.count("trash-put --"), 1)
+            for term in ("trash ", "authorized", "original targets", "rm", "-rf", "verify", "conditions", "other parts", "other cancellations"):
+                self.assertIn(term, guidance)
+            self.assertEqual(transform(updated + "\nLater hook"), {})
+        for skipped in (None, [], "", " \t", "文" * 175_000):
+            self.assertEqual(transform(skipped), {})
+        self.uninstall(remove)
+        self.assertEqual(json.loads(path.read_text()), original)
+
     def test_dsh(self):
         path, magpie = self.root / "safety-hooks.json", self.root / "magpie-hooks.json"
         magpie.write_text("{}")
