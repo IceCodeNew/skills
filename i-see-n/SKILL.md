@@ -9,6 +9,10 @@ Load [fast](profiles/fast.md) throughout from the specified skill checkout.
 
 - Review: read and run [Phase 1](profiles/review.md), then [Phase 2](profiles/deep.md) unless fast-only. Read-only: no checkout changes, patching, installs or untrusted builds/execution. Scratch outside; if fetch/temp forbidden use local objects in memory. Finish review before fast development for explicitly approved fixes.
 - Development: fast only; add [code](profiles/code.md) unless docs-only. Design read-only.
+- Review loop: record `findings`, `checks_run`, `verification_gaps`, `open_items`, and `cleanup_status`. A repair, commit, generated artifact, or remote change invalidates affected prior review evidence; rerun the affected review path and finish with an independent final review. A subagent's “no findings” report, a green local test, or a previous clean review is evidence, not a completion decision.
+- Triage: separate code defects, environment failures, missing evidence, and out-of-scope findings. Review mode remains read-only; switch explicitly to development/fix mode with a file scope before applying an authorized repair. Record out-of-scope items without expanding the change. Do not call a required check passed when it is skipped, cancelled, stale, or blocked.
+- Completion states: use `observed_pass`, `observed_fail`, `blocked`, `not_run`, and `not_applicable` for checks and open items. Missing required evidence or a nonempty blocking item prevents a complete-pass conclusion. A local-only task marks PR and remote checks `not_applicable` and binds the result to its base SHA, working-tree state, and local checks.
+- Delivery closure: before completion, reread the last diff, required checks when a PR exists, remote state when a remote delivery exists, workspace state, cleanup result, and the user's original requirements. Keep source branches and worktrees for open PRs; synchronize the target branch only after confirmed merge.
 
 Except docs-only, match changes, traced paths, shebangs or explicit requests only. Project rules override module defaults per item in both modes:
 
