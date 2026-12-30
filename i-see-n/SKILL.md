@@ -9,6 +9,9 @@ Load [fast](profiles/fast.md) throughout from the specified skill checkout.
 
 - Review: read and run [Phase 1](profiles/review.md), then [Phase 2](profiles/deep.md) unless fast-only. Read-only: no checkout changes, patching, installs or untrusted builds/execution. Scratch outside; if fetch/temp forbidden use local objects in memory. Finish review before fast development for explicitly approved fixes.
 - Development: fast only; add [code](profiles/code.md) unless docs-only. Design read-only.
+- Review loop: any edit, commit, generated artifact, or remote change invalidates affected prior review evidence; rerun affected paths and finish with an independent final review (fresh context, unread prior findings, base/head SHAs; same-context repeat is a `recheck`).
+- Triage & states: separate code defects, environment failures, missing evidence, and out-of-scope items. Classify checks as `observed_pass`, `observed_fail`, `blocked`, `not_run`, or `not_applicable` (for PR/remote checks, `not_applicable` applies only when no PR or remote target exists; `not_run`, stale, or `blocked` checks never pass).
+- Closure: verify final diff, required checks, PR/remote state when applicable, workspace/cleanup state, and user requirements; keep open-PR branches/worktrees and sync target branch only after merge.
 
 Except docs-only, match changes, traced paths, shebangs or explicit requests only. Project rules override module defaults per item in both modes:
 
