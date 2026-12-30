@@ -64,6 +64,12 @@ class Project:
     def devflow(self, *args, check=True):
         return run(self.path, sys.executable, CLI, *args, env=self.env, check=check)
 
+    def workflow_fingerprint(self):
+        result = self.devflow(
+            "gate", "--stage", "testing", "--evidence", "{}", "--fingerprint", "0" * 64, "--json", check=False
+        )
+        return json.loads(result.stdout)["workflow_fingerprint"]
+
     def init(self, check=True):
         return self.devflow("init", check=check)
 
@@ -384,10 +390,161 @@ class HookIntegrationTest(TestCase):
         self.assertIn(b"blocked by policy", self.project.git("push", "origin", "main", check=False).stderr)
 
 
+class GateTest(TestCase):
+    def setUp(self):
+        super().setUp()
+        self.project.init()
+
+    def test_preserves_legacy_flow_and_evaluates_conditional_admission(self):
+        fingerprint = self.project.workflow_fingerprint()
+        legacy = self.project.devflow(
+            "gate", "--stage", "testing", "--evidence", "{}", "--fingerprint", fingerprint, "--json"
+        )
+        self.assertEqual(legacy.returncode, 0)
+        self.assertEqual(json.loads(legacy.stdout)["status"], "allowed")
+
+        self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(
+            admission={"mode": "when", "requires": ["reviewed"], "evidence": {"reviewed": True}, "on_unknown": "block"}
+        ))
+        self.project.devflow("save")
+        fingerprint = self.project.workflow_fingerprint()
+        matched = self.project.devflow(
+            "gate", "--stage", "testing", "--evidence", '{"reviewed": true}', "--fingerprint", fingerprint, "--json"
+        )
+        self.assertEqual(matched.returncode, 0)
+        self.assertEqual(json.loads(matched.stdout)["status"], "allowed")
+
+        mismatched = self.project.devflow(
+            "gate", "--stage", "testing", "--evidence", '{"reviewed": false}', "--fingerprint", fingerprint, "--json", check=False
+        )
+        self.assertNotEqual(mismatched.returncode, 0)
+        self.assertEqual(json.loads(mismatched.stdout)["status"], "denied")
+
+        unknown = self.project.devflow(
+            "gate", "--stage", "testing", "--evidence", "{}", "--fingerprint", fingerprint, "--json", check=False
+        )
+        self.assertNotEqual(unknown.returncode, 0)
+        self.assertEqual(json.loads(unknown.stdout)["status"], "unknown")
+        self.assertIn("reviewed", json.loads(unknown.stdout)["reasons"][0])
+        self.assertEqual(
+            json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))["stages"][4]["admission"]["evidence"],
+            {"reviewed": True},
+        )
+
+    def test_rejects_stale_workflow_fingerprint(self):
+        old_fingerprint = self.project.workflow_fingerprint()
+        self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(
+            admission={"mode": "never"}
+        ))
+        self.project.devflow("save")
+        result = self.project.devflow(
+            "gate", "--stage", "testing", "--evidence", "{}", "--fingerprint", old_fingerprint, "--json", check=False
+        )
+        self.assertNotEqual(result.returncode, 0)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["status"], "denied")
+        self.assertFalse(payload["allowed"])
+        self.assertNotEqual(payload["workflow_fingerprint"], old_fingerprint)
+        self.assertIn("fingerprint", " ".join(payload["reasons"]))
+
+    def test_nested_admission_comparison_keeps_booleans_distinct_from_numbers(self):
+        self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(
+            admission={
+                "mode": "when",
+                "requires": ["approved", "rejected", "nested"],
+                "evidence": {"approved": True, "rejected": False, "nested": {"count": 1, "flags": [True, False]}},
+                "on_unknown": "block",
+            }
+        ))
+        self.project.devflow("save")
+        fingerprint = self.project.workflow_fingerprint()
+        allowed = self.project.devflow(
+            "gate", "--stage", "testing", "--evidence",
+            '{"approved":true,"rejected":false,"nested":{"count":1.0,"flags":[true,false]}}',
+            "--fingerprint", fingerprint, "--json",
+        )
+        self.assertEqual(json.loads(allowed.stdout)["status"], "allowed")
+        denied = self.project.devflow(
+            "gate", "--stage", "testing", "--evidence",
+            '{"approved":1,"rejected":0,"nested":{"count":1.0,"flags":[1,0]}}',
+            "--fingerprint", fingerprint, "--json", check=False,
+        )
+        self.assertEqual(denied.returncode, 1)
+        self.assertEqual(json.loads(denied.stdout)["status"], "denied")
+
+    def test_malformed_admission_types_are_config_errors_without_tracebacks(self):
+        for field in ("mode", "on_unknown"):
+            for bad in ([], {}, 1):
+                with self.subTest(field=field, bad=bad):
+                    admission = {"mode": "when", "requires": ["reviewed"], "evidence": {"reviewed": True}, "on_unknown": "block"}
+                    admission[field] = bad
+                    self.project.edit_flow(lambda d, admission=admission: next(
+                        s for s in d["stages"] if s["id"] == "testing"
+                    ).update(admission=admission))
+                    saved = self.project.devflow("save", check=False)
+                    self.assertEqual(saved.returncode, 1)
+                    self.assertNotIn("Traceback", saved.stderr.decode())
+                    self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(
+                        admission={"mode": "always", "requires": [], "evidence": {}, "on_unknown": "block"}
+                    ))
+                    self.project.devflow("save")
+
+        self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(
+            admission={"mode": "when", "requires": ["reviewed"], "evidence": {"reviewed": True}, "on_unknown": "block"}
+        ))
+        self.project.devflow("save")
+        self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(
+            admission={"mode": "when", "requires": ["reviewed"], "evidence": {"reviewed": True}, "on_unknown": []}
+        ))
+        # The malformed work copy still has a fingerprint and gate must render JSON config-error, not traceback.
+        fingerprint = self.project.workflow_fingerprint()
+        gated = self.project.devflow(
+            "gate", "--stage", "testing", "--evidence", "{}", "--fingerprint", fingerprint, "--json", check=False
+        )
+        self.assertEqual(gated.returncode, 2)
+        self.assertEqual(json.loads(gated.stdout)["status"], "config-error")
+        self.assertNotIn("Traceback", gated.stderr.decode())
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires POSIX FIFOs")
+    def test_gate_uses_the_shared_edit_lock(self):
+        fingerprint = self.project.workflow_fingerprint()
+        entered, release = self.project.base / "gate-entered", self.project.base / "gate-release"
+        os.mkfifo(entered)
+        os.mkfifo(release)
+        script = (
+            "from pathlib import Path\n"
+            "import sys\n"
+            "Path(sys.argv[1]).write_bytes(b'x')\n"
+            "open(sys.argv[2], 'rb').read(1)\n"
+        )
+        with ThreadPoolExecutor(max_workers=1) as pool, entered.open("r+b", buffering=0) as ready, release.open("r+b", buffering=0) as go:
+            editing = pool.submit(self.project.devflow, "edit", "--", sys.executable, "-I", "-c", script, entered, release)
+            try:
+                self.assertTrue(select.select([ready], [], [], 5)[0])
+                blocked = self.project.devflow(
+                    "gate", "--stage", "testing", "--evidence", "{}", "--fingerprint", fingerprint, "--json", check=False
+                )
+                self.assertEqual(blocked.returncode, 1)
+                self.assertIn("其他会话", blocked.stderr.decode())
+            finally:
+                go.write(b"x")
+            editing.result()
+
+
 class WorkflowLifecycleTest(TestCase):
     def setUp(self):
         super().setUp()
         self.project.init()
+
+    def test_equal_length_route_candidates_keep_flow_declaration_order(self):
+        self.project.edit_flow(lambda d: d.update(routes=[
+            {"id": "first", "title": "第一候选", "summary": "同长度", "stages": ALL_STAGES[:-1]},
+            {"id": "second", "title": "第二候选", "summary": "同长度", "stages": [*ALL_STAGES[:-2], "delivery"]},
+        ]))
+        self.project.devflow("save")
+        entry = self.project.entry()
+        self.assertIn("等长时按 flow.json 中的声明顺序选择，前面的候选优先", entry)
+        self.assertLess(entry.index("| 第一候选 |"), entry.index("| 第二候选 |"))
 
     def test_task_types_disambiguate_titles_and_render_recovery_paths(self):
         merge_only = {"id": "merge", "title": "只合并", "summary": "合并\nPR", "stages": ["ci", "delivery"]}
@@ -736,6 +893,61 @@ class EditorTest(TestCase):
     def stage_form(self, stage, **changes):
         form = {"stage": stage, "title": TEMPLATE_STAGES[stage], "summary": "摘要", "enabled": "on", "on_failure": "", **changes}
         return {k: v for k, v in form.items() if v is not None}
+
+    def test_editor_saves_admission_fields_without_losing_them(self):
+        self.server.post(
+            "stage",
+            self.stage_form(
+                "testing",
+                admission_mode="when",
+                admission_requires='["reviewed"]',
+                admission_evidence='{"reviewed": true}',
+                admission_on_unknown="block",
+            ),
+        )
+        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
+        admission = next(stage for stage in flow["stages"] if stage["id"] == "testing")["admission"]
+        self.assertEqual(admission["evidence"], {"reviewed": True})
+        self.server.post("stage", self.stage_form("testing", summary="保留条件门"))
+        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
+        self.assertEqual(next(stage for stage in flow["stages"] if stage["id"] == "testing")["admission"], admission)
+
+    def test_editor_requires_json_array_round_trips_comma_space_and_unicode_keys(self):
+        requires = ["needs,review", " 空格键 ", "审阅✅"]
+        evidence = {requires[0]: {"ok": True}, requires[1]: [1, False], requires[2]: "通过"}
+        self.server.post(
+            "stage",
+            self.stage_form(
+                "testing",
+                admission_mode="when",
+                admission_requires=json.dumps(requires, ensure_ascii=False),
+                admission_evidence=json.dumps(evidence, ensure_ascii=False),
+                admission_on_unknown="block",
+            ),
+        )
+        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
+        admission = next(stage for stage in flow["stages"] if stage["id"] == "testing")["admission"]
+        self.assertEqual(admission["requires"], requires)
+        self.assertEqual(admission["evidence"], evidence)
+        _, page = self.server.page()
+        self.assertIn('name="admission_requires"', page)
+        self.assertIn("needs,review", page)
+        self.assertIn("审阅✅", page)
+
+    def test_malformed_admission_editor_post_redirects_without_traceback(self):
+        self.server.page()
+        self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(
+            admission={"mode": [], "requires": [], "evidence": {}, "on_unknown": "block"}
+        ))
+        revision = self.project.workflow_fingerprint()
+        response = self.server.request(
+            "POST", self.server.prefix + "stage",
+            {**self.stage_form("testing"), "revision": revision},
+        )
+        self.assertEqual(response[0], 303)
+        location = urllib.parse.unquote_plus(response[1].get("Location", ""))
+        self.assertIn("mode", location)
+        self.assertNotIn("Traceback", response[2])
 
     def test_editor_renders_no_js_preview_and_edits_stages_docs_plugins_and_routes(self):
         headers, page = self.server.page()

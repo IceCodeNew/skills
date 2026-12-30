@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import secrets
 from collections.abc import Callable, Mapping
 from html import escape
@@ -186,6 +187,8 @@ def _preview_html(
         tags = []
         if stage["confirm"]:
             tags.append('<span class="tag gate">完成后等待确认</span>')
+        if admission := stage.get("admission"):
+            tags.append(f'<span class="tag gate">条件门：{escape(admission["mode"])}</span>')
         if plugin_count := len(workflow.plugins(directory, stage["id"])):
             tags.append(f'<span class="tag">插件 {plugin_count} 个</span>')
         if target := workflow.failure_target(active, stage):
@@ -224,6 +227,28 @@ def _route_form(stages: list[dict[str, Any]], rev: str, route: dict[str, Any] | 
     return _form("route", body, op="create", revision=rev)
 
 
+def _admission_fields(stage: dict[str, Any]) -> str:
+    admission = stage.get("admission")
+    modes = _options([
+        ("", "不设置条件门", admission is None),
+        *((mode, mode, admission is not None and admission["mode"] == mode) for mode in ("always", "never", "when")),
+    ])
+    requires = "[]" if admission is None else json.dumps(admission["requires"], ensure_ascii=False, separators=(",", ":"))
+    evidence = "{}" if admission is None else json.dumps(admission["evidence"], ensure_ascii=False, separators=(",", ":"))
+    policies = _options([
+        (policy, policy, admission is not None and admission["on_unknown"] == policy)
+        for policy in ("block", "report")
+    ])
+    requires_input = f'<input type="text" name="admission_requires" value="{escape(requires)}" placeholder="[&quot;reviewed&quot;]">'
+    evidence_input = f'<input type="text" name="admission_evidence" value="{escape(evidence)}" placeholder="{escape(json.dumps({"reviewed": True}, ensure_ascii=False))}">'
+    return (
+        _field("条件门模式", f"<select name=admission_mode>{modes}</select>")
+        + _field("条件门需要的证据键（JSON 数组，可兼容逗号分隔）", requires_input, wide=True)
+        + _field("条件门期望值（JSON 对象）", evidence_input, wide=True)
+        + _field("证据不全时", f"<select name=admission_on_unknown>{policies}</select>")
+    )
+
+
 def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], directory: Path, rev: str) -> str:
     parts = [
         '<div class="side"><section class="panel" aria-labelledby="settings-title"><h2 id="settings-title">环节设置</h2>',
@@ -237,13 +262,15 @@ def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], d
         plugin_count = len(workflow.plugins(directory, stage["id"]))
         title_input = f'<input type="text" name="title" value="{escape(stage["title"])}" required maxlength="40">'
         summary_input = f'<input type="text" name="summary" value="{escape(stage["summary"])}" maxlength="160">'
+        admission_fields = _admission_fields(stage)
         body = (
             f'<div class="stage-head"><span class="step">{number}</span>'
             f'<a class="stage-link" href="?stage={quote(stage["id"])}#edit">{escape(stage["title"])}</a>'
             f'<span class="muted">说明与插件（{plugin_count}）</span></div>'
             f'<div class="fields">{_field("名称", title_input)}{_field("未通过时回到", f"<select name=on_failure>{fail_opts}</select>")}'
             f'{_field("简介", summary_input, wide=True)}'
-            f'<label class="check"><input type="checkbox" name="enabled"{" checked" if stage["enabled"] else ""}> 启用这个环节</label>'
+            + admission_fields
+            + f'<label class="check"><input type="checkbox" name="enabled"{" checked" if stage["enabled"] else ""}> 启用这个环节</label>'
             f'<label class="check"><input type="checkbox" name="confirm"{" checked" if stage["confirm"] else ""}> 完成后等待用户确认</label></div>'
             '<div class="actions"><button type="submit">应用</button></div>'
         )
