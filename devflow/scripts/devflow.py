@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -103,6 +104,55 @@ def save_workflow(repo: Repo) -> tuple[str, list[str]]:
     parent = storage.tip(repo)
     previous = storage.read_snapshot(repo, parent, keys) if parent else None
     return _publish(repo, storage.pack(repo.workflow_dir), keys, parent, previous)
+
+
+def _gate_out(args: argparse.Namespace, status: str, fp: str, reasons: list[str]) -> int:
+    allowed = status == "allowed"
+    if args.json:
+        print(json.dumps(
+            {"status": status, "allowed": allowed, "stage": args.stage, "workflow_fingerprint": fp, "reasons": reasons},
+            ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ))
+    else:
+        print(f"条件门：{status}（stage={args.stage}，fingerprint={fp or '不可用'}）")
+        for r in reasons:
+            print(f"- {r}")
+    return 0 if allowed else (2 if status == "config-error" else 1)
+
+
+def cmd_gate(repo: Repo, args: argparse.Namespace) -> int:
+    current = ""
+    try:
+        if not repo.workflow_dir.is_dir():
+            raise DevflowError("没有流程工作副本。先运行 init 或 load。")
+        current = storage.fingerprint(storage.pack(repo.workflow_dir))
+        if len(args.fingerprint) != 64 or any(c not in "0123456789abcdef" for c in args.fingerprint):
+            return _gate_out(args, "config-error", current, ["--fingerprint 必须是 64 位小写 SHA-256。"])
+        if args.fingerprint != current:
+            return _gate_out(args, "denied", current, [f"fingerprint 不匹配：期望 {args.fingerprint}，当前 {current}。"])
+        if found := workflow.problems(repo.workflow_dir):
+            return _gate_out(args, "config-error", current, found)
+        stages, _ = workflow.load_flow(repo.workflow_dir)
+        stage = next((s for s in stages if s["id"] == args.stage), None)
+        if stage is None or not stage["enabled"]:
+            raise DevflowError(f"环节 {args.stage} 不存在或已停用。")
+        limit = storage.MAX_SNAPSHOT_BYTES
+        if args.evidence is not None:
+            raw_bytes = args.evidence.encode("utf-8")
+        elif args.evidence_file == "-":
+            raw_bytes = sys.stdin.buffer.read(limit + 1)
+        else:
+            with Path(args.evidence_file).open("rb") as stream:
+                raw_bytes = stream.read(limit + 1)
+        if len(raw_bytes) > limit:
+            raise DevflowError("evidence 体积超过上限。")
+        evidence = workflow.parse_strict_json(raw_bytes.decode("utf-8"))
+        if not isinstance(evidence, dict):
+            raise DevflowError("evidence 必须是 JSON 对象。")
+        status, reasons = workflow.evaluate_admission(stage, evidence)
+        return _gate_out(args, status, current, reasons)
+    except (DevflowError, OSError, UnicodeError, json.JSONDecodeError) as error:
+        return _gate_out(args, "config-error", current, [str(error)])
 
 
 def cmd_init(repo: Repo, args: argparse.Namespace) -> int:
@@ -247,6 +297,8 @@ def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
     if args.command == "serve":
         server.serve(repo, args.port, save_workflow)
         return 0
+    if args.command == "gate":
+        return cmd_gate(repo, args)
     if args.command == "guard":
         installed, hook, reason = guard.install(repo)
         print(f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}")
@@ -288,15 +340,24 @@ def main(argv: list[str]) -> int:
     load_p.add_argument("--rev", default=BRANCH_NAME)
     load_p.add_argument("--force", action="store_true")
     sub.add_parser("serve").add_argument("--port", type=int, default=0)
+    gate_p = sub.add_parser("gate")
+    gate_p.add_argument("--stage", required=True)
+    ev_group = gate_p.add_mutually_exclusive_group(required=True)
+    ev_group.add_argument("--evidence")
+    ev_group.add_argument("--evidence-file")
+    gate_p.add_argument("--fingerprint", required=True)
+    gate_p.add_argument("--json", action="store_true")
     sub.add_parser("sync").add_argument("--file", type=Path, default=None)
     args = parser.parse_args(argv)
     try:
         repo = find_repo(Path.cwd())
-        if args.command == "serve" or (args.command == "status" and not repo.data_dir.exists()):
+        if args.command == "serve" or (args.command in ("status", "gate") and not repo.data_dir.exists()):
             return _dispatch(repo, args)
         with repo.edit():
             return _dispatch(repo, args)
     except (DevflowError, OSError, UnicodeError) as error:
+        if args.command == "gate":
+            return _gate_out(args, "config-error", "", [str(error)])
         print(f"devflow：{error}", file=sys.stderr)
         return 1
 

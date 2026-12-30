@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,71 @@ STAGE_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 PLACEHOLDER = re.compile(r"\{\{.*?\}\}", re.DOTALL)
 STAGE_SCHEMA = {"id": str, "title": str, "summary": str, "enabled": bool, "confirm": bool, "on_failure": (str, type(None))}
 ROUTE_SCHEMA = {"id": str, "title": str, "summary": str, "stages": list}
+ADMISSION_MODES = {"always", "never", "when"}
+
+
+def _strict_float(token: str) -> float:
+    val = float(token)
+    if not math.isfinite(val):
+        raise DevflowError(f"不允许非有限 JSON 数值：{token}。")
+    return val
+
+
+def parse_strict_json(text: str) -> Any:
+    try:
+        return json.loads(text, parse_constant=_strict_float, parse_float=_strict_float)
+    except RecursionError as error:
+        raise DevflowError("JSON 嵌套层数超过限制。") from error
+
+
+def _parse_admission(item: object, prefix: str) -> dict[str, Any]:
+    if not isinstance(item, dict) or set(item) - {"mode", "evidence"}:
+        raise DevflowError(f"{prefix} 只能包含 mode 和 evidence。")
+    mode, evidence = item.get("mode"), item.get("evidence", {})
+    if not isinstance(mode, str) or mode not in ADMISSION_MODES:
+        raise DevflowError(f"{prefix}.mode 必须是 always、never 或 when。")
+    if not isinstance(evidence, dict) or not all(isinstance(k, str) and k and "\n" not in k and "\r" not in k for k in evidence):
+        raise DevflowError(f"{prefix}.evidence 必须是非空单行键 JSON 对象。")
+    if (mode == "when") != bool(evidence):
+        raise DevflowError(f"{prefix} 仅在 mode=when 时需要非空 evidence。")
+    return {"mode": mode, "evidence": evidence}
+
+
+def _json_equal(a: object, b: object) -> bool:
+    stack = [(a, b)]
+    while stack:
+        x, y = stack.pop()
+        if isinstance(x, bool) or isinstance(y, bool):
+            if type(x) is not type(y) or x != y:
+                return False
+        elif isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            if x != y:
+                return False
+        elif isinstance(x, dict) and isinstance(y, dict):
+            if x.keys() != y.keys():
+                return False
+            stack.extend((x[k], y[k]) for k in x)
+        elif isinstance(x, list) and isinstance(y, list):
+            if len(x) != len(y):
+                return False
+            stack.extend(zip(x, y))
+        elif type(x) is not type(y) or x != y:
+            return False
+    return True
+
+
+def evaluate_admission(stage: dict[str, Any], evidence: dict[str, Any]) -> tuple[str, list[str]]:
+    adm = stage.get("admission")
+    if adm is None or adm["mode"] == "always":
+        return "allowed", ["允许进入。"]
+    if adm["mode"] == "never":
+        return "denied", ["条件门设置为 never。"]
+    expected = adm["evidence"]
+    if bad := [k for k in expected if k in evidence and not _json_equal(expected[k], evidence[k])]:
+        return "denied", [f"证据不匹配：{', '.join(bad)}。"]
+    if missing := [k for k in expected if k not in evidence]:
+        return "unknown", [f"缺少证据键：{', '.join(missing)}。"]
+    return "allowed", ["证据匹配。"]
 
 
 def _parse(item: object, index: int, label: str, schema: dict[str, object]) -> dict[str, Any]:
@@ -26,13 +92,16 @@ def _parse(item: object, index: int, label: str, schema: dict[str, object]) -> d
         raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label} id {item['id']!r} 只能包含小写字母、数字和连字符，并以字母开头。")
     if "stages" in schema and not all(isinstance(stage_id, str) for stage_id in item["stages"]):
         raise DevflowError(f"{FLOW_FILE} 的第 {index} 个{label}的 stages 只能包含环节 id。")
-    return {key: item[key] for key in schema}
+    parsed = {key: item[key] for key in schema}
+    if schema is STAGE_SCHEMA and "admission" in item:
+        parsed["admission"] = _parse_admission(item["admission"], f"{FLOW_FILE} 第 {index} 个{label}的 admission")
+    return parsed
 
 
 def load_flow(directory: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     path = directory / FLOW_FILE
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = parse_strict_json(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise DevflowError(f"缺少 {path}。") from error
     except json.JSONDecodeError as error:
@@ -145,14 +214,33 @@ def _write_md(path: Path, body: str) -> None:
     path.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
 
 
+def _admission_from_form(form: dict[str, str]) -> dict[str, Any] | None:
+    mode = form.get("admission_mode", "").strip()
+    if not mode:
+        return None
+    if mode in ("always", "never"):
+        return {"mode": mode, "evidence": {}}
+    try:
+        evidence = parse_strict_json(form.get("admission_evidence", "").strip() or "{}")
+    except json.JSONDecodeError as error:
+        raise DevflowError(f"条件门 evidence 不是合法 JSON：{error}") from error
+    return _parse_admission({"mode": mode, "evidence": evidence}, "表单中的条件门")
+
+
 def _edit_stage(stages: list[dict[str, Any]], form: dict[str, str]) -> None:
-    _find(stages, form.get("stage", ""), "环节").update(
+    stage = _find(stages, form.get("stage", ""), "环节")
+    stage.update(
         title=form.get("title", "").strip(),
         summary=" ".join(form.get("summary", "").split()),
         enabled="enabled" in form,
         confirm="confirm" in form,
         on_failure=form.get("on_failure") or None,
     )
+    if "admission_mode" in form:
+        if (admission := _admission_from_form(form)) is None:
+            stage.pop("admission", None)
+        else:
+            stage["admission"] = admission
 
 
 def _edit_route(stages: list[dict[str, Any]], routes: list[dict[str, Any]], form: dict[str, str], stage_ids: list[str] | None) -> None:
@@ -218,7 +306,7 @@ def apply_edit(directory: Path, action: str, form: dict[str, str], stage_ids: li
     else:
         raise DevflowError(f"未知的编辑操作：{action}")
     data: dict[str, Any] = {"stages": stages, **({"routes": routes} if routes else {})}
-    (directory / FLOW_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (directory / FLOW_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def install_template(destination: Path) -> None:

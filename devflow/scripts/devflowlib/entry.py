@@ -5,13 +5,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .storage import CLI, FORMAT_REFERENCE
+from .storage import CLI, FORMAT_REFERENCE, fingerprint, pack
 from .workflow import failure_return, failure_target, plugins, stage_doc
 
 RULE_WITHOUT_TYPES = "修改代码、配置或文档的任务，按下表的顺序经过各个环节；只回答问题、不修改文件的任务不使用本流程。"
 RULE_WITH_TYPES = (
     "请求会修改代码、配置或文档时，先按下方「任务类型」表判断属于哪一类，然后按下方环节表的顺序，只经过这类任务列出的环节。"
-    "同时符合多类时，选经过环节最多的一类；都不符合时，按「任务类型」表的第一类处理，并在第一次汇报时说明。"
+    "同时符合多类时，选经过环节最多的一类；等长时按 flow.json 声明顺序优先；都不符合时，按「任务类型」表的第一类处理，并在第一次汇报时说明。"
     "请求不修改文件时，只有「任务类型」表中某一类明确适用，才使用本流程。"
 )
 
@@ -97,6 +97,7 @@ def render_entry(
     types = [(route, [stage for stage in active if stage["id"] in set(route["stages"])]) for route in _distinct_titles(flow[1])]
     paths: list[tuple[dict[str, Any] | None, list[dict[str, Any]]]] = list(types) or [(None, active)]
     script = shlex.quote(str(CLI))
+    flow_fingerprint = fingerprint(pack(directory))
     lines = [
         "# 本项目的开发流程",
         "",
@@ -104,7 +105,7 @@ def render_entry(
             f"本文件由 devflow 根据流程目录 `{editable}` 生成，只存在于本机。不要直接修改本文件，也不要把本文件或流程目录中的内容写进仓库中被跟踪的文件。"
             f"修改流程时，使用 `python3 {script} edit -- <命令>` 在工作副本中持锁读取和修改文件，命令成功后自动保存。"
             f"不要在锁外读改写流程。仅在确认没有其他写入者时才手工修改并运行 `python3 {script} save`。需要在网页上预览和调整流程时，在后台运行 `python3 {script} serve`。"
-            f"流程目录中各文件的格式和校验规则见 `{FORMAT_REFERENCE}`。"
+            f"流程目录中各文件的格式和校验规则见 `{FORMAT_REFERENCE}`。版本：`{flow_fingerprint}`。"
         ),
         "",
         (RULE_WITH_TYPES if types else RULE_WITHOUT_TYPES)
@@ -141,6 +142,9 @@ def render_entry(
             lines.extend(f"  - `{path}`：{title}" for _, path, title in found)
         else:
             lines.append("- 插件文件：无")
+        if adm := stage.get("admission"):
+            cond = "、".join(adm["evidence"]) if adm["mode"] == "when" else adm["mode"]
+            lines.append(f"- 条件门：{cond}（`python3 {script} gate --stage {stage['id']} --evidence <json> --fingerprint {flow_fingerprint}`）")
         lines.append(f"- 完成后：{_after(paths, stage)}")
         if target := failure_target(active, stage):
             lines.append(f"- 未通过时：{_on_failure(paths, active, stage, target)}")

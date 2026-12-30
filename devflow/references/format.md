@@ -18,6 +18,7 @@
   - `id`：匹配 `[a-z][a-z0-9-]{0,31}`，对应 `stages/` 下的子目录名。
   - `title`（非空字符串）、`summary`（字符串）、`enabled`（布尔）、`confirm`（布尔）。
   - `on_failure`：前置已启用环节的 `id`，或 `null`（表示在本环节内处理，不回退）。
+  - `admission`（可选）：只读条件门，含 `mode`（`always`、`never` 或 `when`）和 `evidence`（仅 `when` 时为非空 JSON 对象，键为所需证据项，值为期望 JSON 值）。未配置时允许进入。
 - `routes[]`：
   - `id`：格式同环节 `id`（网页界面新建时为 `type-N`）。
   - `title`（非空字符串）、`summary`（适用请求说明）。
@@ -58,10 +59,16 @@
 
 - **插件文件**：文件名仅含 Unicode 字母、数字、`-` 与 `_`，不以 `-` 或 `_` 开头，扩展名为 `.md`，不含扩展名最多 48 个字符。首行 `# 标题` 为显示名（缺省取文件名）。所有 `{{…}}` 占位符须连同花括号一起替换。
 - **`save` 拒绝条件**（校验失败时流程分支与入口保持原样）：
-  - `flow.json` 不是合法 JSON，或缺少必填字段、字段类型不符。
+  - `flow.json` 不是合法 JSON，或缺少必填字段、字段类型不符、`admission` 不合法。
   - 环节 `id` 格式无效、重复，或 `title` 为空；环节缺少 `STAGE.md`；没有任何已启用环节。
   - 已启用环节的 `on_failure` 不在其之前或目标未启用；已启用环节的说明文件或插件仍含 `{{…}}`。
   - 配置了 `routes` 时，任务类型 `id` 格式无效、重复或 `title` 为空，包含不存在的环节，没有已启用环节，或存在已启用环节未归属任何任务类型。
+
+## 条件门检查
+
+`gate` 只读校验 `--evidence`（JSON 对象）或 `--evidence-file`（文件路径或 `-`）与 `--fingerprint`（当前工作副本 64 位小写 SHA-256），不写回流程：
+`python3 <技能目录>/scripts/devflow.py gate --stage <id> --evidence '{"reviewed":true}' --fingerprint <sha256> [--json]`
+状态：`allowed`（0）、`denied` / `unknown`（1，缺键或版本不匹配均拒绝）或 `config-error`（2）。`--json` 输出 `status`、`allowed`、`stage`、`workflow_fingerprint`、`reasons`。
 
 ## 加密快照与本地配置
 
