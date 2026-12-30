@@ -91,28 +91,21 @@ def _resolve_alma_cwd(ctx):
     if not thread:
         cwd = Path(_text(ctx.get("cwd"), "context.cwd"))
         if not cwd.is_absolute():
-            raise PolicyError("Alma did not provide an absolute working directory")
+            raise PolicyError("Alma requires an absolute working directory")
         return cwd
-    # The single-thread endpoint also returns the full conversation.
-    current = next((item for item in _alma_api("threads") if item["id"] == thread), None)
-    if current is None:
-        current = _alma_api("threads/" + quote(thread, safe=""))
-    if not isinstance(current, dict) or current.get("id") != thread or not current.get("workspaceId"):
-        raise PolicyError("Alma could not resolve the current thread's workspace")
-    workspace_id = current["workspaceId"]
-    workspace = _alma_api("workspaces/" + quote(workspace_id, safe=""))
-    cwd = Path(_text(workspace["path"], "workspace.path"))
-    if workspace.get("id", workspace_id) != workspace_id or not cwd.is_absolute() or not cwd.is_dir():
+    current = next((i for i in _alma_api("threads") if i["id"] == thread), None) or _alma_api("threads/" + quote(thread, safe=""))
+    if not isinstance(current, dict) or current.get("id") != thread or not (wid := current.get("workspaceId")):
+        raise PolicyError("Alma could not resolve the thread workspace")
+    ws = _alma_api("workspaces/" + quote(wid, safe=""))
+    cwd = Path(_text(ws["path"], "workspace.path"))
+    if ws.get("id", wid) != wid or not cwd.is_absolute() or not cwd.is_dir():
         raise PolicyError("Alma returned an invalid workspace")
     return cwd
 
 
 class _AlmaCwd:
-    """Resolve once when a Git or gh check actually uses the path, never for local guards."""
-
     def __init__(self, ctx):
-        self.ctx = ctx
-        self.path = None
+        self.ctx, self.path = ctx, None
 
     def __fspath__(self):
         if self.path is None:
@@ -141,15 +134,12 @@ def _record_alma_push(event):
 
 
 def _alma_post_edit(call):
-    res = call.get("result")
-    args = call.get("args")
+    res, args = call.get("result"), call.get("args")
     if call.get("tool") not in ("Edit", "Write") or not isinstance(res, (str, dict)) or not isinstance(args, dict):
         return {}
     try:
         path = Path(_text(args.get("path") or args.get("file_path"), "input.path"))
-        # Only legacy edits without a host context are relative to the hook process.
-        ctx = call.get("context") or {"cwd": os.getcwd()}
-        cwd = path.parent if path.is_absolute() else _resolve_alma_cwd(ctx)
+        cwd = path.parent if path.is_absolute() else _resolve_alma_cwd(call.get("context") or {"cwd": os.getcwd()})
         msg = _eval_host("post_edit", call["tool"], args, cwd, host="alma", session_id=None)
     except _CHECK_ERRORS:
         msg = "Post-edit check unavailable. Run the project check in the workspace."
@@ -158,18 +148,16 @@ def _alma_post_edit(call):
     if isinstance(res, str):
         return {"updatedInput": {"result": f"{res}\n{msg}"}}
     prior = res.get("postEditDiagnostic", "")
-    if not isinstance(prior, str):
-        return {}
-    return {"updatedInput": {"result": {**res, "postEditDiagnostic": f"{prior}\n{msg}" if prior else msg}}}
+    return {"updatedInput": {"result": {**res, "postEditDiagnostic": f"{prior}\n{msg}" if prior else msg}}} if isinstance(prior, str) else {}
 
 
 def _handle_alma(event):
-    if event["hook"] == "chat.message.willSend":
+    hook, call = event["hook"], event["input"]
+    if hook == "chat.message.willSend":
         return _record_alma_push(event)
-    call = event["input"]
-    if event["hook"] == "tool.didExecute":
+    if hook == "tool.didExecute":
         return _alma_post_edit(call)
-    if event["hook"] != "tool.willExecute":
+    if hook != "tool.willExecute":
         raise PolicyError("Unexpected Alma hook")
     ctx = call.get("context") or {}
     _eval_host("pre_tool", call["tool"], call["args"], _AlmaCwd(ctx), host="alma", session_id=ctx.get("threadId"))
@@ -188,19 +176,15 @@ def _handle_dsh(event):
         return {}
     from time import monotonic
 
-    # dsh allows 35 seconds for the whole hook, including startup and the JSON response.
     deadline = monotonic() + 30
-    if tool == "apply_patch":
-        paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE)
-    else:
-        paths = [args["file_path"]]
+    paths = re.findall(r"^\*\*\* (?:Add File|Update File|Move to): (.+)$", args["input"], re.MULTILINE) if tool == "apply_patch" else [args["file_path"]]
     check_file = import_module("post-edit-check").check_file
     msgs = []
     for path in dict.fromkeys(paths):
         if msg := check_file(cwd, _text(path, "input.path"), deadline=deadline):
             msgs.append(msg)
         if monotonic() >= deadline:
-            msgs.append("Post-edit time limit reached. Run the project check explicitly.")
+            msgs.append("Post-edit time limit reached.")
             break
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(msgs)}} if msgs else {}
 

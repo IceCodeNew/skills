@@ -261,12 +261,11 @@ def protected_branch(host, repo, branch, default, cwd):
 
 
 def _merge_guidance(host, repo, number, cwd):
-    # A grant by PR number always applies to the prompt's repository.
     try:
-        current_host, current_repo = repository(cwd)
+        cur = repository(cwd)
     except PolicyError:
         return "无法确认当前仓库，请用户自行合并。"
-    if f"{current_host}/{current_repo}".lower() != f"{host}/{repo}".lower():
+    if f"{cur[0]}/{cur[1]}".lower() != f"{host}/{repo}".lower():
         return "请在目标仓库中申请授权，或请用户自行合并。"
     return f"请用普通消息申请用户回复「允许合并 PR #{number}」，不要使用阻塞式 AskUserQuestion；"
 

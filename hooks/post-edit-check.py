@@ -21,31 +21,28 @@ LINTERS = {
 }
 
 
-def check_file(cwd, raw_path, *, deadline):
-    """Return feedback for one file, leaving any batch deadline notice to the caller."""
+def check_file(cwd, raw_path, *, deadline=None):
     try:
         file = (Path(cwd) / raw_path).resolve()
         prefix = LINTERS.get(file.suffix)
         if not prefix or not file.is_file():
             return None
     except (OSError, ValueError):
-        return "Post-edit check skipped: could not inspect the file. Check the path and permissions."
+        return "Post-edit check skipped: could not inspect file."
     tool = prefix[0]
     if not shutil.which(tool):
-        return f"Post-edit check skipped: install {tool} locally; no package was downloaded."
+        return f"Post-edit check skipped: install {tool} locally."
     timeout = LINTER_TIMEOUT if deadline is None else min(LINTER_TIMEOUT, deadline - monotonic())
     if timeout <= 0:
         return None
     try:
         res = subprocess.run([*prefix, str(file)], cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
     except OSError:
-        return f"Post-edit {tool} could not start. Run the project check explicitly."
+        return f"Post-edit {tool} could not start."
     except UnicodeDecodeError:
-        return f"Could not decode post-edit {tool} output. Run the project check explicitly."
+        return f"Could not decode post-edit {tool} output."
     except subprocess.TimeoutExpired:
-        if timeout < LINTER_TIMEOUT:
-            return None  # The caller reports the batch time limit.
-        return f"Post-edit {tool} timed out after {LINTER_TIMEOUT} seconds. Run the project check explicitly."
+        return None if timeout < LINTER_TIMEOUT else f"Post-edit {tool} timed out after {LINTER_TIMEOUT}s."
     if res.returncode == 0 and not (tool == "gofmt" and res.stdout):
         return None
     body = f"{res.stdout}{res.stderr}"
@@ -56,9 +53,8 @@ def check_file(cwd, raw_path, *, deadline):
 
 def post_edit(payload):
     raw_path = (payload.get("tool_input") or {}).get("file_path")
-    if not raw_path or not (msg := check_file(payload["cwd"], raw_path, deadline=None)):
-        return {}
-    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}
+    msg = check_file(payload["cwd"], raw_path) if raw_path else None
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}} if msg else {}
 
 
 if __name__ == "__main__":
