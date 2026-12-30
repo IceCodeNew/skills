@@ -2,7 +2,7 @@
 
 [Install the hooks](../README.md#safety-hooks) for Claude Code, Pi, Alma, or dsh. Rerun the installer and restart the agent after updating the checkout.
 
-## Branch permissions & merges
+## Branch permissions
 
 Hooks protect the default branch, [configured patterns](../hooks/protected-branches.json), and GitHub-protected branches. Send one standalone plain-text message (`推送`/`push`, optionally prefixed with `允许`; Pi requires interactive input):
 
