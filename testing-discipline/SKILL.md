@@ -14,7 +14,7 @@ When invoked during a read-only review, inherit the caller's read-only permissio
 
 - **Run in tiers**: run tests touched by the edit on every change, and run the full suite at milestones so feedback stays fast without letting regressions accumulate.
 - **Vertical slices and bug-fix order**: reproduce existing bugs with a failing regression test before fixing; write intent tests for new requirements once a slice settles so early tests do not pin moving assumptions. Keep existing and settled tests green, and defer unrelated refactors.
-- **Risk-based ablation**: run ablation for new abstractions, policy boundaries, compatibility layers, security guards, or disputed decisions, not routine edits. One structural ablation and one behavioral mutation suffice per decision; unrun or inconclusive runs give no support.
+- **Risk-based ablation**: run ablation for new abstractions, policy boundaries, compatibility layers, security guards, or disputed decisions. One structural ablation and one behavioral mutation suffice per decision; unrun or inconclusive runs give no support.
 - **Single-variable experiments**: hold requirements and assertions fixed and separate two experiments:
   - **Structural ablation**: remove or inline one abstraction (pair two only when removing one alone is invalid, such as a private writer/reader), re-run baseline tests, and record the outcome.
     - Check for proof gaps (cancellation, restart, races, uncertain commits) before keeping a passing simplification; otherwise revert and re-verify.
