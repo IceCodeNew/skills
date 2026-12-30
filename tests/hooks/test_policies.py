@@ -646,6 +646,98 @@ class UserSafety(unittest.TestCase):
             self.assertEqual(self.invoke("pre", heredoc), {})
             self.assert_denied("pre", heredoc + "\nrm x")
 
+    def test_denial_reasons_and_post_edit_diagnostics_cross_all_adapters(self):
+        rm_command = "rm -- isolated-file"
+
+        claude = subprocess.run(
+            [PYTHON, "-E", "-s", str(HOOKS / "block-rm.py")],
+            cwd=self.root,
+            input=json.dumps({
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": rm_command},
+                "cwd": str(self.root),
+            }),
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        claude_output = json.loads(claude.stdout)["hookSpecificOutput"]
+        self.assertIn("trash", claude_output["permissionDecisionReason"])
+
+        def host_call(host, event):
+            return subprocess.run(
+                [PYTHON, "-E", "-s", HOOKS.parent / "harness/policy-cli.py", "--host", host],
+                cwd=self.root,
+                input=json.dumps(event),
+                env=self.env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        pi = host_call("pi", {
+            "event": "pre_tool", "session_id": "reason-pi", "cwd": str(self.root),
+            "tool": "bash", "input": {"command": rm_command},
+        })
+        self.assertEqual(pi.returncode, 0, pi.stderr)
+        self.assertIn("trash", json.loads(pi.stdout)["reason"])
+
+        dsh = host_call("dsh", {
+            "hook_event_name": "PreToolUse", "session_id": "reason-dsh", "cwd": str(self.root),
+            "tool_name": "bash", "tool_input": {"command": rm_command},
+        })
+        self.assertEqual(dsh.returncode, 2)
+        self.assertIn("trash", dsh.stderr)
+
+        alma = host_call("alma", {
+            "hook": "tool.willExecute", "matcher": "Bash",
+            "input": {"tool": "Bash", "args": {"command": rm_command}, "context": {}},
+        })
+        self.assertEqual(alma.returncode, 0, alma.stderr)
+        self.assertIn("trash", json.loads(alma.stdout)["reason"])
+
+        edited = self.root / "all-adapters.py"
+        edited.write_text("import os\n")
+        claude_post = subprocess.run(
+            [PYTHON, "-E", "-s", str(HOOKS / "post-edit-check.py")],
+            cwd=self.root,
+            input=json.dumps({
+                "hook_event_name": "PostToolUse", "tool_name": "Edit",
+                "tool_input": {"file_path": str(edited)}, "cwd": str(self.root),
+            }),
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("F401", json.loads(claude_post.stdout)["hookSpecificOutput"]["additionalContext"])
+
+        pi_post = host_call("pi", {
+            "event": "post_edit", "cwd": str(self.root), "tool": "edit",
+            "input": {"path": str(edited)},
+        })
+        self.assertEqual(pi_post.returncode, 0, pi_post.stderr)
+        self.assertIn("F401", json.loads(pi_post.stdout)["message"])
+
+        dsh_post = host_call("dsh", {
+            "hook_event_name": "PostToolUse", "cwd": str(self.root),
+            "tool_name": "edit", "tool_input": {"file_path": str(edited)},
+        })
+        self.assertEqual(dsh_post.returncode, 0, dsh_post.stderr)
+        self.assertIn("F401", json.loads(dsh_post.stdout)["hookSpecificOutput"]["additionalContext"])
+
+        alma_post = host_call("alma", {
+            "hook": "tool.didExecute", "matcher": "Edit",
+            "input": {
+                "tool": "Edit", "args": {"file_path": str(edited)},
+                "context": {}, "result": {"changed": True},
+            },
+        })
+        self.assertEqual(alma_post.returncode, 0, alma_post.stderr)
+        self.assertIn("F401", json.loads(alma_post.stdout)["updatedInput"]["result"]["postEditDiagnostic"])
+
 
 if __name__ == "__main__":
     unittest.main()
