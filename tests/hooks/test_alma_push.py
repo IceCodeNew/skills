@@ -25,7 +25,7 @@ class QuietFiles(SimpleHTTPRequestHandler):
             super().log_request(code, size)
 
 
-class AlmaPush(unittest.TestCase):
+class AlmaCase(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.repo = self.home / "checkout"
@@ -71,6 +71,54 @@ class AlmaPush(unittest.TestCase):
         data = {"tool": "Bash", "args": {"command": command, **args}, "context": context}
         return self.invoke({"hook": "tool.willExecute", "input": data, "matcher": "Bash"}, CLI, "--host", "alma")
 
+
+class AlmaOffline(AlmaCase):
+    def test_local_checks_keep_their_decisions_without_the_workspace_api(self):
+        self.env["ALMA_PORT"] = "0"
+        denied = self.tool("one", "test -f item && rm -rf item")
+        self.assertEqual(denied["decision"], "block")
+        self.assertIn("trash", denied["reason"])
+        self.assertNotIn("updatedInput", denied)
+        self.assertIn("tmux", self.tool("one", "npm run dev")["reason"])
+        self.assertEqual(self.tool("one", "pwd"), {"decision": "allow"})
+
+    def test_offline_push_cannot_use_the_hook_process_repository(self):
+        self.env.update(ALMA_PORT="0", GH_FIXTURE_CWD=str(self.home))
+        for args in (("init", "-q", "-b", "main"), ("remote", "add", "origin", "https://github.com/other/repo.git")):
+            subprocess.run(["git", *args], cwd=self.home, env=self.env, check=True)
+        data = {"threadId": "one", "content": GRANT, "parts": [{"type": "text", "text": GRANT}]}
+        event = {"hook": "chat.message.willSend", "input": data, "matcher": GRANT}
+        self.assertEqual(self.invoke(event, CLI, "--host", "alma")["decision"], "block")
+        self.message(f"{GRANT} 到 other/repo")
+        self.assertEqual(self.tool("one")["decision"], "block")
+        self.assertEqual(self.tool(None, "git push origin feature")["decision"], "block")
+
+    def test_offline_edits_preserve_results_and_check_only_absolute_paths(self):
+        self.env["ALMA_PORT"] = "0"
+        file = self.home / "example.py"
+        file.write_text("import os\n")
+
+        def edit(path, result):
+            data = {"tool": "Edit", "args": {"file_path": str(path)}, "context": {"threadId": "one"}, "result": result}
+            event = {"hook": "tool.didExecute", "input": data, "matcher": "Edit"}
+            reply = self.invoke(event, CLI, "--host", "alma")
+            self.assertNotIn("decision", reply)
+            return reply["updatedInput"]["result"]
+
+        saved = {"changed": True, "detail": "saved"}
+        result = edit(file.name, saved)
+        message = result.pop("postEditDiagnostic")
+        self.assertEqual(result, saved)
+        self.assertIn("unavailable", message)
+        self.assertLess(len(message), 160)
+        self.assertNotIn("F401", message)
+        self.assertEqual(edit(file.name, "saved"), f"saved\n{message}")
+        previous = {**saved, "postEditDiagnostic": "prior"}
+        self.assertEqual(edit(file.name, previous)["postEditDiagnostic"], f"prior\n{message}")
+        self.assertIn("F401", edit(file, saved)["postEditDiagnostic"])
+
+
+class AlmaPush(AlmaCase):
     def test_grant_belongs_to_the_host_thread(self):
         self.assertEqual(self.tool("one")["decision"], "block")
         self.message(GRANT)
