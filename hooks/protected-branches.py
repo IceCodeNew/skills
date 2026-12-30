@@ -128,7 +128,7 @@ def merge_target(words, cwd, *, merge_hint):
     if exe != "gh":
         return None
     if args and args[0].startswith("-") and "merge" in args:
-        raise PolicyError("Put gh options after pr merge and specify the repository explicitly")
+        raise PolicyError(f"无法确认 gh 全局选项指定的合并目标。{merge_hint}")
     if args[:1] == ["pr"]:
         # gh also accepts the repository between pr and its subcommand.
         i = 1

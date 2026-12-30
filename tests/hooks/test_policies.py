@@ -594,6 +594,7 @@ class UserSafety(unittest.TestCase):
     def test_portable_cli_and_cross_harness_invariants(self):
         self.prompt("允许合并 PR #12")
         opaque_merges = (
+            "gh --repo owner/repo pr merge 12",
             "gh api graphql -f 'query=mutation {mergePullRequest(input:{})}'",
             "gh api graphql --input payload.json",
             "curl -X PUT https://api.github.com/repos/owner/repo/pulls/12/merge",
