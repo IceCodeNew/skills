@@ -118,9 +118,10 @@ def _record_alma_push(event):
 
 
 _ALMA_CLEANUP = (
-    "Safety hooks block `rm`, not authorized cleanup. If a hook cancels your `rm` and cleanup is still authorized, "
-    "use `trash-put -- <paths>` yourself (or `trash <paths>` if unavailable) on the original targets only. "
-    "Omit `rm` flags such as `-rf` and verify the result. This does not apply to other cancellations."
+    "For authorized cleanup, use `trash-put -- <paths>` (or `trash <paths>` if unavailable) and verify the result. "
+    "Hooks block `rm`, not cleanup. If a hook cancels your `rm`, do this yourself only for the original targets "
+    "still authorized. Omit flags like `-rf`. Never bypass conditions or run other parts of the canceled command. "
+    "This does not apply to other cancellations."
 )
 
 
