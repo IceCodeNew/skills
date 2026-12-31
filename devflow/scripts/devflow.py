@@ -273,7 +273,7 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
         found.append(f"推送保护未安装：{reason}")
     if id_problem is not None:
         found.append(id_problem)
-    entry_suffix = "" if saved is None or entry_ok else "，与流程目录不一致，可能被手动修改过，或者技能目录移动过。运行 save 重新生成。"
+    entry_suffix = "" if saved is None or entry_ok else "，与流程目录不一致，可能被手动修改过，或技能已更新/移动。运行 save 重新生成。"
     guard_line = f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}"
     lines += [
         f"流程分支：{BRANCH_NAME}，共 {hist[0]} 个版本，最近保存于 {hist[1]}",
