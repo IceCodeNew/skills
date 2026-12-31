@@ -86,21 +86,35 @@ def state(repo: Repo) -> tuple[bool, Path, str | None]:
                 roots.append(top)
     expected = _guard_script()
     helper = repo.data_dir / "pre-push-guard"
+    helper_ok = _is_regular_executable(helper) and helper.read_bytes() == expected
     wrapper = (ASSETS / "pre-push-wrapper").read_bytes()
     external: list[str] = []
+    missing_external: list[Path] = []
+    missing_internal: list[Path] = []
     hooks = dict.fromkeys(_hook_path(root) for root in roots)
     for hook in hooks:
-        if reason := _outside(repo, hook):
-            valid = (
-                _is_regular_executable(hook)
-                and hook.read_bytes().startswith(wrapper)
-                and _is_regular_executable(helper)
-                and helper.read_bytes() == expected
-            )
-            if not valid:
-                return False, hook, reason
-            external.append(str(hook))
+        if _outside(repo, hook) is not None:
+            if not (_is_regular_executable(hook) and hook.read_bytes().startswith(wrapper)):
+                missing_external.append(hook)
+            else:
+                external.append(str(hook))
         elif not _is_regular_executable(hook) or hook.read_bytes() != expected:
-            return False, hook, f"{hook} 缺失、不可执行或内容不符。运行 guard 命令重新安装。"
+            missing_internal.append(hook)
+    helper_missing = bool(external or missing_external) and not helper_ok
+    if missing_external or missing_internal or helper_missing:
+        reasons: list[str] = []
+        if missing_external:
+            if len(missing_external) == 1:
+                reasons.append(_outside(repo, missing_external[0]) or "")
+            else:
+                joined = "、".join(str(hook) for hook in missing_external)
+                reasons.append(f"以下 {len(missing_external)} 个外部钩子未接入推送保护：{joined}。保留现有 core.hooksPath，按 references/hooks.md 逐一接入并检查保护。")
+        if helper_missing:
+            reasons.append(f"本机保护脚本 {helper} 缺失、不可执行或内容不符。运行 guard 命令重新安装。")
+        if missing_internal:
+            joined = "、".join(str(hook) for hook in missing_internal)
+            reasons.append(f"{joined} 缺失、不可执行或内容不符。运行 guard 命令重新安装。")
+        first_bad = missing_external[0] if missing_external else (Path(external[0]) if helper_missing else missing_internal[0])
+        return False, first_bad, "；".join(reasons)
     note = "外部管理：" + "、".join(external) if external else None
     return True, next(iter(hooks)), note

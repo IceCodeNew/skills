@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from .storage import CLI, FORMAT_REFERENCE, fingerprint, pack
-from .workflow import failure_return, failure_target, plugins, shared_plugins, stage_doc
+from .workflow import (
+    clause_required_keys,
+    failure_return,
+    failure_target,
+    plugins,
+    shared_plugins,
+    stage_doc,
+)
 
 RULE_WITHOUT_TYPES = "修改代码、配置或文档的任务，按下表的顺序经过各个环节；只回答问题、不修改文件的任务不使用本流程。"
 RULE_WITH_TYPES = (
@@ -33,7 +40,7 @@ def _format_admission(adm: dict[str, Any], script: str, stage_id: str, flow_fing
     if mode in ("always", "never"):
         return f"- 条件门：{mode}（{cmd}）"
     expected = _code_span(json.dumps(adm["evidence"], ensure_ascii=False, separators=(",", ":"), allow_nan=False))
-    label = "、".join(adm["evidence"]) if mode == "when" else "满足任一条件组"
+    label = "、".join(clause_required_keys(adm["evidence"])) if mode == "when" else "满足任一条件组"
     return f"- 条件门：{label}（期望：{expected}；{cmd}）"
 
 

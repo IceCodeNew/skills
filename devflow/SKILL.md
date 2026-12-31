@@ -24,10 +24,10 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 - `serve [--port <端口>]`：在后台于 `127.0.0.1` 启动带随机路径令牌的网页编辑器。
 - `add-stage --id <id> --title <名称> [--summary <简介>] [--before <id> | --after <id>] [--confirm] [--disabled] [--on-failure <id>] [--route <id> ...]`：新增自定义环节、创建缺省 `STAGE.md` 并保存。
 - `add-plugin (--stage <id> | --shared) --template <目录/文件.md>`：从 `assets/plugins/` 复制插件模板到指定环节或通用插件目录 `plugins/`。
-- `diff [--from <empty|template|版本>] [--to <working|版本>]`：只读输出标准 Git 统一差异补丁（默认比较最新快照与当前工作副本），可用于审阅私有流程改动。
+- `diff [--from <empty|template|版本>] [--to <working|版本>] [--prefix <前缀>] [--output <仓库外路径>]`：只读输出标准 Git 统一差异补丁（默认比较最新快照与当前工作副本）；`--prefix` 为补丁路径加相对前缀，`--output` 仅允许写入 Git 仓库外（`0o600` 原子替换）。
 - `gate --stage <id> (--evidence <JSON> | --evidence-file <路径|->) --fingerprint <sha256> [--json]`：只读检查环节可选条件门，仅允许时返回 0。
 - `load [--rev <版本>] [--force]`：恢复历史版本到工作副本并保存（可用 `git log _local/devflow` 查版本；`--force` 丢弃未保存修改与忽略文件）。
-- `sync [--file <路径>]`：幂等写入固定指引块至仓库根 `AGENTS.md` 以及已存在的 `CLAUDE.md`、`.claude/CLAUDE.md`；仅在用户明确指定目标文件（如 `CLAUDE.local.md` 或用户级文件）时使用 `--file`（修改用户级文件会影响本机多个仓库）。
+- `sync [--file <路径>] [--exclude]`：幂等写入固定指引块至仓库根 `AGENTS.md` 以及已存在的 `CLAUDE.md`、`.claude/CLAUDE.md`；仅在用户明确指定目标文件（如 `CLAUDE.local.md` 或用户级文件）时使用 `--file`（修改用户级文件会影响本机多个仓库）。上游开源仓库不便改动受跟踪说明文件时，可配合 `--file <仓内未跟踪文件> --exclude` 自动写入 `<git 公共目录>/info/exclude` 保持工作区干净。
 
 ## 初始化流程
 

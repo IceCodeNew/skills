@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -118,13 +119,57 @@ def require_age() -> None:
         raise DevflowError(f"找不到 {'、'.join(missing)}。先安装 age（https://github.com/FiloSottile/age），例如 `brew install age` 或 `sudo apt install age`。")
 
 
-def create_keys(repo: Repo, identity: Path) -> tuple[tuple[Path, str], bool]:
-    identity = identity.expanduser().resolve()
-    parent = next((path for path in identity.parents if path.is_dir()), identity)
+def ensure_outside_git(
+    repo: Repo,
+    path: Path,
+    label: str,
+    *,
+    reject_symlink: bool = False,
+    hint: str = "请在仓库外选择路径。",
+) -> Path:
+    expanded = path.expanduser()
+    if reject_symlink and expanded.is_symlink():
+        raise DevflowError(f"{label} {expanded} 是符号链接，不能直接写入。")
+    resolved = expanded.resolve()
+    parent = next((item for item in (resolved, *resolved.parents) if item.is_dir()), resolved)
     # safe.bareRepository=explicit prevents Git from discovering a bare repository by cwd.
-    inside_git = any((directory / ".git").exists() or ((directory / "HEAD").exists() and (directory / "objects").is_dir()) for directory in identity.parents)
-    if inside_git or identity.is_relative_to(repo.common_dir) or _exec(["git", "rev-parse", "--git-dir"], parent).returncode == 0:
-        raise DevflowError(f"身份文件 {identity} 位于 Git 工作树或仓库目录内。请在仓库外选择密钥文件。")
+    inside_git = any(
+        (directory / ".git").exists() or ((directory / "HEAD").exists() and (directory / "objects").is_dir())
+        for directory in (resolved, *resolved.parents)
+    )
+    if inside_git or resolved.is_relative_to(repo.common_dir.resolve()) or _exec(["git", "rev-parse", "--git-dir"], parent).returncode == 0:
+        raise DevflowError(f"{label} {resolved} 位于 Git 工作树或仓库目录内。{hint}")
+    return resolved
+
+
+def write_private_file(repo: Repo, output: Path, data: bytes) -> Path:
+    target = ensure_outside_git(repo, output, "输出文件", reject_symlink=True)
+    if target.is_dir():
+        raise DevflowError(f"输出路径 {target} 是目录，不是文件。")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".devflow-out-")
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            else:
+                os.chmod(tmp_path, 0o600)
+            stream = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            stream.write(data)
+        os.replace(tmp_path, target)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return target
+
+
+def create_keys(repo: Repo, identity: Path) -> tuple[tuple[Path, str], bool]:
+    identity = ensure_outside_git(repo, identity, "身份文件", hint="请在仓库外选择密钥文件。")
     created = not identity.exists()
     if created:
         identity.parent.mkdir(parents=True, exist_ok=True)
@@ -256,19 +301,32 @@ def write_snapshot(repo: Repo, packed: bytes, keys: tuple[Path, str], parent: st
     return commit
 
 
-def diff_packed(before: bytes, after: bytes) -> bytes:
+def _validate_diff_prefix(prefix: str) -> str:
+    if not prefix:
+        return ""
+    if prefix.startswith("/") or prefix.endswith("//") or "\\" in prefix or ":" in prefix or any(ch in prefix for ch in "\r\n\0"):
+        raise DevflowError(f"无效的 --prefix：{prefix!r}。请使用相对路径前缀（例如 devflow）。")
+    cleaned = prefix.removesuffix("/")
+    parts = cleaned.split("/")
+    if not cleaned or any(not part or part in (".", "..") or part.startswith(".") for part in parts):
+        raise DevflowError(f"无效的 --prefix：{prefix!r}。请使用不含空段、点前缀或相对跳转的相对路径。")
+    return cleaned + "/"
+
+
+def diff_packed(before: bytes, after: bytes, prefix: str = "") -> bytes:
+    rel_prefix = _validate_diff_prefix(prefix)
     if before == after:
         return b""
-    from tempfile import TemporaryDirectory
 
-    with TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         git_dir = tmp_path / "repo.git"
         git_dir.mkdir(mode=0o700)
         diff_env = {
             k: v
             for k, v in os.environ.items()
-            if k not in REPO_OVERRIDES and k not in ("GIT_DEFAULT_HASH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
+            if k not in REPO_OVERRIDES
+            and k not in ("GIT_DEFAULT_HASH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIFF_OPTS", "GIT_EXTERNAL_DIFF", "GIT_PAGER")
         }
         diff_env.update(
             HOME=str(tmp_path),
@@ -309,8 +367,8 @@ def diff_packed(before: bytes, after: bytes) -> bytes:
                 "--no-textconv",
                 "--no-color",
                 "--no-renames",
-                "--src-prefix=a/",
-                "--dst-prefix=b/",
+                f"--src-prefix=a/{rel_prefix}",
+                f"--dst-prefix=b/{rel_prefix}",
                 tree_before,
                 tree_after,
                 "--",

@@ -19,7 +19,7 @@
   - `id`：匹配 `[a-z][a-z0-9-]{0,31}`，对应 `stages/` 下的子目录名。
   - `title`（非空字符串）、`summary`（字符串）、`enabled`（布尔）、`confirm`（布尔）。
   - `on_failure`：前置已启用环节的 `id`，或 `null`（表示在本环节内处理，不回退）。
-  - `admission`（可选）：只读条件门，含 `mode`（`always`、`never`、`when` 或 `any`）和 `evidence`。`always`/`never` 时 `evidence` 为空对象 `{}`；`when` 时为非空单行键 JSON 对象（全部键严格相等才放行）；`any` 时为包含 1 到 32 个非空条件组对象的非空 JSON 列表（满足任一条件组即放行，可表达条件分支门禁）。未配置时允许进入。
+  - `admission`（可选）：只读条件门，含 `mode`（`always`、`never`、`when` 或 `any`）和 `evidence`。`always`/`never` 时 `evidence` 为空对象 `{}`；`when` 时为非空单行键 JSON 对象（全部键匹配才放行）；`any` 时为包含 1 到 32 个非空条件组对象的非空 JSON 列表（满足任一条件组即放行）。条件组中的值默认为严格字面量相等，也可用谓词对象 `{"$": {<运算符>: <操作数>, ...}}`：支持 `==`、`!=`（任意有限 JSON 值）、`>`、`>=`、`<`、`<=`（有限数值，严格拒绝布尔值与 `NaN`/`Inf`）、`eq_field`、`ne_field`（引用同一证据对象的另一单行键名，用于 SHA 新鲜度等字段间比对）。单个条件组内不匹配（`denied`）优先于缺键（`unknown`）；未配置时允许进入。
 - `routes[]`：
   - `id`：格式同环节 `id`（网页界面新建时为 `type-N`）。
   - `title`（非空字符串）、`summary`（适用请求说明）。
@@ -70,6 +70,18 @@
 `gate` 只读校验 `--evidence`（JSON 对象）或 `--evidence-file`（文件路径或 `-`）与 `--fingerprint`（当前工作副本 64 位小写 SHA-256），不写回流程：
 `python3 <技能目录>/scripts/devflow.py gate --stage <id> --evidence '{"reviewed":true}' --fingerprint <sha256> [--json]`
 状态：`allowed`（0）、`denied` / `unknown`（1，缺键或版本不匹配均拒绝）或 `config-error`（2）。`--json` 输出 `status`、`allowed`、`stage`、`workflow_fingerprint`、`reasons`。
+
+动态谓词示例（数值阈值与字段间新鲜度绑定，可写在 `when` 对象或 `any` 列表中）：
+
+```json
+{
+  "mode": "when",
+  "evidence": {
+    "tests_run": {"$": {">": 0}},
+    "reviewed_head_sha": {"$": {"eq_field": "head_sha", "!=": ""}}
+  }
+}
+```
 
 ## 加密快照与本地配置
 

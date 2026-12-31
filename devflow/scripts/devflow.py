@@ -305,9 +305,17 @@ def _load_packed(repo: Repo, ref: str) -> bytes:
 
 
 def cmd_diff(repo: Repo, args: argparse.Namespace) -> int:
+    if args.output is not None:
+        target = storage.ensure_outside_git(repo, args.output, "输出文件", reject_symlink=True)
+        if target.is_dir():
+            raise DevflowError(f"输出路径 {target} 是目录，不是文件。")
     before = _load_packed(repo, args.from_ref)
     after = _load_packed(repo, args.to_ref)
-    if patch := storage.diff_packed(before, after):
+    patch = storage.diff_packed(before, after, prefix=args.prefix)
+    if args.output is not None:
+        dest = storage.write_private_file(repo, args.output, patch)
+        print(f"已将差异补丁写入 {dest}（{len(patch)} 字节）。")
+    elif patch:
         sys.stdout.buffer.write(patch)
         sys.stdout.buffer.flush()
     return 0
@@ -319,7 +327,7 @@ def cmd_add_stage(repo: Repo, args: argparse.Namespace) -> int:
     flow_path = repo.workflow_dir / workflow.FLOW_FILE
     original_flow = flow_path.read_bytes() if flow_path.is_file() else None
     with ExitStack() as rollback:
-        doc, created_doc = workflow.add_stage(
+        doc, created_doc, created_dir = workflow.add_stage(
             repo.workflow_dir,
             args.id,
             args.title,
@@ -337,6 +345,7 @@ def cmd_add_stage(repo: Repo, args: argparse.Namespace) -> int:
                 flow_path.write_bytes(original_flow)
             if created_doc and doc.is_file():
                 doc.unlink()
+            if created_dir:
                 try:
                     doc.parent.rmdir()
                 except OSError:
@@ -373,7 +382,7 @@ def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
         print(f"推送保护：已安装（{reason or hook}）" if installed else f"推送保护：未安装。{reason}")
         return 0 if installed else 1
     if args.command == "sync":
-        for path, changed in pointer.sync(repo, args.file):
+        for path, changed in pointer.sync(repo, args.file, exclude=args.exclude):
             print(f"已在 {path} 中写入读取流程的指引。" if changed else f"{path} 中已有读取流程的指引，没有修改。")
         return 0
     if args.command == "add-plugin":
@@ -422,6 +431,8 @@ def main(argv: list[str]) -> int:
     diff_p = sub.add_parser("diff")
     diff_p.add_argument("--from", dest="from_ref", default=BRANCH_NAME)
     diff_p.add_argument("--to", dest="to_ref", default="working")
+    diff_p.add_argument("--prefix", default="")
+    diff_p.add_argument("--output", type=Path, default=None)
     load_p = sub.add_parser("load")
     load_p.add_argument("--rev", default=BRANCH_NAME)
     load_p.add_argument("--force", action="store_true")
@@ -433,7 +444,9 @@ def main(argv: list[str]) -> int:
     ev_group.add_argument("--evidence-file")
     gate_p.add_argument("--fingerprint", required=True)
     gate_p.add_argument("--json", action="store_true")
-    sub.add_parser("sync").add_argument("--file", type=Path, default=None)
+    sync_p = sub.add_parser("sync")
+    sync_p.add_argument("--file", type=Path, default=None)
+    sync_p.add_argument("--exclude", action="store_true")
     args = parser.parse_args(argv)
     try:
         repo = find_repo(Path.cwd())
