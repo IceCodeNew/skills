@@ -5,6 +5,7 @@
 ## 目录结构
 
 - `flow.json`：定义环节顺序与可选的任务类型列表。
+- `plugins/<插件名>.md`：可选的通用插件，按文件名顺序加载，对所有环节生效；与具体环节的 `STAGE.md` 或插件冲突时以具体环节为准。
 - `stages/<环节 id>/STAGE.md`：环节说明与完成标准。
 - `stages/<环节 id>/plugins/<插件名>.md`：环节插件，按文件名顺序加载，与 `STAGE.md` 冲突时以插件为准。
 - `<git 公共目录>/devflow/published/` 与 `AGENTS.md` 由 `save` 生成，不要手工修改。
@@ -18,7 +19,7 @@
   - `id`：匹配 `[a-z][a-z0-9-]{0,31}`，对应 `stages/` 下的子目录名。
   - `title`（非空字符串）、`summary`（字符串）、`enabled`（布尔）、`confirm`（布尔）。
   - `on_failure`：前置已启用环节的 `id`，或 `null`（表示在本环节内处理，不回退）。
-  - `admission`（可选）：只读条件门，含 `mode`（`always`、`never` 或 `when`）和 `evidence`（仅 `when` 时为非空 JSON 对象，键为所需证据项，值为期望 JSON 值）。未配置时允许进入。
+  - `admission`（可选）：只读条件门，含 `mode`（`always`、`never`、`when` 或 `any`）和 `evidence`。`always`/`never` 时 `evidence` 为空对象 `{}`；`when` 时为非空单行键 JSON 对象（全部键严格相等才放行）；`any` 时为包含 1 到 32 个非空条件组对象的非空 JSON 列表（满足任一条件组即放行，可表达条件分支门禁）。未配置时允许进入。
 - `routes[]`：
   - `id`：格式同环节 `id`（网页界面新建时为 `type-N`）。
   - `title`（非空字符串）、`summary`（适用请求说明）。
@@ -61,7 +62,7 @@
 - **`save` 拒绝条件**（校验失败时流程分支与入口保持原样）：
   - `flow.json` 不是合法 JSON，或缺少必填字段、字段类型不符、`admission` 不合法。
   - 环节 `id` 格式无效、重复，或 `title` 为空；环节缺少 `STAGE.md`；没有任何已启用环节。
-  - 已启用环节的 `on_failure` 不在其之前或目标未启用；已启用环节的说明文件或插件仍含 `{{…}}`。
+  - 已启用环节的 `on_failure` 不在其之前或目标未启用；通用插件或已启用环节的说明文件、插件仍含 `{{…}}`。
   - 配置了 `routes` 时，任务类型 `id` 格式无效、重复或 `title` 为空，包含不存在的环节，没有已启用环节，或存在已启用环节未归属任何任务类型。
 
 ## 条件门检查

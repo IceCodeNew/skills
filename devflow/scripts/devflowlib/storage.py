@@ -189,6 +189,7 @@ def unpack(data: bytes, destination: Path) -> None:
                     or not parts
                     or member.name.startswith("/")
                     or ".." in parts
+                    or any(part.startswith(".") for part in parts)
                     or "\\" in member.name
                     or ":" in member.name
                 )
@@ -253,6 +254,70 @@ def write_snapshot(repo: Repo, packed: bytes, keys: tuple[Path, str], parent: st
     rollback.callback(revert_ref)
     repo.git("update-ref", BRANCH, commit, parent or "")
     return commit
+
+
+def diff_packed(before: bytes, after: bytes) -> bytes:
+    if before == after:
+        return b""
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        git_dir = tmp_path / "repo.git"
+        git_dir.mkdir(mode=0o700)
+        diff_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in REPO_OVERRIDES and k not in ("GIT_DEFAULT_HASH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
+        }
+        diff_env.update(
+            HOME=str(tmp_path),
+            XDG_CONFIG_HOME=str(tmp_path),
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_ATTR_NOSYSTEM="1",
+            GIT_TEMPLATE_DIR="",
+        )
+        run(["git", "init", "--bare", "-q", "--template="], git_dir, env=diff_env)
+        empty_tree = os.fsdecode(run(["git", "--git-dir", str(git_dir), "mktree"], git_dir, input=b"", env=diff_env).removesuffix(b"\n"))
+
+        def build_tree(name: str, packed: bytes) -> str:
+            if not packed:
+                return empty_tree
+            work = tmp_path / name
+            work.mkdir(mode=0o700)
+            unpack(packed, work)
+            run(["git", "--git-dir", str(git_dir), "read-tree", "--empty"], git_dir, env=diff_env)
+            run(
+                ["git", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "--git-dir", str(git_dir), "--work-tree", str(work), "add", "-f", "-A"],
+                work,
+                env=diff_env,
+            )
+            return os.fsdecode(run(["git", "--git-dir", str(git_dir), "write-tree"], git_dir, env=diff_env).removesuffix(b"\n"))
+
+        tree_before = build_tree("before", before)
+        tree_after = build_tree("after", after)
+        return run(
+            [
+                "git",
+                "-c",
+                "core.autocrlf=false",
+                "--git-dir",
+                str(git_dir),
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--no-renames",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                tree_before,
+                tree_after,
+                "--",
+            ],
+            git_dir,
+            env=diff_env,
+        )
 
 
 def history(repo: Repo) -> tuple[int, str] | None:

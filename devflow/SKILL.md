@@ -22,7 +22,9 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 - `save`：校验工作副本、原子发布入口文件，并在内容变化时生成加密快照。
 - `edit -- <命令>`：持有写锁在工作副本目录执行命令，成功后自动 `save`。
 - `serve [--port <端口>]`：在后台于 `127.0.0.1` 启动带随机路径令牌的网页编辑器。
-- `add-plugin --stage <id> --template <目录/文件.md>`：从 `assets/plugins/` 复制插件模板到指定环节。
+- `add-stage --id <id> --title <名称> [--summary <简介>] [--before <id> | --after <id>] [--confirm] [--disabled] [--on-failure <id>] [--route <id> ...]`：新增自定义环节、创建缺省 `STAGE.md` 并保存。
+- `add-plugin (--stage <id> | --shared) --template <目录/文件.md>`：从 `assets/plugins/` 复制插件模板到指定环节或通用插件目录 `plugins/`。
+- `diff [--from <empty|template|版本>] [--to <working|版本>]`：只读输出标准 Git 统一差异补丁（默认比较最新快照与当前工作副本），可用于审阅私有流程改动。
 - `gate --stage <id> (--evidence <JSON> | --evidence-file <路径|->) --fingerprint <sha256> [--json]`：只读检查环节可选条件门，仅允许时返回 0。
 - `load [--rev <版本>] [--force]`：恢复历史版本到工作副本并保存（可用 `git log _local/devflow` 查版本；`--force` 丢弃未保存修改与忽略文件）。
 - `sync [--file <路径>]`：幂等写入固定指引块至仓库根 `AGENTS.md` 以及已存在的 `CLAUDE.md`、`.claude/CLAUDE.md`；仅在用户明确指定目标文件（如 `CLAUDE.local.md` 或用户级文件）时使用 `--file`（修改用户级文件会影响本机多个仓库）。
@@ -42,7 +44,7 @@ dispatch_intent: "Initialize or edit a repository's private development workflow
 - **范围边界**：
   - 流程只记录本仓库补充做法；跨仓库个人规则留在用户级文件（如 `~/.claude/CLAUDE.md`，保留其中原有无关规则）。
   - 仓库既有规范与外部技能只引用路径、名称与参数，不复制全文；不编造主机名、路径或命令；局部规则开头注明条件；配置完沿入口文件确认各环节都能读到所需指令。
-- **插件写法**：存放于 `stages/<id>/plugins/*.md`，与 `STAGE.md` 冲突时以插件为准；跨环节共享的做法写在一处，他处引用；添加模板后连同花括号替换全部 `{{…}}`（缺失信息先向用户确认）。
+- **插件写法**：通用插件存放于 `plugins/*.md`（适用于所有环节，与具体环节冲突时以具体环节为准），环节插件存放于 `stages/<id>/plugins/*.md`（与 `STAGE.md` 冲突时以插件为准）；跨环节共享的约定放在通用插件，避免重复复制或依赖被跳过环节；添加模板后连同花括号替换全部 `{{…}}`（缺失信息先向用户确认）。
 - **常用插件**：
   - 远程构建：先确认远端目录专用于构建且同步会删除清单外文件；同时存在远程编译与测试时，在开发环节填 `development/remote-build.md` 并在测试环节引用，确认两者同主机、同目录及各自命令。
   - 评审与合并：使用 `common/skills.md`、`review/external-reviewer.md`、`merge/policy.md`，写明调用顺序和合并条件；沿用默认设置时明确写出，不臆测参数。

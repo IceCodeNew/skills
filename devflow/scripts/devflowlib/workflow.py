@@ -14,7 +14,9 @@ STAGE_ID = re.compile(r"[a-z][a-z0-9-]{0,31}")
 PLACEHOLDER = re.compile(r"\{\{.*?\}\}", re.DOTALL)
 STAGE_SCHEMA = {"id": str, "title": str, "summary": str, "enabled": bool, "confirm": bool, "on_failure": (str, type(None))}
 ROUTE_SCHEMA = {"id": str, "title": str, "summary": str, "stages": list}
-ADMISSION_MODES = {"always", "never", "when"}
+ADMISSION_MODES = {"always", "never", "when", "any"}
+MAX_ADMISSION_CLAUSES = 32
+SHARED_STAGE_KEY = "_shared"
 
 
 def _strict_float(token: str) -> float:
@@ -31,17 +33,29 @@ def parse_strict_json(text: str) -> Any:
         raise DevflowError("JSON 嵌套层数超过限制。") from error
 
 
+def _parse_clause(clause: object, prefix: str) -> dict[str, Any]:
+    if not isinstance(clause, dict) or not clause or not all(isinstance(k, str) and k and "\n" not in k and "\r" not in k for k in clause):
+        raise DevflowError(f"{prefix} 必须是非空单行键 JSON 对象。")
+    return clause
+
+
 def _parse_admission(item: object, prefix: str) -> dict[str, Any]:
     if not isinstance(item, dict) or set(item) - {"mode", "evidence"}:
         raise DevflowError(f"{prefix} 只能包含 mode 和 evidence。")
-    mode, evidence = item.get("mode"), item.get("evidence", {})
+    mode = item.get("mode")
     if not isinstance(mode, str) or mode not in ADMISSION_MODES:
-        raise DevflowError(f"{prefix}.mode 必须是 always、never 或 when。")
-    if not isinstance(evidence, dict) or not all(isinstance(k, str) and k and "\n" not in k and "\r" not in k for k in evidence):
-        raise DevflowError(f"{prefix}.evidence 必须是非空单行键 JSON 对象。")
-    if (mode == "when") != bool(evidence):
-        raise DevflowError(f"{prefix} 仅在 mode=when 时需要非空 evidence。")
-    return {"mode": mode, "evidence": evidence}
+        raise DevflowError(f"{prefix}.mode 必须是 always、never、when 或 any。")
+    if mode in ("always", "never"):
+        evidence = item.get("evidence", {})
+        if not isinstance(evidence, dict) or evidence:
+            raise DevflowError(f"{prefix} 在 mode={mode} 时 evidence 必须为空对象。")
+        return {"mode": mode, "evidence": {}}
+    if mode == "when":
+        return {"mode": mode, "evidence": _parse_clause(item.get("evidence"), f"{prefix}.evidence")}
+    clauses = item.get("evidence")
+    if not isinstance(clauses, list) or not (1 <= len(clauses) <= MAX_ADMISSION_CLAUSES):
+        raise DevflowError(f"{prefix}.evidence 在 mode=any 时必须为包含 1 到 {MAX_ADMISSION_CLAUSES} 个条件组的非空列表。")
+    return {"mode": mode, "evidence": [_parse_clause(c, f"{prefix}.evidence[{i}]") for i, c in enumerate(clauses)]}
 
 
 def _json_equal(a: object, b: object) -> bool:
@@ -73,12 +87,25 @@ def evaluate_admission(stage: dict[str, Any], evidence: dict[str, Any]) -> tuple
         return "allowed", ["允许进入。"]
     if adm["mode"] == "never":
         return "denied", ["条件门设置为 never。"]
-    expected = adm["evidence"]
-    if bad := [k for k in expected if k in evidence and not _json_equal(expected[k], evidence[k])]:
-        return "denied", [f"证据不匹配：{', '.join(bad)}。"]
-    if missing := [k for k in expected if k not in evidence]:
-        return "unknown", [f"缺少证据键：{', '.join(missing)}。"]
-    return "allowed", ["证据匹配。"]
+    if adm["mode"] == "when":
+        expected = adm["evidence"]
+        if bad := [k for k in expected if k in evidence and not _json_equal(expected[k], evidence[k])]:
+            return "denied", [f"证据不匹配：{', '.join(bad)}。"]
+        if missing := [k for k in expected if k not in evidence]:
+            return "unknown", [f"缺少证据键：{', '.join(missing)}。"]
+        return "allowed", ["证据匹配。"]
+    unknown_reasons: list[str] = []
+    denied_reasons: list[str] = []
+    for index, clause in enumerate(adm["evidence"], 1):
+        bad = [k for k in clause if k in evidence and not _json_equal(clause[k], evidence[k])]
+        missing = [k for k in clause if k not in evidence]
+        if not bad and not missing:
+            return "allowed", [f"证据匹配（第 {index} 组）。"]
+        if not bad:
+            unknown_reasons.append(f"第 {index} 组缺少证据键：{', '.join(missing)}。")
+        else:
+            denied_reasons.append(f"第 {index} 组证据不匹配：{', '.join(bad)}。")
+    return ("unknown", unknown_reasons) if unknown_reasons else ("denied", denied_reasons)
 
 
 def _parse(item: object, index: int, label: str, schema: dict[str, object]) -> dict[str, Any]:
@@ -146,15 +173,22 @@ def markdown_title(path: Path) -> str:
     return first[2:].strip() if first.startswith("# ") else path.stem
 
 
-def plugins(directory: Path, stage_id: str) -> list[tuple[str, Path, str]]:
-    folder = directory / "stages" / stage_id / "plugins"
-    if not folder.is_dir():
+def _plugins_in(folder: Path) -> list[tuple[str, Path, str]]:
+    if folder.is_symlink() or not folder.is_dir():
         return []
     return [
         (path.name, path, markdown_title(path))
         for path in sorted(folder.glob("*.md"))
-        if path.is_file() and not path.name.startswith(".")
+        if path.is_file() and not path.is_symlink() and not path.name.startswith(".")
     ]
+
+
+def shared_plugins(directory: Path) -> list[tuple[str, Path, str]]:
+    return _plugins_in(directory / "plugins")
+
+
+def plugins(directory: Path, stage_id: str) -> list[tuple[str, Path, str]]:
+    return _plugins_in(directory / "stages" / stage_id / "plugins")
 
 
 def placeholders(path: Path) -> int:
@@ -169,6 +203,9 @@ def problems(directory: Path) -> list[str]:
     stage_ids = [stage["id"] for stage in stages]
     active = [stage for stage in stages if stage["enabled"]]
     found: list[str] = []
+    for name, plugin_path, _ in shared_plugins(directory):
+        if count := placeholders(plugin_path):
+            found.append(f"通用插件 {name} 还有 {count} 处待填写（{{{{…}}}}）。")
     for dup_id in dict.fromkeys(stage_id for stage_id in stage_ids if stage_ids.count(stage_id) > 1):
         found.append(f"环节 id {dup_id} 重复。")
     for stage in stages:
@@ -214,14 +251,20 @@ def _write_md(path: Path, body: str) -> None:
     path.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
 
 
+def _write_flow(directory: Path, stages: list[dict[str, Any]], routes: list[dict[str, Any]]) -> None:
+    data: dict[str, Any] = {"stages": stages, **({"routes": routes} if routes else {})}
+    (directory / FLOW_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
 def _admission_from_form(form: dict[str, str]) -> dict[str, Any] | None:
     mode = form.get("admission_mode", "").strip()
     if not mode:
         return None
     if mode in ("always", "never"):
         return {"mode": mode, "evidence": {}}
+    default_raw = "[]" if mode == "any" else "{}"
     try:
-        evidence = parse_strict_json(form.get("admission_evidence", "").strip() or "{}")
+        evidence = parse_strict_json(form.get("admission_evidence", "").strip() or default_raw)
     except json.JSONDecodeError as error:
         raise DevflowError(f"条件门 evidence 不是合法 JSON：{error}") from error
     return _parse_admission({"mode": mode, "evidence": evidence}, "表单中的条件门")
@@ -241,6 +284,81 @@ def _edit_stage(stages: list[dict[str, Any]], form: dict[str, str]) -> None:
             stage.pop("admission", None)
         else:
             stage["admission"] = admission
+
+
+def add_stage(
+    directory: Path,
+    stage_id: str,
+    title: str,
+    *,
+    summary: str = "",
+    before: str | None = None,
+    after: str | None = None,
+    enabled: bool = True,
+    confirm: bool = False,
+    on_failure: str | None = None,
+    route_ids: list[str] | None = None,
+) -> tuple[Path, bool]:
+    stages, routes = load_flow(directory)
+    stage_id = stage_id.strip()
+    title = title.strip()
+    if not STAGE_ID.fullmatch(stage_id):
+        raise DevflowError(f"环节 id {stage_id!r} 只能包含小写字母、数字和连字符，并以字母开头。")
+    if not title:
+        raise DevflowError("环节名称不能为空。")
+    if any(s["id"] == stage_id for s in stages):
+        raise DevflowError(f"环节 id {stage_id} 已存在。")
+    if before and after:
+        raise DevflowError("--before 和 --after 不能同时指定。")
+    if before:
+        index = next((i for i, s in enumerate(stages) if s["id"] == before), None)
+        if index is None:
+            raise DevflowError(f"找不到环节 {before}。")
+    elif after == "_first":
+        index = 0
+    elif after:
+        found_idx = next((i for i, s in enumerate(stages) if s["id"] == after), None)
+        if found_idx is None:
+            raise DevflowError(f"找不到环节 {after}。")
+        index = found_idx + 1
+    else:
+        index = len(stages)
+    clean_summary = " ".join(summary.split())
+    stages.insert(
+        index,
+        {
+            "id": stage_id,
+            "title": title,
+            "summary": clean_summary,
+            "enabled": enabled,
+            "confirm": confirm,
+            "on_failure": on_failure or None,
+        },
+    )
+    if route_ids:
+        stage_order = {s["id"]: i for i, s in enumerate(stages)}
+        for route_id in dict.fromkeys(route_ids):
+            route = _find(routes, route_id, "任务类型")
+            if stage_id not in route["stages"]:
+                route["stages"] = sorted([*route["stages"], stage_id], key=lambda sid: stage_order.get(sid, len(stages)))
+    doc = stage_doc(directory, stage_id)
+    if doc.is_symlink() or doc.parent.is_symlink():
+        raise DevflowError(f"环节说明路径包含符号链接：{doc}")
+    created_doc = not doc.exists()
+    if created_doc:
+        body = f"# {title}\n\n{clean_summary}\n\n## 完成标准\n\n" if clean_summary else f"# {title}\n\n## 完成标准\n\n"
+        _write_md(doc, body)
+    try:
+        _write_flow(directory, stages, routes)
+    except BaseException:
+        if created_doc and doc.is_file():
+            doc.unlink()
+            try:
+                doc.parent.rmdir()
+            except OSError:
+                pass
+        raise
+    return doc, created_doc
 
 
 def _edit_route(stages: list[dict[str, Any]], routes: list[dict[str, Any]], form: dict[str, str], stage_ids: list[str] | None) -> None:
@@ -264,16 +382,19 @@ def _edit_route(stages: list[dict[str, Any]], routes: list[dict[str, Any]], form
 
 
 def _edit_plugin(directory: Path, stages: list[dict[str, Any]], form: dict[str, str]) -> None:
-    stage_id = form.get("stage", "")
+    raw_stage = form.get("stage", "")
+    is_shared = raw_stage == SHARED_STAGE_KEY
     operation = form.get("op", "")
     if operation == "template":
-        add_plugin_from_template(directory, stage_id, form.get("template", ""))
+        add_plugin_from_template(directory, None if is_shared else raw_stage, form.get("template", ""))
         return
-    _find(stages, stage_id, "环节")
+    if not is_shared:
+        _find(stages, raw_stage, "环节")
     stem = form.get("name", "").strip().removesuffix(".md")
     if not (0 < len(stem) <= 48 and not stem.startswith(("-", "_")) and all(ch.isalnum() or ch in "-_" for ch in stem)):
         raise DevflowError("插件文件名只能包含字母、数字、汉字、连字符和下划线，最长 48 个字符。")
-    path = directory / "stages" / stage_id / "plugins" / f"{stem}.md"
+    folder = directory / "plugins" if is_shared else directory / "stages" / raw_stage / "plugins"
+    path = folder / f"{stem}.md"
     if operation == "create":
         if path.exists():
             raise DevflowError(f"插件 {path.name} 已存在。")
@@ -293,6 +414,19 @@ def apply_edit(directory: Path, action: str, form: dict[str, str], stage_ids: li
     stages, routes = load_flow(directory)
     if action == "stage":
         _edit_stage(stages, form)
+    elif action == "add-stage":
+        add_stage(
+            directory,
+            form.get("id", ""),
+            form.get("title", ""),
+            summary=form.get("summary", ""),
+            after=form.get("after") or None,
+            enabled="enabled" in form,
+            confirm="confirm" in form,
+            on_failure=form.get("on_failure") or None,
+            route_ids=stage_ids or None,
+        )
+        return
     elif action == "route":
         _edit_route(stages, routes, form, stage_ids)
     elif action == "doc":
@@ -305,8 +439,7 @@ def apply_edit(directory: Path, action: str, form: dict[str, str], stage_ids: li
         return
     else:
         raise DevflowError(f"未知的编辑操作：{action}")
-    data: dict[str, Any] = {"stages": stages, **({"routes": routes} if routes else {})}
-    (directory / FLOW_FILE).write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    _write_flow(directory, stages, routes)
 
 
 def install_template(destination: Path) -> None:
@@ -321,22 +454,29 @@ def install_template(destination: Path) -> None:
             target.write_bytes(path.read_bytes())
 
 
-def plugin_templates(stage_id: str) -> list[tuple[str, str, Path, bool]]:
+def plugin_templates(stage_id: str | None) -> list[tuple[str, str, Path, bool]]:
     root = ASSETS / "plugins"
-    recommended = list(dict.fromkeys(("common", stage_id)))
+    recommended = ["common"] if stage_id is None else list(dict.fromkeys(("common", stage_id)))
     groups = {path.name: path for path in root.iterdir() if path.is_dir() and not path.is_symlink()}
     order = [group for group in recommended if group in groups] + sorted(groups.keys() - set(recommended))
     return [(f"{group}/{path.name}", markdown_title(path), path, group in recommended) for group in order for path in sorted(groups[group].glob("*.md"))]
 
 
-def add_plugin_from_template(directory: Path, stage_id: str, key: str) -> Path:
-    _find(load_flow(directory)[0], stage_id, "环节")
+def add_plugin_from_template(directory: Path, stage_id: str | None, key: str) -> Path:
+    if not directory.is_dir():
+        raise DevflowError("没有流程工作副本。先运行 init 或 load。")
+    stages, _ = load_flow(directory)
+    if stage_id is not None:
+        _find(stages, stage_id, "环节")
     if (template := next((item for item in plugin_templates(stage_id) if item[0] == key), None)) is None:
-        raise DevflowError(f"环节 {stage_id} 没有插件模板 {key}。")
+        scope = "通用插件" if stage_id is None else f"环节 {stage_id}"
+        raise DevflowError(f"{scope}没有插件模板 {key}。")
     stem = template[2].stem
-    existing = {name.casefold() for name, _, _ in plugins(directory, stage_id)}
+    current = shared_plugins(directory) if stage_id is None else plugins(directory, stage_id)
+    existing = {name.casefold() for name, _, _ in current}
     candidates = (f"{stem}.md", *(f"{stem}-{index}.md" for index in range(2, len(existing) + 3)))
     name = next(candidate for candidate in candidates if candidate.casefold() not in existing)
-    path = directory / "stages" / stage_id / "plugins" / name
+    folder = directory / "plugins" if stage_id is None else directory / "stages" / stage_id / "plugins"
+    path = folder / name
     _write_md(path, template[2].read_text(encoding="utf-8"))
     return path

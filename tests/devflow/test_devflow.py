@@ -438,6 +438,29 @@ class GateTest(TestCase):
         self.assertEqual((code, payload["status"]), (2, "config-error"))
         self.assertNotIn("Traceback", stderr)
 
+    def test_mode_any_evaluates_disjunction_and_renders_expected_values(self):
+        clauses = [{"migrations": False}, {"migrations": True, "applied": True}]
+        self._set_adm({"mode": "any", "evidence": clauses})
+        self.project.devflow("save")
+        fp = self.project.workflow_fingerprint()
+        section = self.project.entry_section("测试")
+        self.assertIn("条件门：满足任一条件组", section)
+        self.assertIn('[{"migrations":false},{"migrations":true,"applied":true}]', section)
+        self.assertEqual(self._gate('{"migrations":false}', fp, True)[1]["status"], "allowed")
+        self.assertEqual(self._gate('{"migrations":true,"applied":true}', fp, True)[1]["status"], "allowed")
+        self.assertEqual(self._gate('{"migrations":true}', fp)[:2], (1, {"status": "unknown", "allowed": False, "stage": "testing", "workflow_fingerprint": fp, "reasons": ["第 2 组缺少证据键：applied。"]}))
+        self.assertEqual(self._gate('{"migrations":true,"applied":false}', fp)[:2][1]["status"], "denied")
+        self.assertEqual(self._gate('{"migrations":0}', fp)[:2][1]["status"], "denied")
+        for bad in (
+            {"mode": "any", "evidence": []},
+            {"mode": "any", "evidence": [{}]},
+            {"mode": "any", "evidence": {"migrations": False}},
+            {"mode": "any", "evidence": [{"k": i} for i in range(33)]},
+        ):
+            self._set_adm(bad)
+            self.assertEqual(self.project.devflow("save", check=False).returncode, 1)
+            self.assertEqual(self._gate("{}", self.project.workflow_fingerprint())[:2][0], 2)
+
 
 class WorkflowLifecycleTest(TestCase):
     def setUp(self):
@@ -501,6 +524,115 @@ class WorkflowLifecycleTest(TestCase):
         flow_path = self.project.workflow / "flow.json"
         flow_path.write_text(flow_path.read_text(encoding="utf-8").replace('"on_failure": "development"', '"on_failure": "delivery"', 1), encoding="utf-8")
         self.assertNotEqual(self.project.devflow("save", check=False).returncode, 0)
+
+    def test_shared_plugins_validation_rendering_and_cli(self):
+        self.assertNotIn("## 通用插件", self.project.entry())
+        self.project.devflow("add-plugin", "--shared", "--template", "common/environment.md")
+        plugin = self.project.workflow / "plugins/environment.md"
+        self.assertTrue(plugin.is_file())
+        bad = self.project.devflow("save", check=False)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("通用插件 environment.md", bad.stdout.decode())
+        plugin.write_text("# 仓库环境\n使用 cf CLI。\n", encoding="utf-8")
+        self.project.devflow("save")
+        entry = self.project.entry()
+        self.assertIn("## 通用插件", entry)
+        self.assertIn("environment.md`：仓库环境", entry)
+        self.assertLess(entry.index("## 通用插件"), entry.index("| 顺序 | 环节 |"))
+        plugin.unlink()
+        self.project.devflow("save")
+        self.assertNotIn("## 通用插件", self.project.entry())
+
+    def test_add_stage_positioning_routes_and_rollback_on_invalid(self):
+        self.project.devflow(
+            "add-stage", "--id", "ablation", "--title", "单变量消融",
+            "--summary", "逐项破坏验证测试。", "--after", "review",
+            "--on-failure", "development", "--route", "feature",
+        )
+        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
+        ids = [s["id"] for s in flow["stages"]]
+        self.assertEqual(ids[ids.index("review") + 1], "ablation")
+        self.assertTrue((self.project.workflow / "stages/ablation/STAGE.md").is_file())
+        self.assertIn("ablation", next(r for r in flow["routes"] if r["id"] == "feature")["stages"])
+        # Invalid add-stage (enabled stage not in any route) rolls back flow.json and STAGE.md.
+        bad = self.project.devflow("add-stage", "--id", "orphan", "--title", "孤立环节", "--before", "delivery", check=False)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("不属于任何任务类型", bad.stdout.decode())
+        self.assertFalse((self.project.workflow / "stages/orphan").exists())
+        # --before positioning with route succeeds.
+        self.project.devflow("add-stage", "--id", "triage", "--title", "线上排障", "--before", "requirements", "--route", "review-only")
+        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
+        self.assertEqual(flow["stages"][0]["id"], "triage")
+        # Exception during save_workflow (locked ref) rolls back flow.json and newly created STAGE.md.
+        before_flow = (self.project.workflow / "flow.json").read_bytes()
+        lock = self.project.path / ".git/refs/heads/_local/devflow.lock"
+        lock.touch()
+        try:
+            failed = self.project.devflow(
+                "add-stage", "--id", "post-deploy", "--title", "上线观测",
+                "--after", "merge", "--route", "feature", check=False,
+            )
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertEqual((self.project.workflow / "flow.json").read_bytes(), before_flow)
+            self.assertFalse((self.project.workflow / "stages/post-deploy").exists())
+        finally:
+            lock.unlink()
+        # add-plugin --shared rejects uninitialized repository without creating partial workflow/.
+        fresh_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(fresh_dir.cleanup)
+        fresh = Project(Path(fresh_dir.name))
+        uninit = fresh.devflow("add-plugin", "--shared", "--template", "common/environment.md", check=False)
+        self.assertNotEqual(uninit.returncode, 0)
+        self.assertFalse(fresh.workflow.exists())
+
+    def test_diff_outputs_valid_git_patch_for_snapshots_template_empty_and_working(self):
+        self.assertEqual(self.project.devflow("diff").stdout, b"")
+        (self.project.workflow / "plugins").mkdir()
+        (self.project.workflow / "plugins/env.md").write_text("# 环境\n测试。\n", encoding="utf-8")
+        unsaved = self.project.devflow("diff").stdout.decode()
+        self.assertIn("diff --git a/plugins/env.md b/plugins/env.md", unsaved)
+        self.project.devflow("save")
+        self.assertEqual(self.project.devflow("diff").stdout, b"")
+        for args in (
+            ("diff", "--from", "empty", "--to", "working"),
+            ("diff", "--from", "template", "--to", "working"),
+            ("diff", "--from", f"{BRANCH}~1", "--to", BRANCH),
+        ):
+            patch = self.project.devflow(*args).stdout
+            self.assertTrue(patch.startswith(b"diff --git "))
+            numstat = run(self.project.path, "git", "apply", "--numstat", "-z", "--", env=self.project.env, input=patch)
+            self.assertIn(b"plugins/env.md\x00", numstat.stdout)
+        # Isolated from user global gitignore, sha256 object format, and ASCII stdout encoding.
+        excludes = self.project.base / "global-ignore"
+        excludes.write_text("*.md\n*.json\n", encoding="utf-8")
+        (self.project.base / "home/.gitconfig").write_text(
+            f"[core]\n\texcludesFile = {excludes}\n[init]\n\tdefaultObjectFormat = sha256\n",
+            encoding="utf-8",
+        )
+        ascii_env = {**self.project.env, "PYTHONIOENCODING": "ascii", "GIT_DEFAULT_HASH": "sha256"}
+        iso = run(self.project.path, sys.executable, CLI, "diff", "--from", "empty", "--to", "working", env=ascii_env)
+        self.assertIn(b"diff --git a/plugins/env.md b/plugins/env.md", iso.stdout)
+        # Rejects snapshots containing dot-prefixed entries such as .git/config.
+        rec = self.project.git("config", "devflow.recipient").stdout.decode().strip()
+        bad_buf = io.BytesIO()
+        with tarfile.open(fileobj=bad_buf, mode="w") as tar:
+            info = tarfile.TarInfo(".git/config")
+            payload = b"[core]\n\tfsmonitor = echo pwned\n"
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+        enc = run(self.project.path, "age", "-r", rec, env=self.project.env, input=bad_buf.getvalue()).stdout
+        snap = self.project.base / "evil.age"
+        snap.write_bytes(enc)
+        blob = self.project.git("hash-object", "-w", snap).stdout.decode().strip()
+        tree = run(self.project.path, "git", "mktree", env=self.project.env, input=f"100644 blob {blob}\tworkflow.tar.age\n".encode()).stdout.decode().strip()
+        evil = self.project.git("commit-tree", tree, "-p", BRANCH, "-m", "evil").stdout.decode().strip()
+        cur = self.project.git("commit-tree", BRANCH + "^{tree}", "-p", evil, "-m", "cur").stdout.decode().strip()
+        self.project.git("update-ref", "refs/heads/" + BRANCH, cur)
+        evil_res = self.project.devflow("diff", "--from", "empty", "--to", evil, check=False)
+        self.assertNotEqual(evil_res.returncode, 0)
+        self.assertIn("不允许的条目", evil_res.stderr.decode())
+        bad = self.project.devflow("diff", "--from", "HEAD", "--to", "working", check=False)
+        self.assertNotEqual(bad.returncode, 0)
 
     def test_save_rolls_back_on_ref_lock_entry_error_or_mismatched_recipient(self):
         stage = self.project.workflow / "stages/testing/STAGE.md"
@@ -817,6 +949,17 @@ class EditorTest(TestCase):
         self.server.post("stage", self.stage_form("testing", admission_mode="always", admission_evidence=json.dumps(evidence, ensure_ascii=False)))
         flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
         self.assertEqual(next(s for s in flow["stages"] if s["id"] == "testing")["admission"], {"mode": "always", "evidence": {}})
+        any_clauses = [{"migrations": False}, {"migrations": True, "applied": True}]
+        self.server.post("stage", self.stage_form("testing", admission_mode="any", admission_evidence=json.dumps(any_clauses)))
+        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
+        self.assertEqual(next(s for s in flow["stages"] if s["id"] == "testing")["admission"], {"mode": "any", "evidence": any_clauses})
+        self.server.post("plugin", {"stage": "_shared", "op": "create", "name": "env", "body": "# 环境\n内容\n"})
+        self.assertIn("env.md`：环境", self.project.entry())
+        self.assertIn("通用插件", self.server.page("?stage=_shared")[1])
+        self.server.post("plugin", {"stage": "_shared", "op": "delete", "name": "env.md"})
+        self.assertNotIn("## 通用插件", self.project.entry())
+        self.server.post("add-stage", {"id": "ablation", "title": "消融", "summary": "验证", "after": "review", "on_failure": "development", "enabled": "on", "routes": ["feature"]})
+        self.assertIn("消融", self.project.entry())
 
         self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(admission={"mode": [], "evidence": {}}))
         response = self.server.request("POST", self.server.prefix + "stage", {**self.stage_form("testing"), "revision": self.project.workflow_fingerprint()})

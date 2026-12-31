@@ -290,8 +290,77 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_packed(repo: Repo, ref: str) -> bytes:
+    if ref == "empty":
+        return b""
+    if ref == "template":
+        return storage.pack(storage.ASSETS / "template")
+    if ref == "working":
+        if not repo.workflow_dir.is_dir():
+            raise DevflowError("没有流程工作副本。先运行 init 或 load。")
+        return storage.pack(repo.workflow_dir)
+    keys = storage.read_keys(repo)
+    commit = storage.resolve(repo, ref)
+    return storage.read_snapshot(repo, commit, keys)
+
+
+def cmd_diff(repo: Repo, args: argparse.Namespace) -> int:
+    before = _load_packed(repo, args.from_ref)
+    after = _load_packed(repo, args.to_ref)
+    if patch := storage.diff_packed(before, after):
+        sys.stdout.buffer.write(patch)
+        sys.stdout.buffer.flush()
+    return 0
+
+
+def cmd_add_stage(repo: Repo, args: argparse.Namespace) -> int:
+    if not repo.workflow_dir.is_dir():
+        raise DevflowError("没有流程工作副本。先运行 init 或 load。")
+    flow_path = repo.workflow_dir / workflow.FLOW_FILE
+    original_flow = flow_path.read_bytes() if flow_path.is_file() else None
+    with ExitStack() as rollback:
+        doc, created_doc = workflow.add_stage(
+            repo.workflow_dir,
+            args.id,
+            args.title,
+            summary=args.summary,
+            before=args.before,
+            after=args.after,
+            enabled=not args.disabled,
+            confirm=args.confirm,
+            on_failure=args.on_failure,
+            route_ids=args.route or None,
+        )
+
+        def undo() -> None:
+            if original_flow is not None:
+                flow_path.write_bytes(original_flow)
+            if created_doc and doc.is_file():
+                doc.unlink()
+                try:
+                    doc.parent.rmdir()
+                except OSError:
+                    pass
+
+        rollback.callback(undo)
+        status, problems = save_workflow(repo)
+        if status == "invalid":
+            print("未添加环节。先修正以下问题：\n" + "\n".join(f"- {problem}" for problem in problems))
+            return 1
+        rollback.pop_all()
+    print(f"已新增环节 {args.id}（{args.title}），说明文件：{doc}，并已保存至 {BRANCH_NAME}。")
+    return 0
+
+
 def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
-    handlers = {"init": cmd_init, "status": cmd_status, "save": cmd_save, "load": cmd_load}
+    handlers = {
+        "init": cmd_init,
+        "status": cmd_status,
+        "save": cmd_save,
+        "load": cmd_load,
+        "diff": cmd_diff,
+        "add-stage": cmd_add_stage,
+    }
     if args.command in handlers:
         return handlers[args.command](repo, args)
     if args.command == "serve":
@@ -308,7 +377,8 @@ def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
             print(f"已在 {path} 中写入读取流程的指引。" if changed else f"{path} 中已有读取流程的指引，没有修改。")
         return 0
     if args.command == "add-plugin":
-        path = workflow.add_plugin_from_template(repo.workflow_dir, args.stage, args.template)
+        stage_id = None if args.shared else args.stage
+        path = workflow.add_plugin_from_template(repo.workflow_dir, stage_id, args.template)
         count = workflow.placeholders(path)
         next_step = f"插件中有 {count} 处待填写的内容（{{{{…}}}}）。填完后运行 save。" if count else "运行 save 使插件生效。"
         print(f"已从模板 {args.template} 添加插件：{path}\n{next_step}")
@@ -334,8 +404,24 @@ def main(argv: list[str]) -> int:
         sub.add_parser(name)
     sub.add_parser("edit").add_argument("editor", nargs=argparse.REMAINDER, metavar="命令")
     add_p = sub.add_parser("add-plugin")
-    add_p.add_argument("--stage", required=True)
+    target_group = add_p.add_mutually_exclusive_group(required=True)
+    target_group.add_argument("--stage")
+    target_group.add_argument("--shared", action="store_true")
     add_p.add_argument("--template", required=True)
+    add_s = sub.add_parser("add-stage")
+    add_s.add_argument("--id", required=True)
+    add_s.add_argument("--title", required=True)
+    add_s.add_argument("--summary", default="")
+    pos_group = add_s.add_mutually_exclusive_group()
+    pos_group.add_argument("--before")
+    pos_group.add_argument("--after")
+    add_s.add_argument("--confirm", action="store_true")
+    add_s.add_argument("--disabled", action="store_true")
+    add_s.add_argument("--on-failure", default=None)
+    add_s.add_argument("--route", action="append", default=[])
+    diff_p = sub.add_parser("diff")
+    diff_p.add_argument("--from", dest="from_ref", default=BRANCH_NAME)
+    diff_p.add_argument("--to", dest="to_ref", default="working")
     load_p = sub.add_parser("load")
     load_p.add_argument("--rev", default=BRANCH_NAME)
     load_p.add_argument("--force", action="store_true")
@@ -351,7 +437,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         repo = find_repo(Path.cwd())
-        if args.command == "serve" or (args.command in ("status", "gate") and not repo.data_dir.exists()):
+        if args.command == "serve" or (args.command in ("status", "gate", "diff") and not repo.data_dir.exists()):
             return _dispatch(repo, args)
         with repo.edit():
             return _dispatch(repo, args)
