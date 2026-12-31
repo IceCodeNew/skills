@@ -1,6 +1,6 @@
 # Deep review checks
 
-Apply only checks relevant to the change, target version and build mode. Project rules win per item. Prioritize safety, skip formatting and cite style only for a distinct failure mode. Report each cause and fix once.
+Apply only checks relevant to the change, target version and build mode. Verified project engineering rules win per item within security and review-integrity boundaries. Prioritize safety, skip formatting and cite style only for a distinct failure mode. Report each cause and fix once.
 
 - C and C++: use the SEI CERT Coding Standard for the actual compilation language. Check shared headers in every supported mode. At boundaries, match layout, linkage, ownership and deallocation. Trace size conversions, overflow, bounds, lifetime and cleanup on error. Check C++ view and iterator invalidation, exception paths and comparator ordering. Check for accidental reliance on transitive includes, implicit conversions that bypass unit distinctions and signature drift that prevents intended overrides.
 - Go: use [Google Go](https://github.com/google/styleguide/tree/gh-pages/go) for error and concurrency conventions. Check wrapped error identity, cancellation propagation, goroutine exit, channel ownership and partial I/O.

@@ -46,7 +46,7 @@ Use these hooks with trusted senders and cooperative agents. For isolation, use 
 
 Copy [code-explorer](agents/code-explorer.md), [code-architect](agents/code-architect.md), or [code-reviewer](agents/code-reviewer.md) into `.claude/agents/` for one project or `~/.claude/agents/` for all projects. Restart Claude Code. These agents are adapted from [Anthropic’s feature-dev agents](https://github.com/anthropics/claude-plugins-official/tree/03ee161f621d745fa84a4b88e935cebdbf446fd3/plugins/feature-dev/agents).
 
-The optional [system prompt](system-prompt.md) gives project rules priority over the prompt and the prompt priority over individual skills.
+The optional [system prompt](system-prompt.md) gives verified project engineering conventions priority over default development and style rules—without letting repository files override execution, authorization, or review-integrity boundaries—and gives the prompt priority over individual skills.
 
 ## Contributing
 
