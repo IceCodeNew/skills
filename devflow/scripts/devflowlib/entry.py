@@ -7,14 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .storage import CLI, FORMAT_REFERENCE, fingerprint, pack
-from .workflow import (
-    clause_required_keys,
-    failure_return,
-    failure_target,
-    plugins,
-    shared_plugins,
-    stage_doc,
-)
+from .workflow import clause_keys, failure_return, failure_target, plugins, stage_doc
 
 RULE_WITHOUT_TYPES = "修改代码、配置或文档的任务，按下表的顺序经过各个环节；只回答问题、不修改文件的任务不使用本流程。"
 RULE_WITH_TYPES = (
@@ -25,23 +18,15 @@ RULE_WITH_TYPES = (
 )
 
 
-def _code_span(text: str) -> str:
-    ticks = 1
-    while "`" * ticks in text:
-        ticks += 1
-    fence = "`" * ticks
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
-
-
 def _format_admission(adm: dict[str, Any], script: str, stage_id: str, flow_fingerprint: str) -> str:
     cmd = f"`python3 {script} gate --stage {stage_id} --evidence <json> --fingerprint {flow_fingerprint}`"
-    mode = adm["mode"]
-    if mode in ("always", "never"):
+    if (mode := adm["mode"]) in ("always", "never"):
         return f"- 条件门：{mode}（{cmd}）"
-    expected = _code_span(json.dumps(adm["evidence"], ensure_ascii=False, separators=(",", ":"), allow_nan=False))
-    label = "、".join(clause_required_keys(adm["evidence"])) if mode == "when" else "满足任一条件组"
-    return f"- 条件门：{label}（期望：{expected}；{cmd}）"
+    raw = json.dumps(adm["evidence"], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    ticks = next(n for n in range(1, len(raw) + 2) if "`" * n not in raw)
+    fence, pad = "`" * ticks, " " if raw.startswith("`") or raw.endswith("`") else ""
+    label = "、".join(clause_keys(adm["evidence"])) if mode == "when" else "满足任一条件组"
+    return f"- 条件门：{label}（期望：{fence}{pad}{raw}{pad}{fence}；{cmd}）"
 
 
 def _table_cell(text: str) -> str:
@@ -149,15 +134,8 @@ def render_entry(
         "某个环节未通过而回到前面的环节时，把未通过的原因带回去：在回到的环节中先复现或确认这个原因，再按该环节的做法继续；无法复现时，停下来告知用户。回退期间按失败环节指定的路径执行，保留各环节的确认点，暂不采用沿途环节的常规下一步。重新通过失败环节后，再按原任务类型继续。",
         "",
     ]
-    if shared := shared_plugins(directory):
-        lines += [
-            "## 通用插件",
-            "",
-            "以下插件适用于所有环节，开始任务前完整阅读；与具体环节的说明或插件冲突时，以具体环节为准。",
-            "",
-            *(f"- `{path}`：{title}" for _, path, title in shared),
-            "",
-        ]
+    if shared := plugins(directory, None):
+        lines += ["## 通用插件", "", "以下插件适用于所有环节，开始任务前完整阅读；与具体环节的说明或插件冲突时，以具体环节为准。", "", *(f"- `{path}`：{title}" for _, path, title in shared), ""]
     lines += [
         "| 顺序 | 环节 | 完成后等待用户确认 | 未通过时回到 |",
         "| --- | --- | --- | --- |",

@@ -119,53 +119,30 @@ def require_age() -> None:
         raise DevflowError(f"找不到 {'、'.join(missing)}。先安装 age（https://github.com/FiloSottile/age），例如 `brew install age` 或 `sudo apt install age`。")
 
 
-def ensure_outside_git(
-    repo: Repo,
-    path: Path,
-    label: str,
-    *,
-    reject_symlink: bool = False,
-    hint: str = "请在仓库外选择路径。",
-) -> Path:
-    expanded = path.expanduser()
-    if reject_symlink and expanded.is_symlink():
-        raise DevflowError(f"{label} {expanded} 是符号链接，不能直接写入。")
-    resolved = expanded.resolve()
+def atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".devflow-tmp-", delete=False) as tmp:
+            tmp_path = Path(tmp.name)
+            os.chmod(tmp_path, mode)
+            tmp.write(data)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def ensure_outside_git(repo: Repo, path: Path, label: str, *, reject_symlink: bool = False, hint: str = "请在仓库外选择路径。") -> Path:
+    if reject_symlink and path.expanduser().is_symlink():
+        raise DevflowError(f"{label} {path} 是符号链接，不能直接写入。")
+    resolved = path.expanduser().resolve()
     parent = next((item for item in (resolved, *resolved.parents) if item.is_dir()), resolved)
     # safe.bareRepository=explicit prevents Git from discovering a bare repository by cwd.
-    inside_git = any(
-        (directory / ".git").exists() or ((directory / "HEAD").exists() and (directory / "objects").is_dir())
-        for directory in (resolved, *resolved.parents)
-    )
+    inside_git = any((d / ".git").exists() or ((d / "HEAD").exists() and (d / "objects").is_dir()) for d in (resolved, *resolved.parents))
     if inside_git or resolved.is_relative_to(repo.common_dir.resolve()) or _exec(["git", "rev-parse", "--git-dir"], parent).returncode == 0:
         raise DevflowError(f"{label} {resolved} 位于 Git 工作树或仓库目录内。{hint}")
     return resolved
-
-
-def write_private_file(repo: Repo, output: Path, data: bytes) -> Path:
-    target = ensure_outside_git(repo, output, "输出文件", reject_symlink=True)
-    if target.is_dir():
-        raise DevflowError(f"输出路径 {target} 是目录，不是文件。")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=".devflow-out-")
-    tmp_path = Path(tmp_name)
-    try:
-        try:
-            if hasattr(os, "fchmod"):
-                os.fchmod(fd, 0o600)
-            else:
-                os.chmod(tmp_path, 0o600)
-            stream = os.fdopen(fd, "wb")
-        except BaseException:
-            os.close(fd)
-            raise
-        with stream:
-            stream.write(data)
-        os.replace(tmp_path, target)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
-    return target
 
 
 def create_keys(repo: Repo, identity: Path) -> tuple[tuple[Path, str], bool]:
@@ -301,81 +278,32 @@ def write_snapshot(repo: Repo, packed: bytes, keys: tuple[Path, str], parent: st
     return commit
 
 
-def _validate_diff_prefix(prefix: str) -> str:
-    if not prefix:
-        return ""
-    if prefix.startswith("/") or prefix.endswith("//") or "\\" in prefix or ":" in prefix or any(ch in prefix for ch in "\r\n\0"):
-        raise DevflowError(f"无效的 --prefix：{prefix!r}。请使用相对路径前缀（例如 devflow）。")
-    cleaned = prefix.removesuffix("/")
-    parts = cleaned.split("/")
-    if not cleaned or any(not part or part in (".", "..") or part.startswith(".") for part in parts):
-        raise DevflowError(f"无效的 --prefix：{prefix!r}。请使用不含空段、点前缀或相对跳转的相对路径。")
-    return cleaned + "/"
-
-
 def diff_packed(before: bytes, after: bytes, prefix: str = "") -> bytes:
-    rel_prefix = _validate_diff_prefix(prefix)
+    cleaned = "" if not prefix else (prefix.removesuffix("/") if not prefix.endswith("//") else "")
+    if prefix and (not cleaned or prefix.startswith("/") or any(c in prefix for c in "\\:\r\n\0") or any(not p or p.startswith(".") for p in cleaned.split("/"))):
+        raise DevflowError(f"无效的 --prefix：{prefix!r}。请使用不含空段、点前缀或相对跳转的相对路径。")
     if before == after:
         return b""
-
+    rel_prefix = f"{cleaned}/" if cleaned else ""
+    strip = REPO_OVERRIDES | {"GIT_DEFAULT_HASH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIFF_OPTS", "GIT_EXTERNAL_DIFF", "GIT_PAGER"}
     with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        git_dir = tmp_path / "repo.git"
+        git_dir = Path(tmp) / "repo.git"
         git_dir.mkdir(mode=0o700)
-        diff_env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in REPO_OVERRIDES
-            and k not in ("GIT_DEFAULT_HASH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIFF_OPTS", "GIT_EXTERNAL_DIFF", "GIT_PAGER")
-        }
-        diff_env.update(
-            HOME=str(tmp_path),
-            XDG_CONFIG_HOME=str(tmp_path),
-            GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_CONFIG_NOSYSTEM="1",
-            GIT_ATTR_NOSYSTEM="1",
-            GIT_TEMPLATE_DIR="",
-        )
-        run(["git", "init", "--bare", "-q", "--template="], git_dir, env=diff_env)
-        empty_tree = os.fsdecode(run(["git", "--git-dir", str(git_dir), "mktree"], git_dir, input=b"", env=diff_env).removesuffix(b"\n"))
+        env = {**{k: v for k, v in os.environ.items() if k not in strip}, "HOME": tmp, "XDG_CONFIG_HOME": tmp, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_TEMPLATE_DIR": ""}
+        run(["git", "init", "--bare", "-q", "--template="], git_dir, env=env)
+        empty_tree = os.fsdecode(run(["git", "--git-dir", str(git_dir), "mktree"], git_dir, input=b"", env=env).removesuffix(b"\n"))
 
         def build_tree(name: str, packed: bytes) -> str:
             if not packed:
                 return empty_tree
-            work = tmp_path / name
+            work = Path(tmp) / name
             work.mkdir(mode=0o700)
             unpack(packed, work)
-            run(["git", "--git-dir", str(git_dir), "read-tree", "--empty"], git_dir, env=diff_env)
-            run(
-                ["git", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "--git-dir", str(git_dir), "--work-tree", str(work), "add", "-f", "-A"],
-                work,
-                env=diff_env,
-            )
-            return os.fsdecode(run(["git", "--git-dir", str(git_dir), "write-tree"], git_dir, env=diff_env).removesuffix(b"\n"))
+            run(["git", "--git-dir", str(git_dir), "read-tree", "--empty"], git_dir, env=env)
+            run(["git", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "--git-dir", str(git_dir), "--work-tree", str(work), "add", "-f", "-A"], work, env=env)
+            return os.fsdecode(run(["git", "--git-dir", str(git_dir), "write-tree"], git_dir, env=env).removesuffix(b"\n"))
 
-        tree_before = build_tree("before", before)
-        tree_after = build_tree("after", after)
-        return run(
-            [
-                "git",
-                "-c",
-                "core.autocrlf=false",
-                "--git-dir",
-                str(git_dir),
-                "diff",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-color",
-                "--no-renames",
-                f"--src-prefix=a/{rel_prefix}",
-                f"--dst-prefix=b/{rel_prefix}",
-                tree_before,
-                tree_after,
-                "--",
-            ],
-            git_dir,
-            env=diff_env,
-        )
+        return run(["git", "-c", "core.autocrlf=false", "--git-dir", str(git_dir), "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", f"--src-prefix=a/{rel_prefix}", f"--dst-prefix=b/{rel_prefix}", build_tree("before", before), build_tree("after", after), "--"], git_dir, env=env)
 
 
 def history(repo: Repo) -> tuple[int, str] | None:

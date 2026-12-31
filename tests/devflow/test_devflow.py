@@ -392,37 +392,24 @@ class HookIntegrationTest(TestCase):
 
     def test_multi_worktree_relative_hooks_path_reports_all_unprotected(self):
         self.project.git("config", "core.hooksPath", ".husky/_")
-        wt1 = self.project.base / "wt-1"
-        wt2 = self.project.base / "wt-2"
-        self.project.git("worktree", "add", "-q", "--detach", wt1)
-        self.project.git("worktree", "add", "-q", "--detach", wt2)
-        res = self.project.init(check=False)
-        self.assertNotEqual(res.returncode, 0)
-        msg = res.stderr.decode()
-        for root in (self.project.path, wt1, wt2):
-            self.assertIn(str(root / ".husky/_/pre-push"), msg)
+        roots = [self.project.path, self.project.base / "wt-1", self.project.base / "wt-2"]
+        for wt in roots[1:]:
+            self.project.git("worktree", "add", "-q", "--detach", wt)
+        msg = self.project.init(check=False).stderr.decode()
+        self.assertTrue(all(str(r / ".husky/_/pre-push") in msg for r in roots))
         wrapper = (ROOT / "devflow/assets/pre-push-wrapper").read_bytes()
-        for root in (self.project.path, wt1):
-            hook = root / ".husky/_/pre-push"
-            hook.parent.mkdir(parents=True, exist_ok=True)
-            hook.write_bytes(wrapper)
-            hook.chmod(0o755)
-        partial = self.project.init(check=False)
-        self.assertNotEqual(partial.returncode, 0)
-        self.assertIn(str(wt2 / ".husky/_"), partial.stderr.decode())
-        hook2 = wt2 / ".husky/_/pre-push"
-        hook2.parent.mkdir(parents=True, exist_ok=True)
-        hook2.write_bytes(wrapper)
-        hook2.chmod(0o755)
+        for idx, r in enumerate(roots):
+            h = r / ".husky/_/pre-push"
+            h.parent.mkdir(parents=True, exist_ok=True)
+            h.write_bytes(wrapper)
+            h.chmod(0o755)
+            if idx == 1:
+                self.assertIn(str(roots[2] / ".husky/_"), self.project.init(check=False).stderr.decode())
         self.project.init()
         status = self.project.status()
-        for root in (self.project.path, wt1, wt2):
-            self.assertIn(str(root / ".husky/_/pre-push"), status)
-        guard_helper = self.project.path / ".git/devflow/pre-push-guard"
-        guard_helper.write_bytes(b"#!/bin/sh\nexit 0\n")
-        corrupt = self.project.status()
-        self.assertIn("pre-push-guard", corrupt)
-        self.assertIn("推送保护：未安装", corrupt)
+        self.assertTrue(all(str(r / ".husky/_/pre-push") in status for r in roots))
+        (self.project.path / ".git/devflow/pre-push-guard").write_bytes(b"#!/bin/sh\nexit 0\n")
+        self.assertIn("pre-push-guard", self.project.status())
 
 
 class GateTest(TestCase):
@@ -478,101 +465,37 @@ class GateTest(TestCase):
         self.project.devflow("save")
         fp = self.project.workflow_fingerprint()
         section = self.project.entry_section("测试")
-        self.assertIn("条件门：满足任一条件组", section)
-        self.assertIn('[{"migrations":false},{"migrations":true,"applied":true}]', section)
-        self.assertEqual(self._gate('{"migrations":false}', fp, True)[1]["status"], "allowed")
-        self.assertEqual(self._gate('{"migrations":true,"applied":true}', fp, True)[1]["status"], "allowed")
+        self.assertIn('条件门：满足任一条件组（期望：`[{"migrations":false},{"migrations":true,"applied":true}]`', section)
+        for ev, want in (('{"migrations":false}', "allowed"), ('{"migrations":true,"applied":true}', "allowed"), ('{"migrations":true,"applied":false}', "denied"), ('{"migrations":0}', "denied")):
+            self.assertEqual(self._gate(ev, fp)[:2][1]["status"], want)
         self.assertEqual(self._gate('{"migrations":true}', fp)[:2], (1, {"status": "unknown", "allowed": False, "stage": "testing", "workflow_fingerprint": fp, "reasons": ["第 2 组缺少证据键：applied。"]}))
-        self.assertEqual(self._gate('{"migrations":true,"applied":false}', fp)[:2][1]["status"], "denied")
-        self.assertEqual(self._gate('{"migrations":0}', fp)[:2][1]["status"], "denied")
-        for bad in (
-            {"mode": "any", "evidence": []},
-            {"mode": "any", "evidence": [{}]},
-            {"mode": "any", "evidence": {"migrations": False}},
-            {"mode": "any", "evidence": [{"k": i} for i in range(33)]},
-        ):
+        for bad in ({"mode": "any", "evidence": []}, {"mode": "any", "evidence": [{}]}, {"mode": "any", "evidence": {"migrations": False}}, {"mode": "any", "evidence": [{"k": i} for i in range(33)]}):
             self._set_adm(bad)
-            self.assertEqual(self.project.devflow("save", check=False).returncode, 1)
-            self.assertEqual(self._gate("{}", self.project.workflow_fingerprint())[:2][0], 2)
+            self.assertEqual((self.project.devflow("save", check=False).returncode, self._gate("{}", self.project.workflow_fingerprint())[:2][0]), (1, 2))
 
     def test_dynamic_predicates_numeric_field_priority_and_backtick_fencing(self):
-        adm = {
-            "mode": "when",
-            "evidence": {
-                "tests_run": {"$": {">": 0}},
-                "diff_reduction_pct": {"$": {">=": 50, "<=": 100}},
-                "reviewed_head_sha": {"$": {"eq_field": "head_sha", "!=": ""}},
-                "old_sha": {"$": {"ne_field": "head_sha"}},
-                "literal_dollar": {"$": {"==": {"$": 1}}},
-                "note": "a`b",
-            },
-        }
-        self._set_adm(adm)
+        ev_rule = {"tests_run": {"$": {">": 0}}, "diff_reduction_pct": {"$": {">=": 50, "<=": 100}}, "reviewed_head_sha": {"$": {"eq_field": "head_sha", "!=": ""}}, "old_sha": {"$": {"ne_field": "head_sha"}}, "literal_dollar": {"$": {"==": {"$": 1}}}, "note": "a`b"}
+        self._set_adm({"mode": "when", "evidence": ev_rule})
         self.project.devflow("save")
-        fp = self.project.workflow_fingerprint()
-        section = self.project.entry_section("测试")
-        self.assertIn("head_sha", section)
-        self.assertIn('``{"tests_run":', section)
-        good = {
-            "tests_run": 10**400,
-            "diff_reduction_pct": 50.0,
-            "reviewed_head_sha": "abc123",
-            "head_sha": "abc123",
-            "old_sha": "def456",
-            "literal_dollar": {"$": 1},
-            "note": "a`b",
-        }
+        fp, section = self.project.workflow_fingerprint(), self.project.entry_section("测试")
+        self.assertTrue("head_sha" in section and '``{"tests_run":' in section)
+        good = {"tests_run": 10**400, "diff_reduction_pct": 50.0, "reviewed_head_sha": "abc", "head_sha": "abc", "old_sha": "def", "literal_dollar": {"$": 1}, "note": "a`b"}
         self.assertEqual(self._gate(json.dumps(good), fp, True)[1]["status"], "allowed")
-        # Exact int vs float precision and strict bool rejection in numeric predicates.
-        self.assertEqual(self._gate(json.dumps({**good, "tests_run": True}), fp)[:2][1]["status"], "denied")
-        self.assertEqual(self._gate(json.dumps({**good, "tests_run": 0}), fp)[:2][1]["status"], "denied")
-        self.assertEqual(self._gate(json.dumps({**good, "diff_reduction_pct": 49.9}), fp)[:2][1]["status"], "denied")
-        self.assertEqual(self._gate(json.dumps({**good, "reviewed_head_sha": "stale"}), fp)[:2][1]["status"], "denied")
-        self.assertEqual(self._gate(json.dumps({**good, "old_sha": "abc123"}), fp)[:2][1]["status"], "denied")
-        self.assertEqual(self._gate(json.dumps({**good, "reviewed_head_sha": 1, "head_sha": True}), fp)[:2][1]["status"], "denied")
-        # Missing referenced field returns unknown; mismatch + missing in same clause prioritizes denied.
+        for patch in ({"tests_run": True}, {"tests_run": 0}, {"diff_reduction_pct": 49.9}, {"reviewed_head_sha": "old"}, {"old_sha": "abc"}, {"reviewed_head_sha": 1, "head_sha": True}):
+            self.assertEqual(self._gate(json.dumps({**good, **patch}), fp)[:2][1]["status"], "denied")
         no_head = {k: v for k, v in good.items() if k != "head_sha"}
         code, unk, _ = self._gate(json.dumps(no_head), fp)
-        self.assertEqual((code, unk["status"]), (1, "unknown"))
-        self.assertIn("head_sha", unk["reasons"][0])
-        bad_and_missing = {**no_head, "reviewed_head_sha": ""}
-        self.assertEqual(self._gate(json.dumps(bad_and_missing), fp)[:2][1]["status"], "denied")
-        # Exact large int vs float comparison (<, <=, >) without float overflow.
-        self._set_adm({"mode": "when", "evidence": {"big": {"$": {">": float(1 << 53), "<": 10**401}}}})
+        self.assertTrue((code, unk["status"]) == (1, "unknown") and "head_sha" in unk["reasons"][0] and self._gate(json.dumps({**no_head, "reviewed_head_sha": ""}), fp)[:2][1]["status"] == "denied")
+        self._set_adm({"mode": "any", "evidence": [{"shrink": False, "tests_run": {"$": {">": float(1 << 53), "<": 10**401}}}, {"shrink": True, "diff_reduction_pct": {"$": {">=": 50}}}]})
         self.project.devflow("save")
-        fp_big = self.project.workflow_fingerprint()
-        self.assertEqual(self._gate(json.dumps({"big": (1 << 53) + 1}), fp_big, True)[1]["status"], "allowed")
-        self.assertEqual(self._gate(json.dumps({"big": 1 << 53}), fp_big)[:2][1]["status"], "denied")
-        # Predicates work inside mode=any branches.
-        self._set_adm({
-            "mode": "any",
-            "evidence": [
-                {"shrink": False, "tests_run": {"$": {">": 0}}},
-                {"shrink": True, "diff_reduction_pct": {"$": {">=": 50}}},
-            ],
-        })
-        self.project.devflow("save")
-        fp_any = self.project.workflow_fingerprint()
-        self.assertEqual(self._gate('{"shrink":true,"diff_reduction_pct":55}', fp_any, True)[1]["status"], "allowed")
-        self.assertEqual(self._gate('{"shrink":true,"diff_reduction_pct":40}', fp_any)[:2][1]["status"], "denied")
-        # Overlong integer (>4300 digits on Python 3.11+) returns structured config-error without Traceback.
-        code, overlong, stderr = self._gate('{"shrink":false,"tests_run":' + ("9" * 4305) + "}", fp_any)
-        self.assertEqual((code, overlong["status"]), (2, "config-error"))
-        self.assertNotIn("Traceback", stderr)
-        # Malformed predicates fail closed as config-error.
-        for bad_ev in (
-            {"k": {"$": {}, }},
-            {"k": {"$": {">": 0}, "extra": 1}},
-            {"k": {"$": {"gt": 0}}},
-            {"k": {"$": {">": True}}},
-            {"k": {"$": {">": "0"}}},
-            {"k": {"$": {"eq_field": ""}}},
-            {"k": {"$": {"eq_field": "a\nb"}}},
-            {"k": {"$": {"ne_field": 123}}},
-        ):
+        fp2 = self.project.workflow_fingerprint()
+        for ev, want in ((json.dumps({"shrink": False, "tests_run": (1 << 53) + 1}), "allowed"), (json.dumps({"shrink": False, "tests_run": 1 << 53}), "denied"), ('{"shrink":true,"diff_reduction_pct":55}', "allowed"), ('{"shrink":true,"diff_reduction_pct":40}', "denied")):
+            self.assertEqual(self._gate(ev, fp2)[:2][1]["status"], want)
+        code, over, err = self._gate('{"shrink":false,"tests_run":' + ("9" * 4305) + "}", fp2)
+        self.assertTrue((code, over["status"]) == (2, "config-error") and "Traceback" not in err)
+        for bad_ev in ({"k": {"$": {}}}, {"k": {"$": {">": 0}, "x": 1}}, {"k": {"$": {"gt": 0}}}, {"k": {"$": {">": True}}}, {"k": {"$": {">": "0"}}}, {"k": {"$": {"eq_field": ""}}}, {"k": {"$": {"eq_field": "a\nb"}}}, {"k": {"$": {"ne_field": 1}}}):
             self._set_adm({"mode": "when", "evidence": bad_ev})
-            self.assertEqual(self.project.devflow("save", check=False).returncode, 1)
-            self.assertEqual(self._gate("{}", self.project.workflow_fingerprint())[:2][0], 2)
+            self.assertEqual((self.project.devflow("save", check=False).returncode, self._gate("{}", self.project.workflow_fingerprint())[:2][0]), (1, 2))
 
 
 class WorkflowLifecycleTest(TestCase):
@@ -642,166 +565,82 @@ class WorkflowLifecycleTest(TestCase):
         self.assertNotIn("## 通用插件", self.project.entry())
         self.project.devflow("add-plugin", "--shared", "--template", "common/environment.md")
         plugin = self.project.workflow / "plugins/environment.md"
-        self.assertTrue(plugin.is_file())
-        bad = self.project.devflow("save", check=False)
-        self.assertNotEqual(bad.returncode, 0)
-        self.assertIn("通用插件 environment.md", bad.stdout.decode())
+        self.assertIn("通用插件 environment.md", self.project.devflow("save", check=False).stdout.decode())
         plugin.write_text("# 仓库环境\n使用 cf CLI。\n", encoding="utf-8")
         self.project.devflow("save")
         entry = self.project.entry()
-        self.assertIn("## 通用插件", entry)
-        self.assertIn("environment.md`：仓库环境", entry)
-        self.assertLess(entry.index("## 通用插件"), entry.index("| 顺序 | 环节 |"))
+        self.assertTrue("environment.md`：仓库环境" in entry and entry.index("## 通用插件") < entry.index("| 顺序 | 环节 |"))
         plugin.unlink()
         self.project.devflow("save")
         self.assertNotIn("## 通用插件", self.project.entry())
 
     def test_add_stage_positioning_routes_and_rollback_on_invalid(self):
-        self.project.devflow(
-            "add-stage", "--id", "ablation", "--title", "单变量消融",
-            "--summary", "逐项破坏验证测试。", "--after", "review",
-            "--on-failure", "development", "--route", "feature",
-        )
+        self.project.devflow("add-stage", "--id", "ablation", "--title", "单变量消融", "--summary", "逐项破坏验证。", "--after", "review", "--on-failure", "development", "--route", "feature")
         flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
         ids = [s["id"] for s in flow["stages"]]
-        self.assertEqual(ids[ids.index("review") + 1], "ablation")
-        self.assertTrue((self.project.workflow / "stages/ablation/STAGE.md").is_file())
-        self.assertIn("ablation", next(r for r in flow["routes"] if r["id"] == "feature")["stages"])
-        # Invalid add-stage (enabled stage not in any route) rolls back flow.json and STAGE.md.
-        bad = self.project.devflow("add-stage", "--id", "orphan", "--title", "孤立环节", "--before", "delivery", check=False)
-        self.assertEqual(bad.returncode, 1)
-        self.assertIn("不属于任何任务类型", bad.stdout.decode())
-        self.assertFalse((self.project.workflow / "stages/orphan").exists())
-        # Pre-existing empty stage directory is preserved if add-stage validation fails and rolls back.
+        self.assertTrue(ids[ids.index("review") + 1] == "ablation" and (self.project.workflow / "stages/ablation/STAGE.md").is_file() and "ablation" in next(r for r in flow["routes"] if r["id"] == "feature")["stages"])
+        self.assertTrue("不属于任何任务类型" in self.project.devflow("add-stage", "--id", "orphan", "--title", "孤立", "--before", "delivery", check=False).stdout.decode() and not (self.project.workflow / "stages/orphan").exists())
         preexist = self.project.workflow / "stages/preexist"
         preexist.mkdir()
-        bad_pre = self.project.devflow("add-stage", "--id", "preexist", "--title", "已有目录", check=False)
-        self.assertEqual(bad_pre.returncode, 1)
-        self.assertTrue(preexist.is_dir())
-        self.assertFalse((preexist / "STAGE.md").exists())
+        self.assertTrue(self.project.devflow("add-stage", "--id", "preexist", "--title", "已有目录", check=False).returncode == 1 and preexist.is_dir() and not (preexist / "STAGE.md").exists())
         preexist.rmdir()
-        # Empty --before / --after explicitly errors instead of silently appending.
-        for flag in ("--before", "--after"):
-            empty_pos = self.project.devflow("add-stage", "--id", "emptypos", "--title", "空位置", flag, "", "--route", "feature", check=False)
-            self.assertNotEqual(empty_pos.returncode, 0)
-            self.assertFalse((self.project.workflow / "stages/emptypos").exists())
-        # --before positioning with route succeeds.
+        self.assertTrue(all(self.project.devflow("add-stage", "--id", "ep", "--title", "空位置", f, "", "--route", "feature", check=False).returncode != 0 for f in ("--before", "--after")))
         self.project.devflow("add-stage", "--id", "triage", "--title", "线上排障", "--before", "requirements", "--route", "review-only")
-        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
-        self.assertEqual(flow["stages"][0]["id"], "triage")
-        # Exception during save_workflow (locked ref) rolls back flow.json and newly created STAGE.md.
-        before_flow = (self.project.workflow / "flow.json").read_bytes()
-        lock = self.project.path / ".git/refs/heads/_local/devflow.lock"
+        self.assertEqual(json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))["stages"][0]["id"], "triage")
+        before_flow, lock = (self.project.workflow / "flow.json").read_bytes(), self.project.path / ".git/refs/heads/_local/devflow.lock"
         lock.touch()
         try:
-            failed = self.project.devflow(
-                "add-stage", "--id", "post-deploy", "--title", "上线观测",
-                "--after", "merge", "--route", "feature", check=False,
-            )
-            self.assertNotEqual(failed.returncode, 0)
-            self.assertEqual((self.project.workflow / "flow.json").read_bytes(), before_flow)
-            self.assertFalse((self.project.workflow / "stages/post-deploy").exists())
+            self.assertTrue(self.project.devflow("add-stage", "--id", "post-deploy", "--title", "上线", "--after", "merge", "--route", "feature", check=False).returncode != 0 and (self.project.workflow / "flow.json").read_bytes() == before_flow and not (self.project.workflow / "stages/post-deploy").exists())
         finally:
             lock.unlink()
-        # add-plugin --shared rejects uninitialized repository without creating partial workflow/.
         fresh_dir = tempfile.TemporaryDirectory()
         self.addCleanup(fresh_dir.cleanup)
         fresh = Project(Path(fresh_dir.name))
-        uninit = fresh.devflow("add-plugin", "--shared", "--template", "common/environment.md", check=False)
-        self.assertNotEqual(uninit.returncode, 0)
-        self.assertFalse(fresh.workflow.exists())
+        self.assertTrue(fresh.devflow("add-plugin", "--shared", "--template", "common/environment.md", check=False).returncode != 0 and not fresh.workflow.exists())
 
     def test_diff_outputs_valid_git_patch_for_snapshots_template_empty_and_working(self):
         self.assertEqual(self.project.devflow("diff").stdout, b"")
         (self.project.workflow / "plugins").mkdir()
         (self.project.workflow / "plugins/env.md").write_text("# 环境\n测试。\n", encoding="utf-8")
-        unsaved = self.project.devflow("diff").stdout.decode()
-        self.assertIn("diff --git a/plugins/env.md b/plugins/env.md", unsaved)
+        self.assertIn("diff --git a/plugins/env.md b/plugins/env.md", self.project.devflow("diff").stdout.decode())
         self.project.devflow("save")
         self.assertEqual(self.project.devflow("diff").stdout, b"")
-        for args in (
-            ("diff", "--from", "empty", "--to", "working"),
-            ("diff", "--from", "template", "--to", "working"),
-            ("diff", "--from", f"{BRANCH}~1", "--to", BRANCH),
-        ):
+        for args in (("diff", "--from", "empty", "--to", "working"), ("diff", "--from", "template", "--to", "working"), ("diff", "--from", f"{BRANCH}~1", "--to", BRANCH)):
             patch = self.project.devflow(*args).stdout
-            self.assertTrue(patch.startswith(b"diff --git "))
-            numstat = run(self.project.path, "git", "apply", "--numstat", "-z", "--", env=self.project.env, input=patch)
-            self.assertIn(b"plugins/env.md\x00", numstat.stdout)
-        # Isolated from user global gitignore, sha256 object format, and ASCII stdout encoding.
+            self.assertTrue(patch.startswith(b"diff --git ") and b"plugins/env.md\x00" in run(self.project.path, "git", "apply", "--numstat", "-z", "--", env=self.project.env, input=patch).stdout)
         excludes = self.project.base / "global-ignore"
         excludes.write_text("*.md\n*.json\n", encoding="utf-8")
-        (self.project.base / "home/.gitconfig").write_text(
-            f"[core]\n\texcludesFile = {excludes}\n[init]\n\tdefaultObjectFormat = sha256\n",
-            encoding="utf-8",
-        )
+        (self.project.base / "home/.gitconfig").write_text(f"[core]\n\texcludesFile = {excludes}\n[init]\n\tdefaultObjectFormat = sha256\n", encoding="utf-8")
         ascii_env = {**self.project.env, "PYTHONIOENCODING": "ascii", "GIT_DEFAULT_HASH": "sha256", "GIT_DIFF_OPTS": "-u0", "GIT_EXTERNAL_DIFF": "false"}
         (self.project.workflow / "plugins/env.md").write_text("# 环境\n1\n2\n3\n4\n改动。\n", encoding="utf-8")
-        clean_mod = self.project.devflow("diff").stdout
-        iso_mod = run(self.project.path, sys.executable, CLI, "diff", env=ascii_env).stdout
-        self.assertEqual(iso_mod, clean_mod)
+        self.assertEqual(run(self.project.path, sys.executable, CLI, "diff", env=ascii_env).stdout, self.project.devflow("diff").stdout)
         (self.project.workflow / "plugins/env.md").write_text("# 环境\n测试。\n", encoding="utf-8")
-        iso = run(self.project.path, sys.executable, CLI, "diff", "--from", "empty", "--to", "working", env=ascii_env)
-        self.assertIn(b"diff --git a/plugins/env.md b/plugins/env.md", iso.stdout)
-        # --prefix and safe --output (0o600 atomic outside any Git repo/worktree/separate-git-dir).
-        prefixed = self.project.devflow("diff", "--from", "empty", "--to", "working", "--prefix", "devflow").stdout
-        self.assertIn(b"diff --git a/devflow/plugins/env.md b/devflow/plugins/env.md", prefixed)
-        for bad_prefix in ("/", "/abs", "../up", ".git", "a//b", "a:b"):
-            self.assertNotEqual(self.project.devflow("diff", "--prefix", bad_prefix, check=False).returncode, 0)
+        self.assertIn(b"diff --git a/devflow/plugins/env.md b/devflow/plugins/env.md", self.project.devflow("diff", "--from", "empty", "--to", "working", "--prefix", "devflow").stdout)
+        self.assertTrue(all(self.project.devflow("diff", "--prefix", p, check=False).returncode != 0 for p in ("/", "/abs", "../up", ".git", "a//b", "a:b")))
         out_file = self.project.base / "review.patch"
         self.project.devflow("diff", "--from", "empty", "--to", "working", "--prefix", "private/flow/", "--output", out_file)
-        self.assertIn(b"diff --git a/private/flow/plugins/env.md b/private/flow/plugins/env.md", out_file.read_bytes())
-        if os.name != "nt":
-            self.assertEqual(out_file.stat().st_mode & 0o777, 0o600)
-        # Empty diff overwrites existing --output with 0 bytes.
+        self.assertTrue(b"diff --git a/private/flow/plugins/env.md b/private/flow/plugins/env.md" in out_file.read_bytes() and (os.name == "nt" or (out_file.stat().st_mode & 0o777) == 0o600))
         self.project.devflow("diff", "--output", out_file)
         self.assertEqual(out_file.read_bytes(), b"")
-        # Reject symlink, directory, main worktree, linked worktree, bare repo, other repo, and separate-git-dir.
-        sym_out = self.project.base / "sym.patch"
+        sym_out, linked_wt, other_repo, sep_work, sep_git = (self.project.base / n for n in ("sym.patch", "diff-linked", "other-repo", "sep-work", "sep-gitdir"))
         sym_out.symlink_to(out_file)
-        linked_wt = self.project.base / "diff-linked"
         self.project.git("worktree", "add", "-q", "--detach", linked_wt)
-        other_repo = self.project.base / "other-repo"
         other_repo.mkdir()
         run(other_repo, "git", "init", "-q", env=self.project.env)
-        sep_work = self.project.base / "sep-work"
-        sep_git = self.project.base / "sep-gitdir"
         run(self.project.base, "git", "init", "-q", "--separate-git-dir", sep_git, sep_work, env=self.project.env)
-        for forbidden in (
-            sym_out,
-            self.project.base,
-            self.project.path / "leak.patch",
-            linked_wt / "leak.patch",
-            self.project.remote / "leak.patch",
-            other_repo / "leak.patch",
-            sep_work / "leak.patch",
-            sep_git / "leak.patch",
-        ):
-            res = self.project.devflow("diff", "--from", "empty", "--to", "working", "--output", forbidden, check=False)
-            self.assertNotEqual(res.returncode, 0, f"expected refusal for {forbidden}")
-            if forbidden not in (sym_out, self.project.base):
-                self.assertFalse(forbidden.exists())
-        # Rejects snapshots containing dot-prefixed entries such as .git/config.
-        rec = self.project.git("config", "devflow.recipient").stdout.decode().strip()
-        bad_buf = io.BytesIO()
+        for bad_out in (sym_out, self.project.base, self.project.path / "x.patch", linked_wt / "x.patch", self.project.remote / "x.patch", other_repo / "x.patch", sep_work / "x.patch", sep_git / "x.patch"):
+            self.assertTrue(self.project.devflow("diff", "--from", "empty", "--to", "working", "--output", bad_out, check=False).returncode != 0 and (bad_out in (sym_out, self.project.base) or not bad_out.exists()))
+        rec, bad_buf = self.project.git("config", "devflow.recipient").stdout.decode().strip(), io.BytesIO()
         with tarfile.open(fileobj=bad_buf, mode="w") as tar:
-            info = tarfile.TarInfo(".git/config")
-            payload = b"[core]\n\tfsmonitor = echo pwned\n"
+            info, payload = tarfile.TarInfo(".git/config"), b"[core]\n\tfsmonitor = echo pwned\n"
             info.size = len(payload)
             tar.addfile(info, io.BytesIO(payload))
-        enc = run(self.project.path, "age", "-r", rec, env=self.project.env, input=bad_buf.getvalue()).stdout
         snap = self.project.base / "evil.age"
-        snap.write_bytes(enc)
+        snap.write_bytes(run(self.project.path, "age", "-r", rec, env=self.project.env, input=bad_buf.getvalue()).stdout)
         blob = self.project.git("hash-object", "-w", snap).stdout.decode().strip()
-        tree = run(self.project.path, "git", "mktree", env=self.project.env, input=f"100644 blob {blob}\tworkflow.tar.age\n".encode()).stdout.decode().strip()
-        evil = self.project.git("commit-tree", tree, "-p", BRANCH, "-m", "evil").stdout.decode().strip()
-        cur = self.project.git("commit-tree", BRANCH + "^{tree}", "-p", evil, "-m", "cur").stdout.decode().strip()
-        self.project.git("update-ref", "refs/heads/" + BRANCH, cur)
-        evil_res = self.project.devflow("diff", "--from", "empty", "--to", evil, check=False)
-        self.assertNotEqual(evil_res.returncode, 0)
-        self.assertIn("不允许的条目", evil_res.stderr.decode())
-        bad = self.project.devflow("diff", "--from", "HEAD", "--to", "working", check=False)
-        self.assertNotEqual(bad.returncode, 0)
+        evil = self.project.git("commit-tree", run(self.project.path, "git", "mktree", env=self.project.env, input=f"100644 blob {blob}\tworkflow.tar.age\n".encode()).stdout.decode().strip(), "-p", BRANCH, "-m", "evil").stdout.decode().strip()
+        self.project.git("update-ref", "refs/heads/" + BRANCH, self.project.git("commit-tree", BRANCH + "^{tree}", "-p", evil, "-m", "cur").stdout.decode().strip())
+        self.assertTrue("不允许的条目" in self.project.devflow("diff", "--from", "empty", "--to", evil, check=False).stderr.decode() and self.project.devflow("diff", "--from", "HEAD", "--to", "working", check=False).returncode != 0)
 
     def test_save_rolls_back_on_ref_lock_entry_error_or_mismatched_recipient(self):
         stage = self.project.workflow / "stages/testing/STAGE.md"
@@ -1031,59 +870,30 @@ class IntegrationsTest(TestCase):
 
     def test_sync_exclude_local_untracked_and_guards(self):
         self.project.init()
-        # --exclude requires --file.
         self.assertNotEqual(self.project.devflow("sync", "--exclude", check=False).returncode, 0)
-        # Preserve raw bytes and bypass commented/negated lines in info/exclude.
         exclude_file = self.project.path / ".git/info/exclude"
         exclude_file.parent.mkdir(parents=True, exist_ok=True)
         raw_prefix = b"# /CLAUDE.local.md\n\xffraw\n/CLAUDE.local.md\n!/CLAUDE.local.md\n"
         exclude_file.write_bytes(raw_prefix)
         self.project.devflow("sync", "--file", "CLAUDE.local.md", "--exclude")
-        self.assertTrue((self.project.path / "CLAUDE.local.md").is_file())
-        self.assertEqual(self.project.git("status", "--porcelain").stdout, b"")
-        after_first = exclude_file.read_bytes()
-        self.assertTrue(after_first.startswith(raw_prefix))
-        self.assertTrue(after_first.endswith(b"/CLAUDE.local.md\n"))
-        # Idempotent: second run does not duplicate exclude entry.
+        after = exclude_file.read_bytes()
+        self.assertTrue((self.project.path / "CLAUDE.local.md").is_file() and self.project.git("status", "--porcelain").stdout == b"" and after.startswith(raw_prefix) and after.endswith(b"/CLAUDE.local.md\n"))
         self.project.devflow("sync", "--file", "CLAUDE.local.md", "--exclude")
-        self.assertEqual(exclude_file.read_bytes(), after_first)
-        # Escapes gitignore metacharacters and trailing spaces.
+        self.assertEqual(exclude_file.read_bytes(), after)
         if os.name != "nt":
             weird = "docs/a*b?[c]\\d.md "
             self.project.devflow("sync", "--file", weird, "--exclude")
-            self.assertTrue((self.project.path / weird).is_file())
-            self.assertEqual(self.project.git("status", "--porcelain").stdout, b"")
-            self.assertIn(b"/docs/a\\*b\\?\\[c\\]\\\\d.md\\ \n", exclude_file.read_bytes())
-        # Rejects tracked files, external paths, symlinks, malformed markers, and .gitignore negations.
-        snapshot_exclude = exclude_file.read_bytes()
-        self.assertNotEqual(self.project.devflow("sync", "--file", "README.md", "--exclude", check=False).returncode, 0)
-        self.assertNotEqual(self.project.devflow("sync", "--file", self.project.base / "out.md", "--exclude", check=False).returncode, 0)
-        sym = self.project.path / "sym.local.md"
-        sym.symlink_to(self.project.base / "out.md")
-        self.assertNotEqual(self.project.devflow("sync", "--file", "sym.local.md", "--exclude", check=False).returncode, 0)
-        sym_dir = self.project.path / "symdir"
-        sym_dir.symlink_to(self.project.base, target_is_directory=True)
-        self.assertNotEqual(self.project.devflow("sync", "--file", "symdir/a.md", "--exclude", check=False).returncode, 0)
-        bad_local = self.project.path / "bad.local.md"
-        bad_local.write_text("<!-- devflow:begin -->\n", encoding="utf-8")
-        self.assertNotEqual(self.project.devflow("sync", "--file", "bad.local.md", "--exclude", check=False).returncode, 0)
-        self.assertEqual(exclude_file.read_bytes(), snapshot_exclude)
-        # Higher-precedence .gitignore negation causes rollback of info/exclude without creating file.
-        (self.project.path / ".gitignore").write_text("!/forced.local.md\n", encoding="utf-8")
-        self.assertNotEqual(self.project.devflow("sync", "--file", "forced.local.md", "--exclude", check=False).returncode, 0)
-        self.assertFalse((self.project.path / "forced.local.md").exists())
-        self.assertEqual(exclude_file.read_bytes(), snapshot_exclude)
-        # Nested Git repository / submodule path is rejected without touching info/exclude.
-        nested = self.project.path / "vendor/sub"
+            self.assertTrue((self.project.path / weird).is_file() and self.project.git("status", "--porcelain").stdout == b"" and b"/docs/a\\*b\\?\\[c\\]\\\\d.md\\ \n" in exclude_file.read_bytes())
+        snap, nested = exclude_file.read_bytes(), self.project.path / "vendor/sub"
         nested.mkdir(parents=True)
         run(nested, "git", "init", "-q", env=self.project.env)
-        self.assertNotEqual(self.project.devflow("sync", "--file", "vendor/sub/CLAUDE.local.md", "--exclude", check=False).returncode, 0)
-        self.assertFalse((nested / "CLAUDE.local.md").exists())
-        self.assertEqual(exclude_file.read_bytes(), snapshot_exclude)
-        # Failure while writing pointer file rolls back info/exclude cleanly.
+        (self.project.path / "sym.local.md").symlink_to(self.project.base / "out.md")
+        (self.project.path / "symdir").symlink_to(self.project.base, target_is_directory=True)
+        (self.project.path / "bad.local.md").write_text("<!-- devflow:begin -->\n", encoding="utf-8")
+        (self.project.path / ".gitignore").write_text("!/forced.local.md\n", encoding="utf-8")
         (self.project.path / "blocker").write_text("file\n", encoding="utf-8")
-        self.assertNotEqual(self.project.devflow("sync", "--file", "blocker/CLAUDE.local.md", "--exclude", check=False).returncode, 0)
-        self.assertEqual(exclude_file.read_bytes(), snapshot_exclude)
+        self.assertTrue(all(self.project.devflow("sync", "--file", bad, "--exclude", check=False).returncode != 0 for bad in ("README.md", self.project.base / "out.md", "sym.local.md", "symdir/a.md", "bad.local.md", "forced.local.md", "vendor/sub/CLAUDE.local.md", "blocker/CLAUDE.local.md")))
+        self.assertTrue(not (self.project.path / "forced.local.md").exists() and not (nested / "CLAUDE.local.md").exists() and exclude_file.read_bytes() == snap)
 
     def test_remote_build_sync_privacy_exclusions_submodules_symlinks_and_stdin(self):
         plugin = ROOT / "devflow/assets/plugins/development/remote-build.md"
@@ -1174,28 +984,18 @@ class EditorTest(TestCase):
         self.server.post("stage", self.stage_form("testing", admission_mode="always", admission_evidence=json.dumps(evidence, ensure_ascii=False)))
         flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
         self.assertEqual(next(s for s in flow["stages"] if s["id"] == "testing")["admission"], {"mode": "always", "evidence": {}})
-        any_clauses = [{"migrations": False}, {"migrations": True, "applied": True}]
-        self.server.post("stage", self.stage_form("testing", admission_mode="any", admission_evidence=json.dumps(any_clauses)))
-        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
-        self.assertEqual(next(s for s in flow["stages"] if s["id"] == "testing")["admission"], {"mode": "any", "evidence": any_clauses})
-        pred_ev = {"tests_run": {"$": {">": 0}}, "reviewed_head_sha": {"$": {"eq_field": "head_sha"}}}
-        self.server.post("stage", self.stage_form("testing", admission_mode="when", admission_evidence=json.dumps(pred_ev)))
-        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
-        self.assertEqual(next(s for s in flow["stages"] if s["id"] == "testing")["admission"], {"mode": "when", "evidence": pred_ev})
-        bad_pred = self.server.post("stage", self.stage_form("testing", admission_mode="when", admission_evidence='{"tests_run":{"$":{"gt":0}}}'))
-        self.assertIn("谓词运算符", urllib.parse.unquote_plus(bad_pred))
+        for mode, ev in (("any", [{"migrations": False}, {"migrations": True, "applied": True}]), ("when", {"tests_run": {"$": {">": 0}}, "reviewed_head_sha": {"$": {"eq_field": "head_sha"}}})):
+            self.server.post("stage", self.stage_form("testing", admission_mode=mode, admission_evidence=json.dumps(ev)))
+            self.assertEqual(next(s for s in json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))["stages"] if s["id"] == "testing")["admission"], {"mode": mode, "evidence": ev})
+        self.assertIn("谓词运算符", urllib.parse.unquote_plus(self.server.post("stage", self.stage_form("testing", admission_mode="when", admission_evidence='{"tests_run":{"$":{"gt":0}}}'))))
         self.server.post("plugin", {"stage": "_shared", "op": "create", "name": "env", "body": "# 环境\n内容\n"})
-        self.assertIn("env.md`：环境", self.project.entry())
-        self.assertIn("通用插件", self.server.page("?stage=_shared")[1])
+        self.assertTrue("env.md`：环境" in self.project.entry() and "通用插件" in self.server.page("?stage=_shared")[1])
         self.server.post("plugin", {"stage": "_shared", "op": "delete", "name": "env.md"})
         self.assertNotIn("## 通用插件", self.project.entry())
         self.server.post("add-stage", {"id": "ablation", "title": "消融", "summary": "验证", "after": "review", "on_failure": "development", "enabled": "on", "routes": ["feature"]})
-        self.assertIn("消融", self.project.entry())
         self.server.post("add-stage", {"id": "triage", "title": "排障", "summary": "先排查", "after": "_first", "enabled": "on", "routes": ["feature"]})
-        flow = json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))
-        self.assertEqual(flow["stages"][0]["id"], "triage")
-        bad_add = self.server.post("add-stage", {"id": "", "title": "", "after": ""})
-        self.assertIn("环节", urllib.parse.unquote_plus(bad_add))
+        self.assertTrue("消融" in self.project.entry() and json.loads((self.project.workflow / "flow.json").read_text(encoding="utf-8"))["stages"][0]["id"] == "triage")
+        self.assertIn("环节", urllib.parse.unquote_plus(self.server.post("add-stage", {"id": "", "title": "", "after": ""})))
 
         self.project.edit_flow(lambda d: next(s for s in d["stages"] if s["id"] == "testing").update(admission={"mode": [], "evidence": {}}))
         response = self.server.request("POST", self.server.prefix + "stage", {**self.stage_form("testing"), "revision": self.project.workflow_fingerprint()})

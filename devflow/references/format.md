@@ -67,21 +67,10 @@
 
 ## 条件门检查
 
-`gate` 只读校验 `--evidence`（JSON 对象）或 `--evidence-file`（文件路径或 `-`）与 `--fingerprint`（当前工作副本 64 位小写 SHA-256），不写回流程：
+`gate` 只读校验 `--evidence`（JSON 对象）或 `--evidence-file`（路径或 `-`）与 `--fingerprint`（64 位小写 SHA-256），不写回流程：
 `python3 <技能目录>/scripts/devflow.py gate --stage <id> --evidence '{"reviewed":true}' --fingerprint <sha256> [--json]`
-状态：`allowed`（0）、`denied` / `unknown`（1，缺键或版本不匹配均拒绝）或 `config-error`（2）。`--json` 输出 `status`、`allowed`、`stage`、`workflow_fingerprint`、`reasons`。
-
-动态谓词示例（数值阈值与字段间新鲜度绑定，可写在 `when` 对象或 `any` 列表中）：
-
-```json
-{
-  "mode": "when",
-  "evidence": {
-    "tests_run": {"$": {">": 0}},
-    "reviewed_head_sha": {"$": {"eq_field": "head_sha", "!=": ""}}
-  }
-}
-```
+状态：`allowed`（0）、`denied` / `unknown`（1）或 `config-error`（2）；`--json` 输出 `status`、`allowed`、`stage`、`workflow_fingerprint`、`reasons`。
+动态谓词写法示例：`{"tests_run":{"$":{">":0}},"reviewed_head_sha":{"$":{"eq_field":"head_sha","!=":""}}}`（可用于 `when` 或 `any` 的条件组）。
 
 ## 加密快照与本地配置
 

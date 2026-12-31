@@ -238,21 +238,10 @@ def _admission_fields(stage: dict[str, Any]) -> str:
     return _field("条件门", f"<select name=admission_mode>{modes}</select>") + _field("期望证据（JSON）", ev_input, wide=True)
 
 
-def _route_checks(routes: list[dict[str, Any]]) -> str:
-    if not routes:
-        return ""
-    boxes = [
-        f'<label class="check"><input type="checkbox" name="routes" value="{escape(r["id"])}"> {escape(r["title"])}</label>'
-        for r in routes
-    ]
-    return f'<fieldset class="stage-checks"><legend>加入任务类型</legend>{"".join(boxes)}</fieldset>'
-
-
 def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], directory: Path, rev: str) -> str:
-    shared_count = len(workflow.shared_plugins(directory))
     parts = [
         '<div class="side"><section class="panel" aria-labelledby="settings-title"><h2 id="settings-title">环节设置</h2>',
-        f'<p class="hint"><a class="stage-link" href="?stage={workflow.SHARED_STAGE_KEY}#edit">通用插件（{shared_count}）</a>：适用于全部环节，开始任务前先读。</p>',
+        f'<p class="hint"><a class="stage-link" href="?stage={workflow.SHARED_STAGE_KEY}#edit">通用插件（{len(workflow.plugins(directory, None))}）</a>：适用于全部环节，开始任务前先读。</p>',
         '<p class="hint">取消“启用”即可去掉用不着的环节，说明和插件会保留，之后可以重新启用。点击环节名称编辑它的说明和插件。</p>',
     ]
     for number, stage in enumerate(stages, 1):
@@ -278,19 +267,12 @@ def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], d
         parts.append(_form("stage", body, "stage-form" if stage["enabled"] else "stage-form off", f"stage-{stage['id']}", stage=stage["id"], revision=rev))
     after_opts = _options([("", "末尾", True), ("_first", "首位", False), *((s["id"], f"在「{s['title']}」之后", False) for s in stages)])
     new_fail_opts = _options([("", "不回退，在本环节内处理", True), *((s["id"], s["title"], False) for s in stages if s["enabled"])])
-    add_stage_body = (
-        '<div class="fields">'
-        + _field("新增自定义环节：ID", '<input type="text" name="id" required maxlength="32" placeholder="例如 ablation">')
-        + _field("名称", '<input type="text" name="title" required maxlength="40" placeholder="例如 单变量消融">')
-        + _field("位置", f"<select name=after>{after_opts}</select>")
-        + _field("未通过时回到", f"<select name=on_failure>{new_fail_opts}</select>")
-        + _field("简介", '<input type="text" name="summary" maxlength="160" placeholder="例如 对改动执行单变量消融验证">', wide=True)
-        + '<label class="check"><input type="checkbox" name="enabled" checked> 启用这个环节</label>'
-        '<label class="check"><input type="checkbox" name="confirm"> 完成后等待用户确认</label></div>'
-        + _route_checks(routes)
-        + '<div class="actions"><button type="submit" class="secondary">新增环节</button></div>'
-    )
-    parts.append(_form("add-stage", add_stage_body, "stage-form", revision=rev))
+    route_boxes = "".join(f'<label class="check"><input type="checkbox" name="routes" value="{escape(r["id"])}"> {escape(r["title"])}</label>' for r in routes)
+    parts.append(_form(
+        "add-stage",
+        '<div class="fields">' + _field("新增自定义环节：ID", '<input type="text" name="id" required maxlength="32" placeholder="例如 ablation">') + _field("名称", '<input type="text" name="title" required maxlength="40" placeholder="例如 单变量消融">') + _field("位置", f"<select name=after>{after_opts}</select>") + _field("未通过时回到", f"<select name=on_failure>{new_fail_opts}</select>") + _field("简介", '<input type="text" name="summary" maxlength="160" placeholder="例如 对改动执行单变量消融验证">', wide=True) + '<label class="check"><input type="checkbox" name="enabled" checked> 启用这个环节</label><label class="check"><input type="checkbox" name="confirm"> 完成后等待用户确认</label></div>' + (f'<fieldset class="stage-checks"><legend>加入任务类型</legend>{route_boxes}</fieldset>' if route_boxes else "") + '<div class="actions"><button type="submit" class="secondary">新增环节</button></div>',
+        "stage-form", revision=rev,
+    ))
     parts.append(
         '</section><section class="panel" id="routes" aria-labelledby="routes-title"><h2 id="routes-title">任务类型</h2>'
         '<p class="hint">不同的任务可以只经过一部分环节，例如评审已有 PR 时跳过需求澄清和方案设计。'
@@ -301,9 +283,22 @@ def _settings_html(stages: list[dict[str, Any]], routes: list[dict[str, Any]], d
     return "".join(parts)
 
 
-def _plugins_editor_parts(stage_key: str, current_plugins: list[tuple[str, Path, str]], rev: str) -> list[str]:
-    parts: list[str] = []
-    for name, path, title in current_plugins:
+def _editor_html(stage: dict[str, Any] | None, directory: Path, rev: str) -> str:
+    stage_id = None if stage is None else stage["id"]
+    stage_key = workflow.SHARED_STAGE_KEY if stage_id is None else stage_id
+    if stage is None:
+        parts = ['<section class="panel" id="edit" aria-labelledby="edit-title"><p><a href="./">← 返回环节设置</a></p><h2 id="edit-title">通用插件</h2><p class="hint">通用插件对所有环节生效，开始任务前完整阅读；与具体环节的说明或插件冲突时，以具体环节为准。</p>']
+    else:
+        doc_path = workflow.stage_doc(directory, stage_id)
+        body = doc_path.read_text(encoding="utf-8") if doc_path.is_file() else ""
+        parts = [
+            '<section class="panel" id="edit" aria-labelledby="edit-title"><p><a href="./">← 返回环节设置</a></p>',
+            f'<h2 id="edit-title">「{escape(stage["title"])}」的说明与插件</h2>',
+            _form("doc", _field("环节说明（Markdown）：进入本环节时 agent 先读这份说明", f'<textarea name="body" rows="16">{escape(body)}</textarea>') + '<div class="actions"><button type="submit">保存说明</button></div>', stage=stage_key, revision=rev),
+            '<h3>插件</h3><p class="hint">插件是补充本环节做法的 Markdown 文件，例如远程编译机的连接方式、本环节要调用的技能。',
+            "进入本环节时，agent 会读完这里的每个插件；插件与环节说明冲突时，以插件为准。模板中的 {{…}} 是待填写的内容，全部填完之前，对流程的任何修改都不会生效。</p>",
+        ]
+    for name, path, title in workflow.plugins(directory, stage_id):
         plugin_text = escape(path.read_text(encoding="utf-8"))
         parts.append(
             _form(
@@ -314,10 +309,8 @@ def _plugins_editor_parts(stage_key: str, current_plugins: list[tuple[str, Path,
                 "plugin", stage=stage_key, revision=rev, name=name,
             )
         )
-    template_stage = None if stage_key == workflow.SHARED_STAGE_KEY else stage_key
-    if templates := workflow.plugin_templates(template_stage):
-        rec_label = "适合通用插件" if template_stage is None else "适合本环节"
-        groups = [(rec_label, [t for t in templates if t[3]]), ("其他环节的模板", [t for t in templates if not t[3]])]
+    if templates := workflow.plugin_templates(stage_id):
+        groups = [("适合通用插件" if stage_id is None else "适合本环节", [t for t in templates if t[3]]), ("其他环节的模板", [t for t in templates if not t[3]])]
         optgroups = "".join(
             f'<optgroup label="{label}">'
             + "".join(f'<option value="{escape(k)}">{escape(t)}（{escape(k)}）</option>' for k, t, _, _ in items)
@@ -335,44 +328,12 @@ def _plugins_editor_parts(stage_key: str, current_plugins: list[tuple[str, Path,
     parts.append(
         _form(
             "plugin",
-            _field("新建空白插件：文件名（字母、数字、汉字、连字符或下划线）", '<input type="text" name="name" required maxlength="48" placeholder="例如 environment">')
+            _field("新建空白插件：文件名（字母、数字、汉字、连字符或下划线）", '<input type="text" name="name" required maxlength="48" placeholder="例如 remote-build">')
             + _field("内容（第一行“# 标题”作为插件名称）", '<textarea name="body" rows="6"># 插件标题\n\n</textarea>')
             + '<div class="actions"><button type="submit" class="secondary">新建插件</button></div>',
             stage=stage_key, revision=rev, op="create",
-        )
+        ) + "</section>"
     )
-    return parts
-
-
-def _shared_editor_html(directory: Path, rev: str) -> str:
-    parts = [
-        '<section class="panel" id="edit" aria-labelledby="edit-title"><p><a href="./">← 返回环节设置</a></p>',
-        '<h2 id="edit-title">通用插件</h2>',
-        '<p class="hint">通用插件对所有环节生效，开始任务前完整阅读；与具体环节的说明或插件冲突时，以具体环节为准。</p>',
-        *_plugins_editor_parts(workflow.SHARED_STAGE_KEY, workflow.shared_plugins(directory), rev),
-        "</section>",
-    ]
-    return "".join(parts)
-
-
-def _editor_html(stage: dict[str, Any], directory: Path, rev: str) -> str:
-    stage_id = stage["id"]
-    doc_path = workflow.stage_doc(directory, stage_id)
-    body = doc_path.read_text(encoding="utf-8") if doc_path.is_file() else ""
-    parts = [
-        '<section class="panel" id="edit" aria-labelledby="edit-title"><p><a href="./">← 返回环节设置</a></p>',
-        f'<h2 id="edit-title">「{escape(stage["title"])}」的说明与插件</h2>',
-        _form(
-            "doc",
-            _field("环节说明（Markdown）：进入本环节时 agent 先读这份说明", f'<textarea name="body" rows="16">{escape(body)}</textarea>')
-            + '<div class="actions"><button type="submit">保存说明</button></div>',
-            stage=stage_id, revision=rev,
-        ),
-        '<h3>插件</h3><p class="hint">插件是补充本环节做法的 Markdown 文件，例如远程编译机的连接方式、本环节要调用的技能。',
-        "进入本环节时，agent 会读完这里的每个插件；插件与环节说明冲突时，以插件为准。模板中的 {{…}} 是待填写的内容，全部填完之前，对流程的任何修改都不会生效。</p>",
-        *_plugins_editor_parts(stage_id, workflow.plugins(directory, stage_id), rev),
-        "</section>",
-    ]
     return "".join(parts)
 
 
@@ -398,12 +359,8 @@ def _render_page(repo: Repo, directory: Path, rev: str, query: Mapping[str, str]
         items_html = "".join(f"<li>{escape(p)}</li>" for p in found_problems)
         notices.append(f'<div class="problems" role="alert"><strong>以下问题修正之前，修改不会生效：</strong><ul>{items_html}</ul></div>')
 
-    if selected_id == workflow.SHARED_STAGE_KEY:
-        side = _shared_editor_html(directory, rev)
-    elif (selected := next((s for s in stages if s["id"] == selected_id), None)) is not None:
-        side = _editor_html(selected, directory, rev)
-    else:
-        side = _settings_html(stages, routes, directory, rev)
+    selected = next((s for s in stages if s["id"] == selected_id), None)
+    side = _editor_html(None if selected_id == workflow.SHARED_STAGE_KEY else selected, directory, rev) if (selected or selected_id == workflow.SHARED_STAGE_KEY) else _settings_html(stages, routes, directory, rev)
     saved = "尚未保存" if hist is None else f"共 {hist[0]} 个版本，最近保存于 {escape(hist[1])}"
     css = (ASSETS / "page.css").read_text(encoding="utf-8")
     notices_html = f'<div class="notices">{"".join(notices)}</div>' if notices else ""

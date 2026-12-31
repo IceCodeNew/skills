@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import math
+import operator
 import re
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -15,33 +17,14 @@ PLACEHOLDER = re.compile(r"\{\{.*?\}\}", re.DOTALL)
 STAGE_SCHEMA = {"id": str, "title": str, "summary": str, "enabled": bool, "confirm": bool, "on_failure": (str, type(None))}
 ROUTE_SCHEMA = {"id": str, "title": str, "summary": str, "stages": list}
 ADMISSION_MODES = {"always", "never", "when", "any"}
-MAX_ADMISSION_CLAUSES = 32
-SHARED_STAGE_KEY = "_shared"
-PREDICATE_KEY = "$"
-NUMERIC_OPS = {">", ">=", "<", "<="}
+MAX_ADMISSION_CLAUSES, SHARED_STAGE_KEY, PREDICATE_KEY = 32, "_shared", "$"
+NUMERIC_OPS = {">": operator.gt, ">=": operator.ge, "<": operator.lt, "<=": operator.le}
 FIELD_OPS = {"eq_field", "ne_field"}
-VALUE_OPS = {"==", "!="}
-PREDICATE_OPS = VALUE_OPS | NUMERIC_OPS | FIELD_OPS
+PREDICATE_OPS = {"==", "!="} | NUMERIC_OPS.keys() | FIELD_OPS
 
 
-def _is_finite_number(value: object) -> bool:
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, int):
-        return True
-    return isinstance(value, float) and math.isfinite(value)
-
-
-def _check_finite_json(value: object, prefix: str) -> None:
-    stack: list[object] = [value]
-    while stack:
-        current = stack.pop()
-        if isinstance(current, float) and not math.isfinite(current):
-            raise DevflowError(f"{prefix} 包含非有限数值。")
-        if isinstance(current, dict):
-            stack.extend(current.values())
-        elif isinstance(current, list):
-            stack.extend(current)
+def _is_num(value: object) -> bool:
+    return (isinstance(value, int) and not isinstance(value, bool)) or (isinstance(value, float) and math.isfinite(value))
 
 
 def _strict_float(token: str) -> float:
@@ -60,63 +43,36 @@ def parse_strict_json(text: str) -> Any:
         raise DevflowError("JSON 嵌套层数或整数位数超过限制。") from error
 
 
-def _parse_matcher(value: object, prefix: str) -> object:
-    if isinstance(value, dict) and PREDICATE_KEY in value:
-        if set(value) != {PREDICATE_KEY}:
-            raise DevflowError(f"{prefix} 谓词对象只能包含 {PREDICATE_KEY} 键。")
-        spec = value[PREDICATE_KEY]
-        if not isinstance(spec, dict) or not spec:
-            raise DevflowError(f"{prefix}.{PREDICATE_KEY} 必须是非空对象。")
-        for op, operand in spec.items():
-            if not isinstance(op, str) or op not in PREDICATE_OPS:
-                raise DevflowError(f"{prefix} 包含不支持的谓词运算符 {op!r}（支持：{', '.join(sorted(PREDICATE_OPS))}）。")
-            if op in NUMERIC_OPS:
-                if not _is_finite_number(operand):
-                    raise DevflowError(f"{prefix}.{PREDICATE_KEY}.{op} 必须是有限数值（不能为布尔值）。")
-            elif op in FIELD_OPS:
-                if not (isinstance(operand, str) and operand and "\n" not in operand and "\r" not in operand):
-                    raise DevflowError(f"{prefix}.{PREDICATE_KEY}.{op} 必须是非空单行证据键名。")
-            else:
-                _check_finite_json(operand, f"{prefix}.{PREDICATE_KEY}.{op}")
-        return value
-    _check_finite_json(value, prefix)
-    return value
-
-
 def _parse_clause(clause: object, prefix: str) -> dict[str, Any]:
-    if not isinstance(clause, dict) or not clause or not all(isinstance(k, str) and k and "\n" not in k and "\r" not in k for k in clause):
+    ok_key = lambda v: isinstance(v, str) and bool(v) and "\n" not in v and "\r" not in v
+    if not isinstance(clause, dict) or not clause or not all(ok_key(k) for k in clause):
         raise DevflowError(f"{prefix} 必须是非空单行键 JSON 对象。")
     for key, val in clause.items():
-        _parse_matcher(val, f"{prefix}[{key!r}]")
+        if isinstance(val, dict) and PREDICATE_KEY in val:
+            if set(val) != {PREDICATE_KEY} or not isinstance(spec := val[PREDICATE_KEY], dict) or not spec:
+                raise DevflowError(f"{prefix}[{key!r}] 谓词对象须为非空 {{\"$\": {{...}}}}。")
+            for op, operand in spec.items():
+                if not isinstance(op, str) or op not in PREDICATE_OPS:
+                    raise DevflowError(f"{prefix}[{key!r}] 包含不支持的谓词运算符 {op!r}（支持：{', '.join(sorted(PREDICATE_OPS))}）。")
+                if (op in NUMERIC_OPS and not _is_num(operand)) or (op in FIELD_OPS and not ok_key(operand)):
+                    raise DevflowError(f"{prefix}[{key!r}].{PREDICATE_KEY}.{op} 操作数无效。")
     return clause
 
 
-def clause_required_keys(clause: dict[str, Any]) -> list[str]:
-    keys: list[str] = []
-    for key, matcher in clause.items():
-        keys.append(key)
-        if isinstance(matcher, dict) and PREDICATE_KEY in matcher:
-            for op, operand in matcher[PREDICATE_KEY].items():
-                if op in FIELD_OPS:
-                    keys.append(operand)
-    return list(dict.fromkeys(keys))
+def clause_keys(clause: dict[str, Any]) -> list[str]:
+    return list(dict.fromkeys(k for key, m in clause.items() for k in (key, *(v for op, v in (m[PREDICATE_KEY].items() if isinstance(m, dict) and PREDICATE_KEY in m else ()) if op in FIELD_OPS))))
 
 
 def _parse_admission(item: object, prefix: str) -> dict[str, Any]:
-    if not isinstance(item, dict) or set(item) - {"mode", "evidence"}:
-        raise DevflowError(f"{prefix} 只能包含 mode 和 evidence。")
-    mode = item.get("mode")
-    if not isinstance(mode, str) or mode not in ADMISSION_MODES:
-        raise DevflowError(f"{prefix}.mode 必须是 always、never、when 或 any。")
+    if not isinstance(item, dict) or set(item) - {"mode", "evidence"} or not isinstance(mode := item.get("mode"), str) or mode not in ADMISSION_MODES:
+        raise DevflowError(f"{prefix} 只能包含合法的 mode（always/never/when/any）和 evidence。")
     if mode in ("always", "never"):
-        evidence = item.get("evidence", {})
-        if not isinstance(evidence, dict) or evidence:
+        if not isinstance(ev := item.get("evidence", {}), dict) or ev:
             raise DevflowError(f"{prefix} 在 mode={mode} 时 evidence 必须为空对象。")
         return {"mode": mode, "evidence": {}}
     if mode == "when":
         return {"mode": mode, "evidence": _parse_clause(item.get("evidence"), f"{prefix}.evidence")}
-    clauses = item.get("evidence")
-    if not isinstance(clauses, list) or not (1 <= len(clauses) <= MAX_ADMISSION_CLAUSES):
+    if not isinstance(clauses := item.get("evidence"), list) or not (1 <= len(clauses) <= MAX_ADMISSION_CLAUSES):
         raise DevflowError(f"{prefix}.evidence 在 mode=any 时必须为包含 1 到 {MAX_ADMISSION_CLAUSES} 个条件组的非空列表。")
     return {"mode": mode, "evidence": [_parse_clause(c, f"{prefix}.evidence[{i}]") for i, c in enumerate(clauses)]}
 
@@ -145,50 +101,25 @@ def _json_equal(a: object, b: object) -> bool:
 
 
 def _eval_clause(clause: dict[str, Any], evidence: dict[str, Any]) -> tuple[list[str], list[str]]:
-    bad: list[str] = []
-    missing: list[str] = []
+    bad, missing = [], []
     for key, matcher in clause.items():
-        is_pred = isinstance(matcher, dict) and PREDICATE_KEY in matcher
+        spec = matcher[PREDICATE_KEY] if isinstance(matcher, dict) and PREDICATE_KEY in matcher else None
         if key not in evidence:
-            missing.append(key)
-            if is_pred:
-                for op, operand in matcher[PREDICATE_KEY].items():
-                    if op in FIELD_OPS and operand not in evidence:
-                        missing.append(operand)
+            missing.extend([key, *(v for op, v in (spec.items() if spec else ()) if op in FIELD_OPS and v not in evidence)])
             continue
         actual = evidence[key]
-        if not is_pred:
-            if not _json_equal(matcher, actual):
-                bad.append(key)
+        if spec is None:
+            bad.append(key) if not _json_equal(matcher, actual) else None
             continue
-        key_bad = False
-        key_missing: list[str] = []
-        for op, operand in matcher[PREDICATE_KEY].items():
-            if op == "==":
-                if not _json_equal(actual, operand):
-                    key_bad = True
-            elif op == "!=":
-                if _json_equal(actual, operand):
-                    key_bad = True
-            elif op in NUMERIC_OPS:
-                if not _is_finite_number(actual) or (
-                    (op == ">" and not (actual > operand))
-                    or (op == ">=" and not (actual >= operand))
-                    or (op == "<" and not (actual < operand))
-                    or (op == "<=" and not (actual <= operand))
-                ):
-                    key_bad = True
-            elif op in FIELD_OPS:
-                if operand not in evidence:
-                    key_missing.append(operand)
-                else:
-                    eq = _json_equal(actual, evidence[operand])
-                    if (op == "eq_field" and not eq) or (op == "ne_field" and eq):
-                        key_bad = True
-        if key_bad:
-            bad.append(key)
-        else:
-            missing.extend(key_missing)
+        key_bad, key_missing = False, []
+        for op, operand in spec.items():
+            if op in ("==", "!=") or op in NUMERIC_OPS:
+                key_bad |= not ((_json_equal(actual, operand) == (op == "==")) if op in ("==", "!=") else (_is_num(actual) and NUMERIC_OPS[op](actual, operand)))
+            elif operand not in evidence:
+                key_missing.append(operand)
+            else:
+                key_bad |= _json_equal(actual, evidence[operand]) != (op == "eq_field")
+        bad.append(key) if key_bad else missing.extend(key_missing)
     return list(dict.fromkeys(bad)), list(dict.fromkeys(missing))
 
 
@@ -200,22 +131,14 @@ def evaluate_admission(stage: dict[str, Any], evidence: dict[str, Any]) -> tuple
         return "denied", ["条件门设置为 never。"]
     if adm["mode"] == "when":
         bad, missing = _eval_clause(adm["evidence"], evidence)
-        if bad:
-            return "denied", [f"证据不匹配：{', '.join(bad)}。"]
-        if missing:
-            return "unknown", [f"缺少证据键：{', '.join(missing)}。"]
-        return "allowed", ["证据匹配。"]
-    unknown_reasons: list[str] = []
-    denied_reasons: list[str] = []
-    for index, clause in enumerate(adm["evidence"], 1):
+        return ("denied", [f"证据不匹配：{', '.join(bad)}。"]) if bad else ("unknown", [f"缺少证据键：{', '.join(missing)}。"]) if missing else ("allowed", ["证据匹配。"])
+    unknowns, denials = [], []
+    for i, clause in enumerate(adm["evidence"], 1):
         bad, missing = _eval_clause(clause, evidence)
         if not bad and not missing:
-            return "allowed", [f"证据匹配（第 {index} 组）。"]
-        if not bad:
-            unknown_reasons.append(f"第 {index} 组缺少证据键：{', '.join(missing)}。")
-        else:
-            denied_reasons.append(f"第 {index} 组证据不匹配：{', '.join(bad)}。")
-    return ("unknown", unknown_reasons) if unknown_reasons else ("denied", denied_reasons)
+            return "allowed", [f"证据匹配（第 {i} 组）。"]
+        (denials if bad else unknowns).append(f"第 {i} 组{'证据不匹配' if bad else '缺少证据键'}：{', '.join(bad or missing)}。")
+    return ("unknown", unknowns) if unknowns else ("denied", denials)
 
 
 def _parse(item: object, index: int, label: str, schema: dict[str, object]) -> dict[str, Any]:
@@ -283,7 +206,8 @@ def markdown_title(path: Path) -> str:
     return first[2:].strip() if first.startswith("# ") else path.stem
 
 
-def _plugins_in(folder: Path) -> list[tuple[str, Path, str]]:
+def plugins(directory: Path, stage_id: str | None = None) -> list[tuple[str, Path, str]]:
+    folder = directory / "plugins" if stage_id is None else directory / "stages" / stage_id / "plugins"
     if folder.is_symlink() or not folder.is_dir():
         return []
     return [
@@ -291,14 +215,6 @@ def _plugins_in(folder: Path) -> list[tuple[str, Path, str]]:
         for path in sorted(folder.glob("*.md"))
         if path.is_file() and not path.is_symlink() and not path.name.startswith(".")
     ]
-
-
-def shared_plugins(directory: Path) -> list[tuple[str, Path, str]]:
-    return _plugins_in(directory / "plugins")
-
-
-def plugins(directory: Path, stage_id: str) -> list[tuple[str, Path, str]]:
-    return _plugins_in(directory / "stages" / stage_id / "plugins")
 
 
 def placeholders(path: Path) -> int:
@@ -313,7 +229,7 @@ def problems(directory: Path) -> list[str]:
     stage_ids = [stage["id"] for stage in stages]
     active = [stage for stage in stages if stage["enabled"]]
     found: list[str] = []
-    for name, plugin_path, _ in shared_plugins(directory):
+    for name, plugin_path, _ in plugins(directory, None):
         if count := placeholders(plugin_path):
             found.append(f"通用插件 {name} 还有 {count} 处待填写（{{{{…}}}}）。")
     for dup_id in dict.fromkeys(stage_id for stage_id in stage_ids if stage_ids.count(stage_id) > 1):
@@ -397,80 +313,43 @@ def _edit_stage(stages: list[dict[str, Any]], form: dict[str, str]) -> None:
 
 
 def add_stage(
-    directory: Path,
-    stage_id: str,
-    title: str,
-    *,
-    summary: str = "",
-    before: str | None = None,
-    after: str | None = None,
-    enabled: bool = True,
-    confirm: bool = False,
-    on_failure: str | None = None,
-    route_ids: list[str] | None = None,
-) -> tuple[Path, bool, bool]:
+    directory: Path, stage_id: str, title: str, *, summary: str = "", before: str | None = None, after: str | None = None,
+    enabled: bool = True, confirm: bool = False, on_failure: str | None = None, route_ids: list[str] | None = None, commit: Any = None,
+) -> tuple[Path, list[str]]:
     stages, routes = load_flow(directory)
-    stage_id = stage_id.strip()
-    title = title.strip()
-    if not STAGE_ID.fullmatch(stage_id):
-        raise DevflowError(f"环节 id {stage_id!r} 只能包含小写字母、数字和连字符，并以字母开头。")
-    if not title:
-        raise DevflowError("环节名称不能为空。")
-    if any(s["id"] == stage_id for s in stages):
-        raise DevflowError(f"环节 id {stage_id} 已存在。")
-    if before is not None and after is not None:
-        raise DevflowError("--before 和 --after 不能同时指定。")
-    if before is not None:
-        index = next((i for i, s in enumerate(stages) if s["id"] == before), None)
-        if index is None:
-            raise DevflowError(f"找不到环节 {before}。")
-    elif after == "_first":
-        index = 0
-    elif after is not None:
-        found_idx = next((i for i, s in enumerate(stages) if s["id"] == after), None)
-        if found_idx is None:
-            raise DevflowError(f"找不到环节 {after}。")
-        index = found_idx + 1
-    else:
-        index = len(stages)
-    clean_summary = " ".join(summary.split())
-    stages.insert(
-        index,
-        {
-            "id": stage_id,
-            "title": title,
-            "summary": clean_summary,
-            "enabled": enabled,
-            "confirm": confirm,
-            "on_failure": on_failure or None,
-        },
-    )
-    if route_ids:
-        stage_order = {s["id"]: i for i, s in enumerate(stages)}
-        for route_id in dict.fromkeys(route_ids):
-            route = _find(routes, route_id, "任务类型")
-            if stage_id not in route["stages"]:
-                route["stages"] = sorted([*route["stages"], stage_id], key=lambda sid: stage_order.get(sid, len(stages)))
-    doc = stage_doc(directory, stage_id)
+    stage_id, title, clean_summary = stage_id.strip(), title.strip(), " ".join(summary.split())
+    if not STAGE_ID.fullmatch(stage_id) or not title or any(s["id"] == stage_id for s in stages):
+        raise DevflowError(f"环节 id {stage_id!r} 无效或已存在，或环节名称为空。")
+    ids = [s["id"] for s in stages]
+    pos = None if (before is not None and after is not None) else (ids.index(before) if before in ids else None) if before is not None else (0 if after == "_first" else (ids.index(after) + 1 if after in ids else None) if after is not None else len(stages))
+    if pos is None:
+        raise DevflowError("--before 和 --after 不能同时指定。" if before is not None and after is not None else f"找不到环节 {before if before is not None else after}。")
+    stages.insert(pos, {"id": stage_id, "title": title, "summary": clean_summary, "enabled": enabled, "confirm": confirm, "on_failure": on_failure or None})
+    order = {s["id"]: i for i, s in enumerate(stages)}
+    for route_id in dict.fromkeys(route_ids or []):
+        route = _find(routes, route_id, "任务类型")
+        route["stages"] = sorted({*route["stages"], stage_id}, key=lambda sid: order.get(sid, len(stages)))
+    doc, flow_path = stage_doc(directory, stage_id), directory / FLOW_FILE
     if doc.is_symlink() or doc.parent.is_symlink():
         raise DevflowError(f"环节说明路径包含符号链接：{doc}")
-    created_doc = not doc.exists()
-    created_dir = not doc.parent.exists()
+    orig_flow, created_doc, created_dir, committed = (flow_path.read_bytes() if flow_path.is_file() else None), not doc.exists(), not doc.parent.exists(), False
     try:
         if created_doc:
-            body = f"# {title}\n\n{clean_summary}\n\n## 完成标准\n\n" if clean_summary else f"# {title}\n\n## 完成标准\n\n"
-            _write_md(doc, body)
+            _write_md(doc, f"# {title}\n\n{clean_summary + chr(10) + chr(10) if clean_summary else ''}## 完成标准\n\n")
         _write_flow(directory, stages, routes)
-    except BaseException:
-        if created_doc and doc.is_file():
-            doc.unlink()
-        if created_dir:
-            try:
-                doc.parent.rmdir()
-            except OSError:
-                pass
-        raise
-    return doc, created_doc, created_dir
+        if commit is not None and (res := commit())[0] == "invalid":
+            return doc, res[1]
+        committed = True
+        return doc, []
+    finally:
+        if not committed:
+            if orig_flow is not None:
+                flow_path.write_bytes(orig_flow)
+            if created_doc and doc.is_file():
+                doc.unlink()
+            with suppress(OSError):
+                if created_dir:
+                    doc.parent.rmdir()
 
 
 def _edit_route(stages: list[dict[str, Any]], routes: list[dict[str, Any]], form: dict[str, str], stage_ids: list[str] | None) -> None:
@@ -528,15 +407,9 @@ def apply_edit(directory: Path, action: str, form: dict[str, str], stage_ids: li
         _edit_stage(stages, form)
     elif action == "add-stage":
         add_stage(
-            directory,
-            form.get("id", ""),
-            form.get("title", ""),
-            summary=form.get("summary", ""),
-            after=form.get("after") or None,
-            enabled="enabled" in form,
-            confirm="confirm" in form,
-            on_failure=form.get("on_failure") or None,
-            route_ids=stage_ids or None,
+            directory, form.get("id", ""), form.get("title", ""), summary=form.get("summary", ""),
+            after=form.get("after") or None, enabled="enabled" in form, confirm="confirm" in form,
+            on_failure=form.get("on_failure") or None, route_ids=stage_ids or None,
         )
         return
     elif action == "route":
@@ -584,8 +457,7 @@ def add_plugin_from_template(directory: Path, stage_id: str | None, key: str) ->
         scope = "通用插件" if stage_id is None else f"环节 {stage_id}"
         raise DevflowError(f"{scope}没有插件模板 {key}。")
     stem = template[2].stem
-    current = shared_plugins(directory) if stage_id is None else plugins(directory, stage_id)
-    existing = {name.casefold() for name, _, _ in current}
+    existing = {name.casefold() for name, _, _ in plugins(directory, stage_id)}
     candidates = (f"{stem}.md", *(f"{stem}-{index}.md" for index in range(2, len(existing) + 3)))
     name = next(candidate for candidate in candidates if candidate.casefold() not in existing)
     folder = directory / "plugins" if stage_id is None else directory / "stages" / stage_id / "plugins"

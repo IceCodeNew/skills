@@ -291,30 +291,24 @@ def cmd_status(repo: Repo, args: argparse.Namespace) -> int:
 
 
 def _load_packed(repo: Repo, ref: str) -> bytes:
-    if ref == "empty":
-        return b""
-    if ref == "template":
-        return storage.pack(storage.ASSETS / "template")
+    if ref in ("empty", "template"):
+        return b"" if ref == "empty" else storage.pack(storage.ASSETS / "template")
     if ref == "working":
         if not repo.workflow_dir.is_dir():
             raise DevflowError("没有流程工作副本。先运行 init 或 load。")
         return storage.pack(repo.workflow_dir)
-    keys = storage.read_keys(repo)
-    commit = storage.resolve(repo, ref)
-    return storage.read_snapshot(repo, commit, keys)
+    return storage.read_snapshot(repo, storage.resolve(repo, ref), storage.read_keys(repo))
 
 
 def cmd_diff(repo: Repo, args: argparse.Namespace) -> int:
-    if args.output is not None:
-        target = storage.ensure_outside_git(repo, args.output, "输出文件", reject_symlink=True)
-        if target.is_dir():
-            raise DevflowError(f"输出路径 {target} 是目录，不是文件。")
-    before = _load_packed(repo, args.from_ref)
-    after = _load_packed(repo, args.to_ref)
-    patch = storage.diff_packed(before, after, prefix=args.prefix)
-    if args.output is not None:
-        dest = storage.write_private_file(repo, args.output, patch)
-        print(f"已将差异补丁写入 {dest}（{len(patch)} 字节）。")
+    target = None if args.output is None else storage.ensure_outside_git(repo, args.output, "输出文件", reject_symlink=True)
+    if target is not None and target.is_dir():
+        raise DevflowError(f"输出路径 {target} 是目录，不是文件。")
+    patch = storage.diff_packed(_load_packed(repo, args.from_ref), _load_packed(repo, args.to_ref), prefix=args.prefix)
+    if target is not None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        storage.atomic_write(target, patch, 0o600)
+        print(f"已将差异补丁写入 {target}（{len(patch)} 字节）。")
     elif patch:
         sys.stdout.buffer.write(patch)
         sys.stdout.buffer.flush()
@@ -324,52 +318,19 @@ def cmd_diff(repo: Repo, args: argparse.Namespace) -> int:
 def cmd_add_stage(repo: Repo, args: argparse.Namespace) -> int:
     if not repo.workflow_dir.is_dir():
         raise DevflowError("没有流程工作副本。先运行 init 或 load。")
-    flow_path = repo.workflow_dir / workflow.FLOW_FILE
-    original_flow = flow_path.read_bytes() if flow_path.is_file() else None
-    with ExitStack() as rollback:
-        doc, created_doc, created_dir = workflow.add_stage(
-            repo.workflow_dir,
-            args.id,
-            args.title,
-            summary=args.summary,
-            before=args.before,
-            after=args.after,
-            enabled=not args.disabled,
-            confirm=args.confirm,
-            on_failure=args.on_failure,
-            route_ids=args.route or None,
-        )
-
-        def undo() -> None:
-            if original_flow is not None:
-                flow_path.write_bytes(original_flow)
-            if created_doc and doc.is_file():
-                doc.unlink()
-            if created_dir:
-                try:
-                    doc.parent.rmdir()
-                except OSError:
-                    pass
-
-        rollback.callback(undo)
-        status, problems = save_workflow(repo)
-        if status == "invalid":
-            print("未添加环节。先修正以下问题：\n" + "\n".join(f"- {problem}" for problem in problems))
-            return 1
-        rollback.pop_all()
+    doc, problems = workflow.add_stage(
+        repo.workflow_dir, args.id, args.title, summary=args.summary, before=args.before, after=args.after,
+        enabled=not args.disabled, confirm=args.confirm, on_failure=args.on_failure, route_ids=args.route or None, commit=lambda: save_workflow(repo),
+    )
+    if problems:
+        print("未添加环节。先修正以下问题：\n" + "\n".join(f"- {p}" for p in problems))
+        return 1
     print(f"已新增环节 {args.id}（{args.title}），说明文件：{doc}，并已保存至 {BRANCH_NAME}。")
     return 0
 
 
 def _dispatch(repo: Repo, args: argparse.Namespace) -> int:
-    handlers = {
-        "init": cmd_init,
-        "status": cmd_status,
-        "save": cmd_save,
-        "load": cmd_load,
-        "diff": cmd_diff,
-        "add-stage": cmd_add_stage,
-    }
+    handlers = {"init": cmd_init, "status": cmd_status, "save": cmd_save, "load": cmd_load, "diff": cmd_diff, "add-stage": cmd_add_stage}
     if args.command in handlers:
         return handlers[args.command](repo, args)
     if args.command == "serve":
@@ -413,26 +374,19 @@ def main(argv: list[str]) -> int:
         sub.add_parser(name)
     sub.add_parser("edit").add_argument("editor", nargs=argparse.REMAINDER, metavar="命令")
     add_p = sub.add_parser("add-plugin")
-    target_group = add_p.add_mutually_exclusive_group(required=True)
-    target_group.add_argument("--stage")
-    target_group.add_argument("--shared", action="store_true")
+    tg = add_p.add_mutually_exclusive_group(required=True)
+    tg.add_argument("--stage")
+    tg.add_argument("--shared", action="store_true")
     add_p.add_argument("--template", required=True)
     add_s = sub.add_parser("add-stage")
-    add_s.add_argument("--id", required=True)
-    add_s.add_argument("--title", required=True)
-    add_s.add_argument("--summary", default="")
-    pos_group = add_s.add_mutually_exclusive_group()
-    pos_group.add_argument("--before")
-    pos_group.add_argument("--after")
-    add_s.add_argument("--confirm", action="store_true")
-    add_s.add_argument("--disabled", action="store_true")
-    add_s.add_argument("--on-failure", default=None)
-    add_s.add_argument("--route", action="append", default=[])
+    for name, kw in (("--id", {"required": True}), ("--title", {"required": True}), ("--summary", {"default": ""}), ("--confirm", {"action": "store_true"}), ("--disabled", {"action": "store_true"}), ("--on-failure", {"default": None}), ("--route", {"action": "append", "default": []})):
+        add_s.add_argument(name, **kw)
+    pg = add_s.add_mutually_exclusive_group()
+    pg.add_argument("--before")
+    pg.add_argument("--after")
     diff_p = sub.add_parser("diff")
-    diff_p.add_argument("--from", dest="from_ref", default=BRANCH_NAME)
-    diff_p.add_argument("--to", dest="to_ref", default="working")
-    diff_p.add_argument("--prefix", default="")
-    diff_p.add_argument("--output", type=Path, default=None)
+    for name, kw in (("--from", {"dest": "from_ref", "default": BRANCH_NAME}), ("--to", {"dest": "to_ref", "default": "working"}), ("--prefix", {"default": ""}), ("--output", {"type": Path, "default": None})):
+        diff_p.add_argument(name, **kw)
     load_p = sub.add_parser("load")
     load_p.add_argument("--rev", default=BRANCH_NAME)
     load_p.add_argument("--force", action="store_true")
