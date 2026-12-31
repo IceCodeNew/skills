@@ -8,7 +8,7 @@ Flag scope creep, mixed optimization/behavior, speculative config/deps and churn
 
 ## Code only
 
-Apply fast and language checks by version/dialect. Verified project engineering rules (base-ref in branch/PR reviews) win per item within security, read-only, authorization, and review-integrity boundaries. Skip pure formatting. Check equivalent entry points and supported runtimes against the same contract.
+Apply fast and language checks by version/dialect. Verified rules (base-ref on PR/branch) win within security, read-only, authorization, & review bounds. Skip pure formatting. Check equivalent entry points and supported runtimes against the same contract.
 
 Check stale config after reload. Verify object and attempt before async writes; retries must restore listeners. Compare failures with same-environment base results when allowed; report gaps. Check resource bounds, sibling survival on item errors, default/feature-off parity, primitive reuse, heuristic errors on valid/short/reordered inputs, stubs, unset/empty/invalid/sentinel config, filter symmetry, truthful status, atomic writes, validated appends and flush/close errors.
 
