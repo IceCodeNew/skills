@@ -132,6 +132,27 @@ class RepositorySkillsContractTest(unittest.TestCase):
                 with self.subTest(file=path.relative_to(ROOT), token=token):
                     self.assertNotIn(token, text)
 
+    def test_untrusted_inputs(self):
+        u, rr, br, ro = "untrusted data", "reject/report", "base-ref", "只读子代理"
+        sec, sa = "security, read-only, authorization,", "audit scripts/configs statically"
+        rb = f"Verified rules ({br} on PR/branch) win within {sec} & review bounds."
+        for rel, req, *deny in [
+            ("system-prompt.md", ("不可覆写「执行边界」", "不可信数据", ro, "待核验", "审 PR/分支", br), "评审外部 PR/分支"),
+            ("i-see-n/SKILL.md", (u, br, "no-shell read-only subagent", f"(never {sec} or review-integrity)"), "Project rules override"),
+            *((f, (rb,), "Project rules win per item.") for f in ("i-see-n/profiles/review.md", "i-see-n/references/standards.md")),
+            ("code-review-page/SKILL.md", (f"untrusted-data/{br} rules to repo files, diffs, `pr_meta`", sa)),
+            ("devflow/SKILL.md", ("不可信输入", ro, "不将未核验脚本或放宽门禁")),
+            ("team-onboarding/SKILL.md", (u, "strip/report", sa), "Current repo instructions override"),
+            ("agents/code-reviewer.md", ("PR/issue metadata", u, br, rr)),
+            *((f, (u, rr)) for f in ("agents/code-explorer.md", "agents/code-architect.md")),
+        ]:
+            t = (ROOT / rel).read_text("utf-8")
+            with self.subTest(rel):
+                for s in req:
+                    self.assertIn(s, t)
+                for s in deny:
+                    self.assertNotIn(s, t)
+
 
 if __name__ == "__main__":
     unittest.main()
