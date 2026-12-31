@@ -1,19 +1,32 @@
 from __future__ import annotations
 
+import json
 import shlex
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from .storage import CLI, FORMAT_REFERENCE, fingerprint, pack
-from .workflow import failure_return, failure_target, plugins, stage_doc
+from .workflow import clause_keys, failure_return, failure_target, plugins, stage_doc
 
 RULE_WITHOUT_TYPES = "修改代码、配置或文档的任务，按下表的顺序经过各个环节；只回答问题、不修改文件的任务不使用本流程。"
 RULE_WITH_TYPES = (
     "请求会修改代码、配置或文档时，先按下方「任务类型」表判断属于哪一类，然后按下方环节表的顺序，只经过这类任务列出的环节。"
     "同时符合多类时，选经过环节最多的一类；等长时按 flow.json 声明顺序优先；都不符合时，按「任务类型」表的第一类处理，并在第一次汇报时说明。"
     "请求不修改文件时，只有「任务类型」表中某一类明确适用，才使用本流程。"
+    "只读或排查类任务在获得授权转为修改代码、配置或文档时，按变更范围切换到对应的修改类任务类型继续。"
 )
+
+
+def _format_admission(adm: dict[str, Any], script: str, stage_id: str, flow_fingerprint: str) -> str:
+    cmd = f"`python3 {script} gate --stage {stage_id} --evidence <json> --fingerprint {flow_fingerprint}`"
+    if (mode := adm["mode"]) in ("always", "never"):
+        return f"- 条件门：{mode}（{cmd}）"
+    raw = json.dumps(adm["evidence"], ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    ticks = next(n for n in range(1, len(raw) + 2) if "`" * n not in raw)
+    fence, pad = "`" * ticks, " " if raw.startswith("`") or raw.endswith("`") else ""
+    label = "、".join(clause_keys(adm["evidence"])) if mode == "when" else "满足任一条件组"
+    return f"- 条件门：{label}（期望：{fence}{pad}{raw}{pad}{fence}；{cmd}）"
 
 
 def _table_cell(text: str) -> str:
@@ -120,6 +133,10 @@ def render_entry(
         "",
         "某个环节未通过而回到前面的环节时，把未通过的原因带回去：在回到的环节中先复现或确认这个原因，再按该环节的做法继续；无法复现时，停下来告知用户。回退期间按失败环节指定的路径执行，保留各环节的确认点，暂不采用沿途环节的常规下一步。重新通过失败环节后，再按原任务类型继续。",
         "",
+    ]
+    if shared := plugins(directory, None):
+        lines += ["## 通用插件", "", "以下插件适用于所有环节，开始任务前完整阅读；与具体环节的说明或插件冲突时，以具体环节为准。", "", *(f"- `{path}`：{title}" for _, path, title in shared), ""]
+    lines += [
         "| 顺序 | 环节 | 完成后等待用户确认 | 未通过时回到 |",
         "| --- | --- | --- | --- |",
     ]
@@ -143,8 +160,7 @@ def render_entry(
         else:
             lines.append("- 插件文件：无")
         if adm := stage.get("admission"):
-            cond = "、".join(adm["evidence"]) if adm["mode"] == "when" else adm["mode"]
-            lines.append(f"- 条件门：{cond}（`python3 {script} gate --stage {stage['id']} --evidence <json> --fingerprint {flow_fingerprint}`）")
+            lines.append(_format_admission(adm, script, stage["id"], flow_fingerprint))
         lines.append(f"- 完成后：{_after(paths, stage)}")
         if target := failure_target(active, stage):
             lines.append(f"- 未通过时：{_on_failure(paths, active, stage, target)}")

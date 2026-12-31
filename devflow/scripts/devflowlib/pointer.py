@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import shlex
+from contextlib import ExitStack
 from pathlib import Path
 
-from .storage import DATA_DIR, ENTRY_FILE, DevflowError, Repo
+from .storage import DATA_DIR, ENTRY_FILE, DevflowError, Repo, atomic_write
 
 CONFIG_KEY = "devflow.pointer"
 DEFAULT_TARGETS = "devflow.syncDefault"
@@ -81,7 +82,53 @@ def _insert_or_replace_block(text: str, state: str) -> str:
     return text[: text.index(BEGIN)] + block + trimmed
 
 
-def sync(repo: Repo, target_file: Path | None) -> list[tuple[Path, bool]]:
+def _ensure_local_exclude(repo: Repo, target_file: Path, rollback: ExitStack) -> Path:
+    top, raw = repo.top.resolve(), target_file.expanduser()
+    cur = Path(raw.anchor) if raw.is_absolute() else Path.cwd().resolve()
+    inside = cur.is_relative_to(top)
+    for part in (p for p in (raw.parts[1:] if raw.is_absolute() else raw.parts) if p not in ("", ".")):
+        cur = cur.parent if part == ".." else cur / part
+        if part != ".." and inside and cur.is_symlink():
+            raise DevflowError(f"--exclude 不允许符号链接：{target_file}")
+        if part != ".." and not inside and cur.exists() and not cur.is_symlink() and cur.resolve() == top:
+            cur, inside = top, True
+        inside = inside and cur.is_relative_to(top)
+    if not cur.is_relative_to(top) or cur == top or cur.is_dir() or _is_git(repo, cur):
+        raise DevflowError(f"--exclude 只能用于当前工作树内的未跟踪文件：{target_file}")
+    rel = cur.relative_to(top)
+    if any((top.joinpath(*rel.parts[:i]) / ".git").exists() or (top.joinpath(*rel.parts[:i]) / ".git").is_symlink() for i in range(1, len(rel.parts))):
+        raise DevflowError(f"--exclude 不能指向子模块或嵌套 Git 仓库内的路径：{target_file}")
+    rel_posix = rel.as_posix()
+    if "\n" in rel_posix or "\r" in rel_posix or repo.git_opt("ls-files", "--error-unmatch", "--", rel_posix) is not None:
+        raise DevflowError(f"{rel_posix} 含非法换行或已受 Git 跟踪，不能加入本地排除列表。")
+    if repo.git_opt("check-ignore", "--quiet", "--no-index", "--", rel_posix) is not None:
+        return cur
+    exclude_dir, exclude_file = repo.common_dir / "info", repo.common_dir / "info/exclude"
+    if exclude_dir.is_symlink() or exclude_file.is_symlink():
+        raise DevflowError(f"本地排除路径是符号链接：{exclude_file}")
+    exclude_dir.mkdir(parents=True, exist_ok=True)
+    existed, existing = exclude_file.exists(), exclude_file.read_bytes() if exclude_file.exists() else b""
+    mode = (exclude_file.stat().st_mode & 0o777) if existed else 0o644
+    esc = "".join(f"\\{c}" if c in "\\*?[]" else c for c in rel_posix)
+    pat = "/" + esc.rstrip(" ") + "\\ " * (len(esc) - len(esc.rstrip(" ")))
+    atomic_write(exclude_file, existing + (b"" if not existing or existing.endswith(b"\n") else b"\n") + pat.encode("utf-8") + b"\n", mode)
+    rollback.callback(lambda: atomic_write(exclude_file, existing, mode) if existed else exclude_file.unlink(missing_ok=True))
+    if repo.git_opt("check-ignore", "--quiet", "--no-index", "--", rel_posix) is None:
+        raise DevflowError(f"写入 {exclude_file} 后 Git 仍未忽略 {rel_posix}（可能被仓库 .gitignore 反选覆盖）。")
+    return cur
+
+
+def sync(repo: Repo, target_file: Path | None, *, exclude: bool = False) -> list[tuple[Path, bool]]:
+    if exclude:
+        if target_file is None:
+            raise DevflowError("--exclude 只能与 --file 一起使用。")
+        with ExitStack() as rollback:
+            target = _ensure_local_exclude(repo, target_file, rollback)
+            existed = target.exists()
+            rollback.callback(lambda: target.unlink(missing_ok=True) if not existed else None)
+            results = sync(repo, target)
+            rollback.pop_all()
+            return results
     if target_file is None:
         files, blocked = _repo_files(repo)
         if blocked:

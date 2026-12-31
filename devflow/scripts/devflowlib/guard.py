@@ -84,23 +84,21 @@ def state(repo: Repo) -> tuple[bool, Path, str | None]:
                 raise DevflowError("无法确认工作树路径。请用 Git 2.36 或更新版本检查推送保护。")
             if top != repo.top and top.is_dir():
                 roots.append(top)
-    expected = _guard_script()
-    helper = repo.data_dir / "pre-push-guard"
-    wrapper = (ASSETS / "pre-push-wrapper").read_bytes()
-    external: list[str] = []
+    expected, helper, wrapper = _guard_script(), repo.data_dir / "pre-push-guard", (ASSETS / "pre-push-wrapper").read_bytes()
+    helper_ok = _is_regular_executable(helper) and helper.read_bytes() == expected
+    external, bad_ext, bad_int = [], [], []
     hooks = dict.fromkeys(_hook_path(root) for root in roots)
     for hook in hooks:
-        if reason := _outside(repo, hook):
-            valid = (
-                _is_regular_executable(hook)
-                and hook.read_bytes().startswith(wrapper)
-                and _is_regular_executable(helper)
-                and helper.read_bytes() == expected
-            )
-            if not valid:
-                return False, hook, reason
-            external.append(str(hook))
+        if _outside(repo, hook) is not None:
+            (external if _is_regular_executable(hook) and hook.read_bytes().startswith(wrapper) else bad_ext).append(hook)
         elif not _is_regular_executable(hook) or hook.read_bytes() != expected:
-            return False, hook, f"{hook} 缺失、不可执行或内容不符。运行 guard 命令重新安装。"
-    note = "外部管理：" + "、".join(external) if external else None
-    return True, next(iter(hooks)), note
+            bad_int.append(hook)
+    helper_missing = bool(external or bad_ext) and not helper_ok
+    if bad_ext or bad_int or helper_missing:
+        reasons = [
+            *([_outside(repo, bad_ext[0]) or ""] if len(bad_ext) == 1 else [f"以下 {len(bad_ext)} 个外部钩子未接入推送保护：{'、'.join(map(str, bad_ext))}。保留现有 core.hooksPath，按 references/hooks.md 逐一接入并检查保护。"] if bad_ext else []),
+            *([f"本机保护脚本 {helper} 缺失、不可执行或内容不符。运行 guard 命令重新安装。"] if helper_missing else []),
+            *([f"{'、'.join(map(str, bad_int))} 缺失、不可执行或内容不符。运行 guard 命令重新安装。"] if bad_int else []),
+        ]
+        return False, (bad_ext[0] if bad_ext else external[0] if helper_missing else bad_int[0]), "；".join(reasons)
+    return True, next(iter(hooks)), ("外部管理：" + "、".join(map(str, external)) if external else None)
